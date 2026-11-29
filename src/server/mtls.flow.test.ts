@@ -326,8 +326,8 @@ describe("mTLS: the custom fetch", () => {
     await login(browser);
 
     for (const url of urls) {
-      expect(new URL(url).host).toMatch(
-        new RegExp(`^(mtls\\.)?${tenant.domain.replace(/\./g, "\\.")}$`)
+      expect([tenant.domain, `mtls.${tenant.domain}`]).toContain(
+        new URL(url).host
       );
     }
   });

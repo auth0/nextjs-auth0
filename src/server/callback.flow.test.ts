@@ -988,11 +988,8 @@ describe("GET /auth/callback", () => {
 
     it("gives onCallback an authorization_code_grant_request_error when the token endpoint cannot be reached", async () => {
       tenant.server.use(
-        http.post(
-          new RegExp(
-            `^https://${tenant.domain.replace(/\./g, "\\.")}/oauth/token$`
-          ),
-          () => HttpResponse.error()
+        http.post(`https://${tenant.domain}/oauth/token`, () =>
+          HttpResponse.error()
         )
       );
       const spy = onCallbackSpy("/error-page");
