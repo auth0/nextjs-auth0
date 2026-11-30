@@ -124,13 +124,20 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     identifier: string,
     ctx?: CookieContext
   ): Promise<StateData | undefined> {
-    const stateData = await super.get(identifier, ctx);
-    if (stateData || !ctx) {
-      return stateData;
-    }
+    try {
+      const stateData = await super.get(identifier, ctx);
+      if (stateData || !ctx) {
+        return stateData;
+      }
 
-    const v3SessionId = await this.#readV3SessionId(ctx);
-    return v3SessionId ? this.#engineStore.get(v3SessionId) : undefined;
+      const v3SessionId = await this.#readV3SessionId(ctx);
+      return v3SessionId ? await this.#engineStore.get(v3SessionId) : undefined;
+    } catch (e) {
+      if (ctx?.ignoreReadErrors) {
+        return undefined;
+      }
+      throw e;
+    }
   }
 
   override async set(

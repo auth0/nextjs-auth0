@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server.js";
 import { decodeJwt } from "jose";
 
-import { BackchannelLogoutError, DiscoveryError } from "../../errors/index.js";
+import {
+  BackchannelLogoutError,
+  DiscoveryError,
+  MtlsError
+} from "../../errors/index.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import { readContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
@@ -51,7 +55,11 @@ export async function handleBackChannelLogout(
         (await setup.getEngine()).handleBackchannelLogout(logoutToken, ctx)
       );
     } catch (e) {
-      if (e instanceof BackchannelLogoutError || e instanceof DiscoveryError) {
+      if (
+        e instanceof BackchannelLogoutError ||
+        e instanceof DiscoveryError ||
+        e instanceof MtlsError
+      ) {
         return textResponse(e.message, 400);
       }
       throw e;

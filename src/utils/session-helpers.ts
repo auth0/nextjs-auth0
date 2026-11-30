@@ -18,22 +18,6 @@ export function isSessionCeilingReached(sessionExpiresAt?: number): boolean {
 }
 
 /**
- * Returns true when the session ceiling is already in the past at login time.
- * Compares against the ID token `iat` claim (falls back to wall-clock now).
- * Used to reject an already-expired session before persisting it.
- * A missing/undefined ceiling returns false (safe default — no ceiling).
- */
-export function isSessionCeilingInPast(
-  sessionExpiresAt?: number,
-  iat?: unknown
-): boolean {
-  if (sessionExpiresAt == null) return false;
-  const reference =
-    typeof iat === "number" ? iat : Math.floor(Date.now() / 1000);
-  return sessionExpiresAt <= reference + SESSION_EXPIRY_LEEWAY_SECONDS;
-}
-
-/**
  * Merge an access token from a popup MFA callback into an existing session.
  *
  * Adds a new `AccessTokenSet` entry to `session.accessTokens[]` for the
@@ -127,46 +111,4 @@ export function mergePopupTokenIntoSession(
       session.user = { ...session.user, ...idTokenClaims };
     }
   }
-}
-
-/**
- * Build a fresh SessionData from an OAuth token response and transaction state.
- * Used by both the postMessage fallback (no existing session) and the standard
- * redirect branch to avoid duplicating the same construction logic.
- *
- * @param idTokenClaims - Validated ID token claims (must be present)
- * @param oidcRes - OAuth token endpoint response
- * @param transactionState - Transaction state with audience/scope
- * @returns A new SessionData object
- */
-export function buildSessionFromCallback(
-  idTokenClaims: oauth.IDToken,
-  oidcRes: oauth.TokenEndpointResponse,
-  transactionState: TransactionState
-): SessionData {
-  // Reject non-positive values (0, negatives), millisecond timestamps (13+ digits),
-  // NaN, Infinity, and non-numbers — all fall open to "no ceiling."
-  const rawExpiry = idTokenClaims.session_expiry;
-  const sessionExpiresAt =
-    typeof rawExpiry === "number" && rawExpiry > 0 && rawExpiry < 10_000_000_000
-      ? rawExpiry
-      : undefined;
-
-  return {
-    user: idTokenClaims,
-    tokenSet: {
-      accessToken: oidcRes.access_token,
-      idToken: oidcRes.id_token,
-      scope: oidcRes.scope,
-      requestedScope: transactionState.scope,
-      audience: transactionState.audience,
-      refreshToken: oidcRes.refresh_token,
-      expiresAt: Math.floor(Date.now() / 1000) + Number(oidcRes.expires_in)
-    },
-    internal: {
-      sid: idTokenClaims.sid as string,
-      createdAt: Math.floor(Date.now() / 1000),
-      ...(sessionExpiresAt !== undefined && { sessionExpiresAt })
-    }
-  };
 }

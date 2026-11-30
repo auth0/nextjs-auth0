@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server.js";
 import type { LogoutOptions } from "@auth0/auth0-server-js";
 
-import { DiscoveryError } from "../../errors/index.js";
+import { DiscoveryError, MtlsError } from "../../errors/index.js";
 import { transferCookies } from "../../utils/anonymous-session-constants.js";
 import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
 import { readSession } from "../auth/session.js";
@@ -20,7 +20,8 @@ const RP_INITIATED_LOGOUT_NOT_SUPPORTED =
  * - the hint (`id_token_hint`, or `logout_hint` with `includeIdTokenHintInOIDCLogoutUrl: false`),
  *   `state` and `logoutStrategy` are passed to the engine
  * - transaction cookies are always deleted
- * - discovery failure, or `"oidc"` without RP-initiated logout: nextjs's 500 text
+ * - discovery failure (a missing mTLS alias included), or `"oidc"` without RP-initiated logout:
+ *   nextjs's 500 text
  */
 export async function handleLogout(
   req: NextRequest,
@@ -80,7 +81,7 @@ export async function handleLogout(
     });
   } catch (e) {
     let message: string;
-    if (e instanceof DiscoveryError) {
+    if (e instanceof DiscoveryError || e instanceof MtlsError) {
       message =
         "An error occurred while trying to initiate the logout request.";
     } else if (

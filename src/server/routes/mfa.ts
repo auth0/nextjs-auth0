@@ -154,6 +154,7 @@ function toAuthenticatorBody(auth: AuthenticatorResponse) {
     active: auth.active,
     name: auth.name,
     oob_channels: auth.oobChannels,
+    oob_channel: auth.oobChannel,
     type: auth.type
   };
 }

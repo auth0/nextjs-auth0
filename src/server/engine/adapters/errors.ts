@@ -183,7 +183,26 @@ function causeOf(e: unknown): EngineError["cause"] {
  */
 function isDiscoveryShaped(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
-  return codeOf(e)?.startsWith("OAUTH_") === true || fetchErrors.has(e);
+  return (
+    codeOf(e)?.startsWith("OAUTH_") === true ||
+    fetchErrors.has(e) ||
+    isMtlsAliasMissing(e)
+  );
+}
+
+// `useMtls` and a discovery document without `mtls_endpoint_aliases.token_endpoint`: the engine
+// throws its own `NotSupportedError` before any request. nextjs's discovery returned an `MtlsError`,
+// which the calls that wrap discovery failures (MFA, passkey, passwordless, token exchange) then
+// reported as a discovery failure and the others reported as it was.
+function isMtlsAliasMissing(e: unknown): boolean {
+  return codeOf(e) === "mtls_endpoint_aliases_missing";
+}
+
+// A 2xx reply whose body is not JSON (a proxy or a maintenance page answered): the engine records
+// the 2xx status and no Auth0 `error`. A network failure is not told apart: the engine records
+// `0` for it, and also for an input it refuses before any request.
+function isUnanswered(statusCode: number | undefined): boolean {
+  return statusCode !== undefined && statusCode >= 200 && statusCode < 300;
 }
 
 function isEngineMfaRequired(e: unknown): boolean {
@@ -231,6 +250,10 @@ interface FeatureMapping {
   // requests, where any other failure is `unexpected_error`, as today.
   tokenEndpoint?: boolean;
   unexpectedDescription?: string;
+  // Passkey calls: a 429 is `too_many_requests` whatever Auth0's body says.
+  rateLimited?: boolean;
+  // Passwordless calls: a 2xx reply whose body is not JSON is `unexpected_error`.
+  unansweredIsUnexpected?: boolean;
 }
 
 const featureMappings: Partial<Record<EngineOperation, FeatureMapping>> = {
@@ -259,24 +282,28 @@ const featureMappings: Partial<Record<EngineOperation, FeatureMapping>> = {
     tokenEndpoint: true
   },
   passkeyRegister: {
+    rateLimited: true,
     ErrorClass: PasskeyRegisterError,
     engineCode: "passkey_register_error",
     defaultDescription: "Failed to get passkey signup challenge",
     unexpectedDescription: "Unexpected error during passkey signup challenge"
   },
   passkeyChallenge: {
+    rateLimited: true,
     ErrorClass: PasskeyChallengeError,
     engineCode: "passkey_challenge_error",
     defaultDescription: "Failed to get passkey login challenge",
     unexpectedDescription: "Unexpected error during passkey login challenge"
   },
   passkeyGetToken: {
+    rateLimited: true,
     ErrorClass: PasskeyGetTokenError,
     engineCode: "passkey_get_token_error",
     defaultDescription: "Passkey verification failed",
     tokenEndpoint: true
   },
   passwordlessStart: {
+    unansweredIsUnexpected: true,
     ErrorClass: PasswordlessStartError,
     engineCode: "passwordless_start_error",
     defaultDescription: "Failed to start passwordless flow",
@@ -289,6 +316,7 @@ const featureMappings: Partial<Record<EngineOperation, FeatureMapping>> = {
     tokenEndpoint: true
   },
   passwordlessDbChallenge: {
+    unansweredIsUnexpected: true,
     ErrorClass: PasswordlessDbChallengeError,
     engineCode: "passwordless_challenge_error",
     defaultDescription: "Failed to request OTP challenge",
@@ -407,6 +435,36 @@ export function createErrorMapper({
         AccessTokenErrorCode.SESSION_EXPIRED,
         "The session has expired and the user must re-authenticate."
       );
+    }
+    // A 429 is identified by its status, never by its body: a limiter can answer with plain text,
+    // and the JSON `error` differs between limiters. `too_many_attempts` (a brute-force block,
+    // where waiting does not help) keeps its own code.
+    if (
+      mapping.rateLimited &&
+      code === mapping.engineCode &&
+      (e as EngineError).statusCode === 429
+    ) {
+      const cause = causeOf(e);
+      const auth0Error =
+        !!cause?.error &&
+        cause.error !== "unknown_error" &&
+        cause.error !== mapping.engineCode;
+      return new ErrorClass(
+        cause?.error === "too_many_attempts"
+          ? "too_many_attempts"
+          : "too_many_requests",
+        cause?.error_description ||
+          "Too many requests. Please try again later.",
+        auth0Error ? apiErrorBodyFrom(e) : undefined
+      );
+    }
+    if (
+      mapping.unansweredIsUnexpected &&
+      code === mapping.engineCode &&
+      !causeOf(e)?.error &&
+      isUnanswered((e as EngineError).statusCode)
+    ) {
+      return new ErrorClass("unexpected_error", mapping.unexpectedDescription!);
     }
     if (code === mapping.engineCode) {
       // Step-up only when Auth0 gave an `mfa_token`, except on MFA verify (chained MFA).
@@ -715,6 +773,14 @@ export function createErrorMapper({
         return e;
     }
 
+    if (isMtlsAliasMissing(e)) {
+      return new MtlsError(
+        MtlsErrorCode.MTLS_ENDPOINT_ALIASES_MISSING,
+        "useMtls is enabled but the authorization server discovery document does not advertise " +
+          "mtls_endpoint_aliases.token_endpoint. Ensure mTLS is enabled on your Auth0 tenant and that requests " +
+          "are routed through your custom domain."
+      );
+    }
     return isDiscoveryShaped(e) ? new DiscoveryError() : e;
   }
 

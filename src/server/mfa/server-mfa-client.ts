@@ -267,8 +267,9 @@ export class ServerMfaClient implements MfaClient {
 }
 
 /**
- * nextjs's authenticator shape from the engine's fields. Auth0's docs name the channel
- * `oob_channels` and type it as a string; the engine types it as a list, so both are read.
+ * nextjs's authenticator shape from the engine's fields. The channel is Auth0's `oob_channel`;
+ * Auth0's docs also name it `oob_channels` and type it as a string, and the engine types that one
+ * as a list, so all are read.
  */
 function toAuthenticator(auth: AuthenticatorResponse): Authenticator {
   const channels = auth.oobChannels as string[] | string | undefined;
@@ -278,7 +279,8 @@ function toAuthenticator(auth: AuthenticatorResponse): Authenticator {
     type: auth.type,
     active: auth.active,
     name: auth.name,
-    oobChannel: Array.isArray(channels) ? channels[0] : channels
+    oobChannel:
+      auth.oobChannel ?? (Array.isArray(channels) ? channels[0] : channels)
   };
 }
 

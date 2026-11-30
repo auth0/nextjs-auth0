@@ -82,17 +82,24 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     identifier: string,
     ctx?: CookieContext
   ): Promise<StateData | undefined> {
-    const stateData = await super.get(identifier, ctx);
-    if (stateData || !ctx) {
-      return stateData;
-    }
+    try {
+      const stateData = await super.get(identifier, ctx);
+      if (stateData || !ctx) {
+        return stateData;
+      }
 
-    const legacySession = await readLegacySession(
-      ctx.reqCookies,
-      this.#sessionName,
-      this.#secret
-    );
-    return legacySession ? this.#fromLegacySession(legacySession) : undefined;
+      const legacySession = await readLegacySession(
+        ctx.reqCookies,
+        this.#sessionName,
+        this.#secret
+      );
+      return legacySession ? this.#fromLegacySession(legacySession) : undefined;
+    } catch (e) {
+      if (ctx?.ignoreReadErrors) {
+        return undefined;
+      }
+      throw e;
+    }
   }
 
   override async set(

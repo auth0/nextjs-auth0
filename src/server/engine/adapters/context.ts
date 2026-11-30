@@ -31,6 +31,12 @@ export interface CookieContext {
    */
   writeFailed?: boolean;
   /**
+   * When `true`, a session that cannot be read (a store that throws, a cookie the engine cannot
+   * decrypt) counts as no session. Set for the login callback, which nextjs never read the old
+   * session in: the login replaces it.
+   */
+  ignoreReadErrors?: boolean;
+  /**
    * Request headers, passed to the user's domain resolver.
    */
   headers?: Headers;

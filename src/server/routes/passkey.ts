@@ -102,7 +102,7 @@ export async function handlePasskeyChallenge(
  * Route: POST /auth/passkey/token, body `{ authSession, authResponse, connection?, organization? }`.
  * The engine saves the session; 200 with `{ success: true }`, the session cookie and no-cache
  * headers. MFA required: 403 with the sealed token. Other `PasskeyGetTokenError`s: 403, except
- * `discovery_error` and `unexpected_error` (500).
+ * `discovery_error` and `unexpected_error` (500) and `too_many_requests` (429).
  */
 export async function handlePasskeyGetToken(
   req: NextRequest,
@@ -145,6 +145,9 @@ export async function handlePasskeyGetToken(
     if (e instanceof PasskeyGetTokenError) {
       if (e.error === "discovery_error" || e.error === "unexpected_error") {
         return serverError();
+      }
+      if (e.error === "too_many_requests") {
+        return NextResponse.json(e.toJSON(), { status: 429 });
       }
       // The browser needs these to re-prompt for codes and resubmit the session.
       const errorBody: PasskeyGetTokenApiErrorResponse & {
@@ -229,7 +232,8 @@ export async function handlePasskeyEnrollmentVerify(
   }
 }
 
-// Register and challenge: `unexpected_error` 500, other errors of the class 400.
+// Register and challenge: `unexpected_error` 500, `too_many_requests` 429, other errors of the
+// class 400.
 function challengeErrorResponse(
   e: unknown,
   ErrorClass: typeof PasskeyRegisterError | typeof PasskeyChallengeError
@@ -237,6 +241,9 @@ function challengeErrorResponse(
   if (e instanceof ErrorClass) {
     if (e.error === "unexpected_error") {
       return serverError();
+    }
+    if (e.error === "too_many_requests") {
+      return NextResponse.json(e.toJSON(), { status: 429 });
     }
     return NextResponse.json(e.toJSON(), { status: 400 });
   }

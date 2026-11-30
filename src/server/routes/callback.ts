@@ -186,6 +186,9 @@ export async function handleCallback(
       }
     }
   };
+  // The engine reads the session the browser holds, to merge it. nextjs never read it: the login
+  // replaces it, so one that cannot be read must not stop the login.
+  const loginCtx = { ...ctx, ignoreReadErrors: true };
   try {
     let result: InteractiveLoginResult | undefined;
     if (magicLink) {
@@ -193,14 +196,14 @@ export async function handleCallback(
       // magic link was sent.
       await engine.completePasswordlessMagicLink(
         callbackUrl,
-        ctx,
+        loginCtx,
         dpopKeyPair ? { dpopKeyPair } : undefined,
         loginOptions
       );
     } else {
       result = await engine.completeInteractiveLogin(
         callbackUrl,
-        ctx,
+        loginCtx,
         dpopKeyPair ? { dpopKeyPair } : undefined,
         loginOptions
       );
