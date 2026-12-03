@@ -96,20 +96,31 @@ export function buildForwardedRequestHeaders(request: NextRequest): Headers {
  *
  * This function:
  * 1. Strips all hop-by-hop headers as defined by https://datatracker.ietf.org/doc/html/rfc2616#section-13.5.1.
+ * 2. Strips the Location header from responses that are not redirects.
  *
  * @param request The incoming Response object.
  * @returns A WHATWG Headers object suitable for `fetch`.
  */
 export function buildForwardedResponseHeaders(response: Response): Headers {
   const forwardedHeaders = new Headers();
+  const isRedirect = response.status >= 300 && response.status < 400;
 
   response.headers.forEach((value, key) => {
     const lowerKey = key.toLowerCase();
 
     // Only forward if it's not a hop-by-hop header
-    if (!HOP_BY_HOP_HEADERS.has(lowerKey)) {
-      forwardedHeaders.set(key, value);
+    if (HOP_BY_HOP_HEADERS.has(lowerKey)) {
+      return;
     }
+
+    // Vercel treats a middleware response with a Location header as a redirect and
+    // drops its body, even when the status is not a redirect. APIs such as My
+    // Organization send Location on 201 responses, so keep it only on redirects.
+    if (lowerKey === "location" && !isRedirect) {
+      return;
+    }
+
+    forwardedHeaders.set(key, value);
   });
 
   return forwardedHeaders;
