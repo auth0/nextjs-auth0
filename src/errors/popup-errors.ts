@@ -1,7 +1,7 @@
 import { SdkError } from "./sdk-error.js";
 
 /**
- * Thrown when the browser blocks the popup window opened by {@link mfa.challengeWithPopup}.
+ * Thrown when the browser blocks the popup window opened by `mfa.challengeWithPopup()`.
  *
  * Most browsers block popups unless they are triggered by a direct user action
  * (e.g., a click handler). Prompt the user to allow popups for your site.
@@ -96,7 +96,7 @@ export class PopupTimeoutError extends SdkError {
 }
 
 /**
- * Thrown when {@link mfa.challengeWithPopup} is called while another popup is already active.
+ * Thrown when `mfa.challengeWithPopup()` is called while another popup is already active.
  *
  * Only one popup flow is allowed at a time, regardless of audience. Wait for the
  * current popup to complete or be cancelled before starting another.
@@ -127,7 +127,7 @@ export class PopupInProgressError extends SdkError {
 }
 
 /**
- * Thrown when {@link mfa.challengeWithPopup} is called outside of a browser context
+ * Thrown when `mfa.challengeWithPopup()` is called outside of a browser context
  * (e.g., in a Server Component, Route Handler, or middleware).
  *
  * `challengeWithPopup()` requires `window` and can only run in client components.
