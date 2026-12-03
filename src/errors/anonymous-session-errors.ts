@@ -47,6 +47,7 @@ export class AnonymousSessionError extends SdkError {
  * server description names the concrete cause (which audience was rejected,
  * which scope was refused) while the canned message only restates the code.
  * @param rawBody Raw error body or underlying cause (optional)
+ * @returns An `AnonymousSessionError` carrying the code, a message and the cause.
  *
  * @category Session
  */
@@ -98,6 +99,9 @@ export function mapAnonymousErrorCode(
  * Map an anonymous-session error code to its HTTP status per DESIGN §3.C7.
  * 401 invalid_client; 403 feature_not_enabled / unauthorized_client;
  * 500 server_error / invalid_response; 400 for every other (client/request) code.
+ *
+ * @param code The anonymous-session error code.
+ * @returns The HTTP status code for that error code.
  *
  * @category Session
  */
