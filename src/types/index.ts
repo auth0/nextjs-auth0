@@ -21,14 +21,24 @@ export interface TokenSet {
   token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
 }
 
-/** @category Access Tokens */
+/**
+ * An access token stored in the session for one audience.
+ *
+ * @category Access Tokens
+ */
 export interface AccessTokenSet {
+  /** The access token. */
   accessToken: string;
+  /** The scopes granted for this token. */
   scope?: string;
+  /** The scopes that were requested for this token. */
   requestedScope?: string;
+  /** The audience the access token was issued for. */
   audience: string;
-  expiresAt: number; // the time at which the access token expires in seconds since epoch
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  /** The time at which the access token expires, in seconds since epoch. */
+  expiresAt: number;
+  /** The type of the access token, for example `Bearer` or `DPoP`. */
+  token_type?: string;
 }
 
 /**
