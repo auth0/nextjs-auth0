@@ -88,7 +88,7 @@
   "dependencies": {
     "@edge-runtime/cookies": "^5.0.1",
     "@panva/hkdf": "^1.2.1",
-    "jose": "^6.0.11",
+    "jose": "^6.1.0",
     "oauth4webapi": "^3.8.2",
     "openid-client": "^6.8.0",
     "swr": "^2.2.5"
