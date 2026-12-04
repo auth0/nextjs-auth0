@@ -299,6 +299,13 @@ export interface Auth0ClientOptions {
    */
   noContentProfileResponseWhenUnauthenticated?: boolean;
 
+  /**
+   * Controls whether multiple parallel login transactions are allowed.
+   * When `false`, only one transaction cookie is kept at a time.
+   * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
+   *
+   * Defaults to `true`.
+   */
   enableParallelTransactions?: boolean;
 
   /**

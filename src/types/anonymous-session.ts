@@ -73,7 +73,13 @@ export interface AnonymousSessionConfig {
  *
  * @category Session
  */
-export type UseAnonymousSessionOptions = { route?: string };
+export type UseAnonymousSessionOptions = {
+  /**
+   * Custom route for the anonymous session endpoint.
+   * If not specified, falls back to the NEXT_PUBLIC_ANONYMOUS_SESSION_ROUTE environment variable or "/auth/anonymous-session".
+   */
+  route?: string;
+};
 
 /**
  * Internal cookie payload (stays encrypted in cookie; never surfaces to SDK consumer)

@@ -11,7 +11,20 @@ export type GenerateSessionCookieConfig = {
   secret: string;
 };
 
-/** @category Testing */
+/**
+ * Generates an encrypted session cookie value for tests, so a test can act as
+ * an authenticated user without going through the login flow.
+ *
+ * If `session` has no `internal` property, one is added to it with a fixed
+ * `sid` and the current time as `createdAt`. The cookie expires one hour after
+ * it is generated.
+ *
+ * @param session - The session data to store in the cookie.
+ * @param config - The configuration, including the `secret` that must match the SDK configuration.
+ * @returns The encrypted cookie value.
+ *
+ * @category Testing
+ */
 export const generateSessionCookie = async (
   session: Partial<SessionData>,
   config: GenerateSessionCookieConfig

@@ -90,7 +90,15 @@ function decodeRequestOptions(
 // Converts all ArrayBuffers back to base64url strings for JSON transport.
 // ---------------------------------------------------------------------------
 
-/** @category Passkeys */
+/**
+ * Converts a `PublicKeyCredential` returned by the browser into a JSON-safe
+ * object, encoding every `ArrayBuffer` as a base64url string.
+ *
+ * @param credential - The credential returned by `navigator.credentials.create()` or `navigator.credentials.get()`.
+ * @returns The serialized credential, ready to send to the server.
+ *
+ * @category Passkeys
+ */
 export function serializeCredential(
   credential: PublicKeyCredential
 ): PasskeyAuthResponse {

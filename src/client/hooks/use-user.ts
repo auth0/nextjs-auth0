@@ -25,6 +25,9 @@ export type UseUserOptions = {
  * React hook that fetches the logged-in user from the profile route. Returns
  * `user`, `isLoading`, `error` and `invalidate()` to refetch.
  *
+ * @param options - Optional settings, such as a custom `route` for the profile endpoint.
+ * @returns An object with `user` (the logged-in user, `null` when there is none or the request failed, `undefined` until the first response), `isLoading`, `error` and `invalidate()` which refetches the user.
+ *
  * @category Getting Started
  */
 export function useUser(options: UseUserOptions = {}) {
