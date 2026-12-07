@@ -282,6 +282,17 @@ export interface Auth0ClientOptions {
   enableAccessTokenEndpoint?: boolean;
 
   /**
+   * Boolean value to enable the `/auth/access-token/scope` endpoint, which returns the scopes
+   * granted to the session's access token for an audience without returning the token.
+   *
+   * Only the configured `audience`, the audiences in the `authorizationParameters.scope` map, and
+   * the My Account (`/me/`) and My Organization (`/my-org/`) audiences are accepted.
+   *
+   * Defaults to `true`. Independent of `enableAccessTokenEndpoint`.
+   */
+  enableAccessTokenScopeEndpoint?: boolean;
+
+  /**
    * Number of seconds to refresh access tokens early when calling `getAccessToken`.
    * This is a server-side buffer applied to token expiration checks. For example,
    * with a buffer of 60 seconds, tokens expiring within the next minute will be
@@ -730,6 +741,9 @@ export class Auth0Client {
       profile: process.env.NEXT_PUBLIC_PROFILE_ROUTE || "/auth/profile",
       accessToken:
         process.env.NEXT_PUBLIC_ACCESS_TOKEN_ROUTE || "/auth/access-token",
+      accessTokenScope:
+        process.env.NEXT_PUBLIC_ACCESS_TOKEN_SCOPE_ROUTE ||
+        "/auth/access-token/scope",
       federatedDomain:
         process.env.NEXT_PUBLIC_FEDERATED_DOMAIN_ROUTE ||
         "/auth/federated-domain",
@@ -888,6 +902,8 @@ export class Auth0Client {
           httpTimeout: options.httpTimeout,
           enableTelemetry: options.enableTelemetry,
           enableAccessTokenEndpoint: options.enableAccessTokenEndpoint,
+          enableAccessTokenScopeEndpoint:
+            options.enableAccessTokenScopeEndpoint,
           noContentProfileResponseWhenUnauthenticated:
             options.noContentProfileResponseWhenUnauthenticated,
           enableConnectAccountEndpoint: options.enableConnectAccountEndpoint,

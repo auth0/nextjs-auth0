@@ -3223,6 +3223,27 @@ This will log:
 - Session updates
 - Errors and warnings
 
+### Reading the granted scopes
+
+The proxy keeps tokens on the server, so the browser can't see which scopes a token was granted. Call `/auth/access-token/scope` to read them, for example to enable or disable actions in the UI. The response never contains the token.
+
+```ts
+const res = await fetch(
+  `/auth/access-token/scope?audience=${encodeURIComponent(
+    `https://${domain}/my-org/`
+  )}`
+);
+const { scope, expires_at } = await res.json();
+const granted = scope.split(" ");
+```
+
+- The scopes are read from the stored token for that audience, so a token or ID token issued for another audience (for example, a My Account call) doesn't change them.
+- If the stored token has expired, it's refreshed first (the same as the next proxied request would do) and the session is updated.
+- Only the configured `audience`, the audiences in the `authorizationParameters.scope` map, and the My Account (`/me/`) and My Organization (`/my-org/`) audiences are accepted; other audiences return `400` with `invalid_audience`. Without an `audience` parameter, the default audience is used.
+- Returns `401` without a session. The route is independent of `enableAccessTokenEndpoint`; disable it with `enableAccessTokenScopeEndpoint: false`.
+
+The scopes only drive the UI. The API still enforces them on every request.
+
 ## `<Auth0Provider />`
 
 ### Passing an initial user from the server

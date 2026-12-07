@@ -159,7 +159,8 @@ export enum AccessTokenErrorCode {
   MISSING_SESSION = "missing_session",
   MISSING_REFRESH_TOKEN = "missing_refresh_token",
   FAILED_TO_REFRESH_TOKEN = "failed_to_refresh_token",
-  SESSION_EXPIRED = "session_expired"
+  SESSION_EXPIRED = "session_expired",
+  INVALID_AUDIENCE = "invalid_audience"
 }
 
 /** @category Access Tokens */

@@ -472,6 +472,7 @@ The SDK mounts following routes:
 16. `/auth/passkey/register`: get a WebAuthn credential creation challenge for a new user signup
 17. `/auth/passkey/challenge`: get a WebAuthn credential assertion challenge for an existing user login
 18. `/auth/passkey/get-token`: verify the WebAuthn credential and create a session
+19. `/auth/access-token/scope`: the route to return the scopes granted to the session's access token for an audience, without the token
 
 > [!NOTE]
 > The passwordless routes (`/auth/passwordless/start` and `/auth/passwordless/verify`) support **Email OTP**, **SMS OTP**, and **Magic Link** flows against dedicated passwordless connections. For magic links, the user clicks the emailed link and is redirected to `/auth/callback` — no separate verify step is needed. Magic links require the `allow_magiclink_verify_without_session` tenant flag. See [Passwordless Authentication](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#passwordless-authentication) in EXAMPLES.md for full setup and usage details.
@@ -490,6 +491,9 @@ The SDK mounts following routes:
 
 > [!IMPORTANT]  
 > The `/auth/access-token` route is enabled by default, but is only necessary when the access token is needed on the client-side. If this isn't something you need, you can disable this endpoint by setting `enableAccessTokenEndpoint` to `false`.
+
+> [!NOTE]
+> The `/auth/access-token/scope` route returns `audience`, `scope` (the scopes granted by the authorization server) and `expires_at`, never the token. It only accepts the configured `audience`, the audiences in the `authorizationParameters.scope` map, and the My Account and My Organization audiences. It stays available when `enableAccessTokenEndpoint` is `false`; disable it with `enableAccessTokenScopeEndpoint: false`. See [Reading the granted scopes](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#reading-the-granted-scopes).
 
 ## Session Expiry from the Upstream IdP
 

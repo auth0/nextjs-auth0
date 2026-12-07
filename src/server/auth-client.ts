@@ -329,6 +329,7 @@ export interface Routes {
   callback: string;
   profile: string;
   accessToken: string;
+  accessTokenScope?: string;
   federatedDomain: string;
   backChannelLogout: string;
   connectAccount: string;
@@ -397,6 +398,7 @@ export interface AuthClientOptions {
   httpTimeout?: number;
   enableTelemetry?: boolean;
   enableAccessTokenEndpoint?: boolean;
+  enableAccessTokenScopeEndpoint?: boolean;
   noContentProfileResponseWhenUnauthenticated?: boolean;
   enableConnectAccountEndpoint?: boolean;
   tokenRefreshBuffer?: number;
@@ -486,6 +488,7 @@ export class AuthClient {
   private authorizationServerMetadata?: oauth.AuthorizationServer;
 
   private readonly enableAccessTokenEndpoint: boolean;
+  private readonly enableAccessTokenScopeEndpoint: boolean;
   private readonly noContentProfileResponseWhenUnauthenticated: boolean;
   private readonly enableConnectAccountEndpoint: boolean;
   private readonly tokenRefreshBuffer: number;
@@ -653,6 +656,8 @@ export class AuthClient {
     this.routes = options.routes;
 
     this.enableAccessTokenEndpoint = options.enableAccessTokenEndpoint ?? true;
+    this.enableAccessTokenScopeEndpoint =
+      options.enableAccessTokenScopeEndpoint ?? true;
     this.noContentProfileResponseWhenUnauthenticated =
       options.noContentProfileResponseWhenUnauthenticated ?? false;
     this.enableConnectAccountEndpoint =
@@ -800,6 +805,12 @@ export class AuthClient {
       this.enableAccessTokenEndpoint
     ) {
       return this.handleAccessToken(req);
+    } else if (
+      method === "GET" &&
+      sanitizedPathname === this.routes.accessTokenScope &&
+      this.enableAccessTokenScopeEndpoint
+    ) {
+      return this.handleAccessTokenScope(req);
     } else if (
       method === "POST" &&
       sanitizedPathname === this.routes.federatedDomain &&
@@ -2561,6 +2572,115 @@ export class AuthClient {
     );
 
     return res;
+  }
+
+  /**
+   * Route: GET /auth/access-token/scope
+   * Returns the scopes granted to the access token for an audience, without the token.
+   * The browser can read what the session's access token allows (e.g. to enable or disable
+   * actions) while the token itself stays on the server. Only the configured audience, the
+   * audiences in the `authorizationParameters.scope` map, and the My Account and My Organization
+   * audiences are accepted.
+   */
+  async handleAccessTokenScope(req: NextRequest): Promise<NextResponse> {
+    const { error: sessionError, session } =
+      await this.getSessionWithDomainCheck(req.cookies);
+    const audience = req.nextUrl.searchParams.get("audience");
+
+    if (sessionError || !session) {
+      return NextResponse.json(
+        {
+          error: {
+            message: sessionError
+              ? sessionError.message
+              : "The user does not have an active session.",
+            code: sessionError?.code ?? AccessTokenErrorCode.MISSING_SESSION
+          }
+        },
+        {
+          status: 401
+        }
+      );
+    }
+
+    if (audience !== null && !this.#isAccessTokenScopeAudience(audience)) {
+      return NextResponse.json(
+        {
+          error: {
+            message: "The audience is not configured for this application.",
+            code: AccessTokenErrorCode.INVALID_AUDIENCE
+          }
+        },
+        {
+          status: 400
+        }
+      );
+    }
+
+    const [error, getTokenSetResponse] = await this.getTokenSet(session, {
+      audience
+    });
+
+    if (error) {
+      if (error instanceof MfaRequiredError) {
+        return this.#createMfaRequiredResponse(req, session, error);
+      }
+
+      const errorRes = NextResponse.json(
+        {
+          error: {
+            message: error.message,
+            code: error.code
+          }
+        },
+        {
+          status: 401
+        }
+      );
+
+      if (error.code === AccessTokenErrorCode.SESSION_EXPIRED) {
+        await this.sessionStore.delete(req.cookies, errorRes.cookies);
+      }
+
+      return errorRes;
+    }
+
+    const { tokenSet } = getTokenSetResponse;
+    const expiresAt =
+      typeof tokenSet.expiresAt === "number" ? tokenSet.expiresAt : 0;
+
+    const res = NextResponse.json({
+      audience:
+        audience ??
+        tokenSet.audience ??
+        this.authorizationParameters.audience ??
+        null,
+      scope: tokenSet.scope ?? tokenSet.requestedScope ?? "",
+      expires_at: expiresAt
+    });
+
+    await this.#updateSessionAfterTokenRetrieval(
+      req,
+      res,
+      session,
+      getTokenSetResponse
+    );
+    addCacheControlHeadersForSession(res);
+
+    return res;
+  }
+
+  #isAccessTokenScopeAudience(audience: string): boolean {
+    const configuredScope = this.authorizationParameters.scope;
+
+    return (
+      audience === this.authorizationParameters.audience ||
+      audience === `${this.issuer}me/` ||
+      audience === `${this.issuer}my-org/` ||
+      (typeof configuredScope === "object" &&
+        configuredScope !== null &&
+        Object.prototype.hasOwnProperty.call(configuredScope, audience))
+    );
   }
 
   async handleBackChannelLogout(req: NextRequest): Promise<NextResponse> {

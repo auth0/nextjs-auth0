@@ -12,6 +12,9 @@ export function getDefaultRoutes(): Routes {
     profile: process.env.NEXT_PUBLIC_PROFILE_ROUTE || "/auth/profile",
     accessToken:
       process.env.NEXT_PUBLIC_ACCESS_TOKEN_ROUTE || "/auth/access-token",
+    accessTokenScope:
+      process.env.NEXT_PUBLIC_ACCESS_TOKEN_SCOPE_ROUTE ||
+      "/auth/access-token/scope",
     federatedDomain:
       process.env.NEXT_PUBLIC_FEDERATED_DOMAIN_ROUTE ||
       "/auth/federated-domain",
