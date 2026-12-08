@@ -3261,7 +3261,7 @@ The SDK exposes hooks to enable you to provide custom logic that would be run at
 
 The `beforeSessionSaved` hook is run right before the session is persisted. It provides a mechanism to modify the session claims before persisting them.
 
-The hook recieves a `SessionData` object and an ID token. The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData) => Promise<SessionData>`. For example:
+The hook recieves a `SessionData` object, an ID token and, when an existing session is being updated, the previous session (see [Keeping claims from the previous session](#keeping-claims-from-the-previous-session)). The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData, idToken: string | null, previousSession?: SessionData) => Promise<SessionData>`. For example:
 
 ```ts
 import {
@@ -3304,6 +3304,31 @@ export const auth0 = new Auth0Client({
 ```
 
 Do realize that this has an impact on the size of the cookie being issued, so it's best to limit the claims to only those that are necessary for your application.
+
+#### Keeping claims from the previous session
+
+When an existing session is updated with a newly issued ID token (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), `session.user` has already been replaced by the new ID token's claims. The hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
+
+Use it to carry over claims that the new ID token does not include:
+
+```ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+
+export const auth0 = new Auth0Client({
+  async beforeSessionSaved(session, idToken, previousSession) {
+    const claim = "urn:auth0:my_org_current_user_permissions";
+
+    return {
+      ...session,
+      user: {
+        ...session.user,
+        // keep the previous value when the new ID token does not include it
+        [claim]: session.user[claim] ?? previousSession?.user[claim]
+      }
+    };
+  }
+});
+```
 
 ### `onCallback`
 

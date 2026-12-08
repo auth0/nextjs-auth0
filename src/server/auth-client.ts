@@ -242,10 +242,22 @@ import {
 } from "./transaction-store.js";
 import { filterDefaultIdTokenClaims } from "./user.js";
 
-/** @category Configuration */
+/**
+ * Called right before the session is persisted.
+ *
+ * `previousSession` is the session that was stored before this update. It is
+ * only provided when an existing session is being updated with a newly issued
+ * ID token (for example after a token refresh for another audience), where
+ * `session.user` has already been replaced by the new ID token's claims. Use
+ * `previousSession.user` to carry over claims that the new ID token does not
+ * include. It is `undefined` on login.
+ *
+ * @category Configuration
+ */
 export type BeforeSessionSavedHook = (
   session: SessionData,
-  idToken: string | null
+  idToken: string | null,
+  previousSession?: SessionData
 ) => Promise<SessionData>;
 
 /** @category Configuration */
@@ -1687,6 +1699,8 @@ export class AuthClient {
       }
 
       if (existingSession) {
+        // snapshot before the merge, which updates the session in place
+        const previousSession = structuredClone(existingSession);
         mergePopupTokenIntoSession(
           existingSession,
           oidcRes,
@@ -1695,7 +1709,8 @@ export class AuthClient {
         );
         const mergedSession = await this.finalizeSession(
           existingSession,
-          oidcRes.id_token
+          oidcRes.id_token,
+          previousSession
         );
 
         // Call onCallback after finalization with the actual saved session
@@ -5334,13 +5349,19 @@ export class AuthClient {
    */
   async finalizeSession(
     session: SessionData,
-    idToken?: string
+    idToken?: string,
+    previousSession?: SessionData
   ): Promise<SessionData> {
     if (this.beforeSessionSaved) {
-      const updatedSession = await this.beforeSessionSaved(
-        session,
-        idToken ?? null
-      );
+      // only pass `previousSession` when updating an existing session so the
+      // hook is called exactly as before on login
+      const updatedSession = previousSession
+        ? await this.beforeSessionSaved(
+            session,
+            idToken ?? null,
+            previousSession
+          )
+        : await this.beforeSessionSaved(session, idToken ?? null);
       session = {
         ...updatedSession,
         internal: session.internal
@@ -7958,6 +7979,8 @@ export class AuthClient {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (tokenSetResponse.idTokenClaims) {
         session.user = tokenSetResponse.idTokenClaims as User;
       }
@@ -7968,7 +7991,8 @@ export class AuthClient {
           ...session,
           ...sessionChanges
         },
-        tokenSetResponse.tokenSet.idToken
+        tokenSetResponse.tokenSet.idToken,
+        previousSession
       );
       await this.sessionStore.set(req.cookies, res.cookies, finalSession);
       addCacheControlHeadersForSession(res);

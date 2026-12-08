@@ -249,4 +249,80 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
     // Updated token should be in final session
     expect(updatedSession.tokenSet.accessToken).toEqual(newAccessToken);
   });
+
+  it("should pass the previous session to beforeSessionSaved so claims missing from the refreshed ID token can be carried over", async () => {
+    const claim = "urn:auth0:my_org_current_user_permissions";
+    const secret = await generateSecret(32);
+
+    let hookPreviousSession: SessionData | undefined;
+    let hookSessionUser: SessionData["user"] | undefined;
+
+    const authClient = new AuthClient({
+      transactionStore: new TransactionStore({ secret }),
+      sessionStore: new StatelessSessionStore({ secret }),
+
+      domain: domain,
+      clientId: clientId,
+      clientSecret: clientSecret,
+
+      secret,
+      appBaseUrl: appBaseUrl,
+
+      routes: getDefaultRoutes(),
+
+      beforeSessionSaved: async (session, _idToken, previousSession) => {
+        hookPreviousSession = previousSession;
+        hookSessionUser = session.user;
+
+        // restore the claim when the new ID token does not include it
+        return {
+          ...session,
+          user: {
+            ...session.user,
+            [claim]: session.user[claim] ?? previousSession?.user[claim]
+          }
+        };
+      }
+    });
+
+    const originalSession: SessionData = {
+      user: {
+        sub: sub,
+        [claim]: ["my_org:invite_members"]
+      },
+      tokenSet: {
+        accessToken: "at_old",
+        scope: "openid profile email",
+        refreshToken: refreshToken,
+        expiresAt: Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60
+      },
+      internal: {
+        sid: sid,
+        createdAt: Math.floor(Date.now() / 1000)
+      }
+    };
+
+    const expiration = Math.floor(Date.now() / 1000 + 60 * 60);
+    const sessionCookie = await encrypt(originalSession, secret, expiration);
+    const headers = new Headers();
+    headers.append("cookie", `__session=${sessionCookie}`);
+    const request = new NextRequest(new URL("/auth/access-token", appBaseUrl), {
+      method: "GET",
+      headers
+    });
+
+    const response = await authClient.handleAccessToken(request);
+    expect(response.status).toEqual(200);
+
+    // session.user was already replaced by the refreshed ID token (no claim)...
+    expect(hookSessionUser?.[claim]).toBeUndefined();
+    // ...but the previous session is available to the hook
+    expect(hookPreviousSession?.user[claim]).toEqual(["my_org:invite_members"]);
+
+    const { payload: updatedSession } = (await decrypt<SessionData>(
+      response.cookies.get("__session")!.value,
+      secret
+    )) as jose.JWTDecryptResult<SessionData>;
+    expect(updatedSession.user[claim]).toEqual(["my_org:invite_members"]);
+  });
 });

@@ -1327,6 +1327,8 @@ export class Auth0Client {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
@@ -1334,7 +1336,8 @@ export class Auth0Client {
       // if not then filter id_token claims with default rules
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -1721,7 +1724,8 @@ export class Auth0Client {
       // path (e.g. executeGetAccessToken).
       const finalSession = await authClient.finalizeSession(
         refreshedSession,
-        refreshedSession.tokenSet.idToken
+        refreshedSession.tokenSet.idToken,
+        session ?? undefined
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -2105,12 +2109,15 @@ export class Auth0Client {
     let persistedSession: SessionData = session;
     const sessionChanged = !!sessionChanges;
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       persistedSession = finalSession;
       if (persist) {
