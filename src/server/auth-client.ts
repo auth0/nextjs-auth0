@@ -242,6 +242,7 @@ import {
 } from "./transaction-store.js";
 import {
   filterDefaultIdTokenClaims,
+  isSameUserAndOrg,
   MY_ORG_PERMISSIONS_CLAIM
 } from "./user.js";
 
@@ -5372,12 +5373,8 @@ export class AuthClient {
     const previousUser = previousSession?.user;
     const previousPermissions = previousUser?.[MY_ORG_PERMISSIONS_CLAIM];
     // Only keep the stored permissions when they belong to the same user and
-    // organization. A value missing on either side is not treated as a mismatch:
-    // ID tokens for other audiences may not carry `org_id`.
-    const sameIdentity = (key: "sub" | "org_id") =>
-      previousUser?.[key] === undefined ||
-      session.user?.[key] === undefined ||
-      previousUser[key] === session.user[key];
+    // organization. A value missing on either side is not treated as a mismatch.
+    const sameIdentity = isSameUserAndOrg(previousUser, session.user);
     // In resolver (MCD) mode the stored session records the domain and issuer it
     // was created for. Permissions from another domain/issuer must not carry over.
     const previousMcd = previousSession?.internal?.mcd;
@@ -5388,8 +5385,7 @@ export class AuthClient {
     if (
       previousPermissions !== undefined &&
       session.user?.[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
-      sameIdentity("sub") &&
-      sameIdentity("org_id") &&
+      sameIdentity &&
       sameDomainAndIssuer
     ) {
       session = {

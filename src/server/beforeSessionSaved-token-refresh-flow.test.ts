@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { getDefaultRoutes } from "../test/defaults.js";
 import { generateSecret } from "../test/utils.js";
 import { SessionData } from "../types/index.js";
+import { mergePopupTokenIntoSession } from "../utils/session-helpers.js";
 import { AuthClient } from "./auth-client.js";
 import { decrypt, encrypt } from "./cookies.js";
 import { StatelessSessionStore } from "./session/stateless-session-store.js";
@@ -552,6 +553,72 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
       );
 
       expect(finalized.user[claim]).toEqual([]);
+    });
+
+    describe("popup merge", () => {
+      const popupFinalize = async (
+        stored: SessionData["user"],
+        popupClaims: SessionData["user"]
+      ) => {
+        const { authClient } = await makeClient();
+        const existing = sessionWith(stored);
+        const previous = structuredClone(existing);
+        mergePopupTokenIntoSession(
+          existing,
+          {
+            access_token: "at_popup",
+            token_type: "Bearer",
+            expires_in: 3600,
+            id_token: "id_token"
+          } as oauth.TokenEndpointResponse,
+          { audience: "https://api.example.com", scope: "openid" } as any,
+          {
+            iss: "https://example.auth0.com/",
+            aud: "x",
+            exp: 0,
+            iat: 0,
+            ...popupClaims
+          } as oauth.IDToken
+        );
+        return authClient.finalizeSession(existing, "id_token", previous);
+      };
+
+      it("does not carry the claim onto another organization", async () => {
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_b" }
+        );
+
+        expect(finalized.user.org_id).toEqual("org_b");
+        expect(finalized.user[claim]).toBeUndefined();
+      });
+
+      it("does not carry the claim onto another user", async () => {
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub: "other_user", org_id: "org_a" }
+        );
+
+        expect(finalized.user[claim]).toBeUndefined();
+      });
+
+      it("keeps the claim for the same user and organization", async () => {
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_a" }
+        );
+
+        expect(finalized.user[claim]).toEqual(["a:invite"]);
+      });
+
+      it("uses the claim carried by the popup ID token", async () => {
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_b", [claim]: ["b:read"] }
+        );
+
+        expect(finalized.user[claim]).toEqual(["b:read"]);
+      });
     });
 
     it("gives the hook its own copy of the retained permissions", async () => {

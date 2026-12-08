@@ -11,6 +11,23 @@ export const MY_ORG_PERMISSIONS_CLAIM =
   "urn:auth0:my_org_current_user_permissions";
 
 /**
+ * Whether two users are the same identity for the purpose of keeping
+ * organization-scoped data: same `sub` and same `org_id`. A value missing on
+ * either side is not treated as a mismatch.
+ *
+ * @internal
+ */
+export function isSameUserAndOrg(
+  a: { [key: string]: any } | undefined,
+  b: { [key: string]: any } | undefined
+): boolean {
+  return (["sub", "org_id"] as const).every(
+    (key) =>
+      a?.[key] === undefined || b?.[key] === undefined || a[key] === b[key]
+  );
+}
+
+/**
  * Default claims for the ID token.
  *
  * @category Session
@@ -26,7 +43,7 @@ export const DEFAULT_ID_TOKEN_CLAIMS = [
   "email_verified",
   "org_id",
   "act",
-  "urn:auth0:my_org_current_user_permissions"
+  MY_ORG_PERMISSIONS_CLAIM
 ];
 
 /**
