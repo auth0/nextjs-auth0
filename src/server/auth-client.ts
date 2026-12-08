@@ -1713,7 +1713,8 @@ export class AuthClient {
           existingSession,
           oidcRes,
           transactionState,
-          idTokenClaims
+          idTokenClaims,
+          { domain: this.domain, issuer: this.issuer }
         );
         const mergedSession = await this.finalizeSession(
           existingSession,

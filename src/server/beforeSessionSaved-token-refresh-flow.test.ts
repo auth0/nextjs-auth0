@@ -558,10 +558,12 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
     describe("popup merge", () => {
       const popupFinalize = async (
         stored: SessionData["user"],
-        popupClaims: SessionData["user"]
+        popupClaims: SessionData["user"],
+        storedMcd?: { domain: string; issuer: string }
       ) => {
         const { authClient } = await makeClient();
         const existing = sessionWith(stored);
+        if (storedMcd) existing.internal.mcd = storedMcd;
         const previous = structuredClone(existing);
         mergePopupTokenIntoSession(
           existing,
@@ -578,7 +580,8 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
             exp: 0,
             iat: 0,
             ...popupClaims
-          } as oauth.IDToken
+          } as oauth.IDToken,
+          { domain: authClient.domain, issuer: authClient.issuer }
         );
         return authClient.finalizeSession(existing, "id_token", previous);
       };
@@ -609,6 +612,39 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
         );
 
         expect(finalized.user[claim]).toEqual(["a:invite"]);
+      });
+
+      it("does not carry the claim from a session created for another issuer on the same host", async () => {
+        const { authClient } = await makeClient();
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_a" },
+          { domain: authClient.domain, issuer: `${authClient.issuer}other/` }
+        );
+
+        expect(finalized.user[claim]).toBeUndefined();
+      });
+
+      it("keeps the claim from a session created for the same domain and issuer", async () => {
+        const { authClient } = await makeClient();
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_a" },
+          { domain: authClient.domain, issuer: authClient.issuer }
+        );
+
+        expect(finalized.user[claim]).toEqual(["a:invite"]);
+      });
+
+      it("uses an explicit claim from the popup token even for another issuer", async () => {
+        const { authClient } = await makeClient();
+        const finalized = await popupFinalize(
+          { sub, org_id: "org_a", [claim]: ["a:invite"] },
+          { sub, org_id: "org_a", [claim]: [] },
+          { domain: authClient.domain, issuer: `${authClient.issuer}other/` }
+        );
+
+        expect(finalized.user[claim]).toEqual([]);
       });
 
       it("uses the claim carried by the popup ID token", async () => {
