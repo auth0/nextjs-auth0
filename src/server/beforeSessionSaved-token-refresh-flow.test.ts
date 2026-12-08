@@ -251,7 +251,7 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
   });
 
   it("should pass the previous session to beforeSessionSaved so claims missing from the refreshed ID token can be carried over", async () => {
-    const claim = "urn:auth0:my_org_current_user_permissions";
+    const claim = "https://example.com/custom_claim";
     const secret = await generateSecret(32);
 
     let hookPreviousSession: SessionData | undefined;
@@ -288,7 +288,7 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
     const originalSession: SessionData = {
       user: {
         sub: sub,
-        [claim]: ["my_org:invite_members"]
+        [claim]: ["custom"]
       },
       tokenSet: {
         accessToken: "at_old",
@@ -317,12 +317,149 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
     // session.user was already replaced by the refreshed ID token (no claim)...
     expect(hookSessionUser?.[claim]).toBeUndefined();
     // ...but the previous session is available to the hook
-    expect(hookPreviousSession?.user[claim]).toEqual(["my_org:invite_members"]);
+    expect(hookPreviousSession?.user[claim]).toEqual(["custom"]);
 
     const { payload: updatedSession } = (await decrypt<SessionData>(
       response.cookies.get("__session")!.value,
       secret
     )) as jose.JWTDecryptResult<SessionData>;
-    expect(updatedSession.user[claim]).toEqual(["my_org:invite_members"]);
+    expect(updatedSession.user[claim]).toEqual(["custom"]);
+  });
+
+  describe("My Organization permissions claim on refresh", () => {
+    const claim = "urn:auth0:my_org_current_user_permissions";
+
+    const makeClient = async (
+      beforeSessionSaved?: ConstructorParameters<
+        typeof AuthClient
+      >[0]["beforeSessionSaved"]
+    ) => {
+      const secret = await generateSecret(32);
+      const authClient = new AuthClient({
+        transactionStore: new TransactionStore({ secret }),
+        sessionStore: new StatelessSessionStore({ secret }),
+        domain,
+        clientId,
+        clientSecret,
+        secret,
+        appBaseUrl,
+        routes: getDefaultRoutes(),
+        beforeSessionSaved
+      });
+      return { authClient, secret };
+    };
+
+    const sessionWith = (user: SessionData["user"]): SessionData => ({
+      user,
+      tokenSet: {
+        accessToken: "at_old",
+        scope: "openid profile email",
+        refreshToken,
+        expiresAt: Math.floor(Date.now() / 1000) - 10 * 24 * 60 * 60
+      },
+      internal: { sid, createdAt: Math.floor(Date.now() / 1000) }
+    });
+
+    const refresh = async (
+      authClient: AuthClient,
+      secret: string,
+      session: SessionData
+    ) => {
+      const cookie = await encrypt(
+        session,
+        secret,
+        Math.floor(Date.now() / 1000 + 60 * 60)
+      );
+      const headers = new Headers();
+      headers.append("cookie", `__session=${cookie}`);
+      const response = await authClient.handleAccessToken(
+        new NextRequest(new URL("/auth/access-token", appBaseUrl), { headers })
+      );
+      expect(response.status).toEqual(200);
+      const { payload } = (await decrypt<SessionData>(
+        response.cookies.get("__session")!.value,
+        secret
+      )) as jose.JWTDecryptResult<SessionData>;
+      return payload;
+    };
+
+    it("keeps the stored claim when the refreshed ID token does not include it", async () => {
+      const { authClient, secret } = await makeClient();
+      const updated = await refresh(
+        authClient,
+        secret,
+        sessionWith({ sub, [claim]: ["my_org:invite_members"] })
+      );
+
+      expect(updated.tokenSet.accessToken).toEqual("at_new_refreshed");
+      expect(updated.user[claim]).toEqual(["my_org:invite_members"]);
+    });
+
+    it("keeps an empty stored claim", async () => {
+      const { authClient, secret } = await makeClient();
+      const updated = await refresh(
+        authClient,
+        secret,
+        sessionWith({ sub, [claim]: [] })
+      );
+
+      expect(updated.user[claim]).toEqual([]);
+    });
+
+    it("does not add the claim when the session never had it", async () => {
+      const { authClient, secret } = await makeClient();
+      const updated = await refresh(authClient, secret, sessionWith({ sub }));
+
+      expect(updated.user[claim]).toBeUndefined();
+    });
+
+    it("keeps the stored claim when a beforeSessionSaved hook is configured, and the hook can still override it", async () => {
+      let hookSessionClaim: unknown;
+      const { authClient, secret } = await makeClient(async (session) => {
+        hookSessionClaim = session.user[claim];
+        return session;
+      });
+      const updated = await refresh(
+        authClient,
+        secret,
+        sessionWith({ sub, [claim]: ["my_org:invite_members"] })
+      );
+
+      // the hook sees the preserved value and returns it
+      expect(hookSessionClaim).toEqual(["my_org:invite_members"]);
+      expect(updated.user[claim]).toEqual(["my_org:invite_members"]);
+
+      const { authClient: overriding, secret: overridingSecret } =
+        await makeClient(async (session) => ({
+          ...session,
+          user: { ...session.user, [claim]: ["overridden"] }
+        }));
+      const overridden = await refresh(
+        overriding,
+        overridingSecret,
+        sessionWith({ sub, [claim]: ["my_org:invite_members"] })
+      );
+      expect(overridden.user[claim]).toEqual(["overridden"]);
+    });
+
+    it("uses the new claim when there is no previous session (login)", async () => {
+      const { authClient } = await makeClient();
+      const session = sessionWith({ sub, [claim]: ["from_new_id_token"] });
+
+      const finalized = await authClient.finalizeSession(session, "id_token");
+
+      expect(finalized.user[claim]).toEqual(["from_new_id_token"]);
+    });
+
+    it("uses the new claim when the previous session did not have one", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub, [claim]: ["from_new_id_token"] }),
+        "id_token",
+        sessionWith({ sub })
+      );
+
+      expect(finalized.user[claim]).toEqual(["from_new_id_token"]);
+    });
   });
 });

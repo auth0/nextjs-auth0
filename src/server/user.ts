@@ -1,6 +1,16 @@
 import type { User } from "../types/index.js";
 
 /**
+ * Claim holding the effective `my_org:*` permissions of the user in their
+ * current organization. Auth0 only adds it to ID tokens issued for the My
+ * Organization audience.
+ *
+ * @internal
+ */
+export const MY_ORG_PERMISSIONS_CLAIM =
+  "urn:auth0:my_org_current_user_permissions";
+
+/**
  * Default claims for the ID token.
  *
  * @category Session

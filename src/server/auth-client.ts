@@ -240,7 +240,10 @@ import {
   TransactionState,
   TransactionStore
 } from "./transaction-store.js";
-import { filterDefaultIdTokenClaims } from "./user.js";
+import {
+  filterDefaultIdTokenClaims,
+  MY_ORG_PERMISSIONS_CLAIM
+} from "./user.js";
 
 /**
  * Called right before the session is persisted.
@@ -5346,12 +5349,30 @@ export class AuthClient {
    * If a `beforeSessionSaved` callback is configured, it will be invoked to allow
    * custom processing of the session and ID token. Otherwise, default filtering
    * will be applied to remove standard ID token claims from the user object.
+   *
+   * When an existing session is updated (`previousSession` is set), the My
+   * Organization permissions claim already stored on it is kept, because Auth0
+   * only adds it to ID tokens for the My Organization audience and a refresh for
+   * another audience would otherwise drop it. It is only replaced on a new login.
+   * This runs before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
     idToken?: string,
     previousSession?: SessionData
   ): Promise<SessionData> {
+    const previousPermissions =
+      previousSession?.user?.[MY_ORG_PERMISSIONS_CLAIM];
+    if (previousPermissions !== undefined) {
+      session = {
+        ...session,
+        user: {
+          ...session.user,
+          [MY_ORG_PERMISSIONS_CLAIM]: previousPermissions
+        }
+      };
+    }
+
     if (this.beforeSessionSaved) {
       // only pass `previousSession` when updating an existing session so the
       // hook is called exactly as before on login
