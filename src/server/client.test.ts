@@ -2516,6 +2516,8 @@ describe("Auth0Client", () => {
         refreshedSession.tokenSet.idToken,
         mockSession
       );
+      // a snapshot, not the live session
+      expect(finalizeSession.mock.calls[0][2]).not.toBe(mockSession);
       expect(saveToSession).toHaveBeenCalledWith(
         finalizedSession,
         undefined,

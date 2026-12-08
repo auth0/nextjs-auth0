@@ -248,12 +248,16 @@ import {
 /**
  * Called right before the session is persisted.
  *
- * `previousSession` is the session that was stored before this update. It is
- * only provided when an existing session is being updated with a newly issued
- * ID token (for example after a token refresh for another audience), where
- * `session.user` has already been replaced by the new ID token's claims. Use
- * `previousSession.user` to carry over claims that the new ID token does not
- * include. It is `undefined` on login.
+ * `previousSession` is a snapshot of the session as it was stored before this
+ * update. It is provided when an existing session is updated, for example after
+ * a token refresh for another audience, and is `undefined` when a new session
+ * is created (login).
+ *
+ * Do not assume that `previousSession` means the ID token claims were replaced:
+ * a refresh that returns no ID token leaves `session.user` unchanged, and popup
+ * updates merge the new claims into the existing user. When the new ID token
+ * replaced `session.user`, use `previousSession.user` to carry over claims it
+ * does not include.
  *
  * @category Configuration
  */
@@ -5354,21 +5358,35 @@ export class AuthClient {
    * Organization permissions claim already stored on it is kept, because Auth0
    * only adds it to ID tokens for the My Organization audience and a refresh for
    * another audience would otherwise drop it. It is only replaced on a new login.
-   * This runs before `beforeSessionSaved`, which can still override it.
+   * It is not kept when the stored and the new user have different `sub` or
+   * `org_id` values (e.g. a popup login for another organization). This runs
+   * before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
     idToken?: string,
     previousSession?: SessionData
   ): Promise<SessionData> {
-    const previousPermissions =
-      previousSession?.user?.[MY_ORG_PERMISSIONS_CLAIM];
-    if (previousPermissions !== undefined) {
+    const previousUser = previousSession?.user;
+    const previousPermissions = previousUser?.[MY_ORG_PERMISSIONS_CLAIM];
+    // Only keep the stored permissions when they belong to the same user and
+    // organization. A value missing on either side is not treated as a mismatch:
+    // ID tokens for other audiences may not carry `org_id`.
+    const sameIdentity = (key: "sub" | "org_id") =>
+      previousUser?.[key] === undefined ||
+      session.user?.[key] === undefined ||
+      previousUser[key] === session.user[key];
+    if (
+      previousPermissions !== undefined &&
+      sameIdentity("sub") &&
+      sameIdentity("org_id")
+    ) {
       session = {
         ...session,
         user: {
           ...session.user,
-          [MY_ORG_PERMISSIONS_CLAIM]: previousPermissions
+          // copy, so a hook mutating it does not change `previousSession`
+          [MY_ORG_PERMISSIONS_CLAIM]: structuredClone(previousPermissions)
         }
       };
     }

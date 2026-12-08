@@ -451,6 +451,56 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
       expect(finalized.user[claim]).toEqual(["from_new_id_token"]);
     });
 
+    it("keeps the stored claim when the new user has no org_id", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub, name: "no org id" }),
+        "id_token",
+        sessionWith({ sub, org_id: "org_a", [claim]: ["a"] })
+      );
+
+      expect(finalized.user[claim]).toEqual(["a"]);
+    });
+
+    it("uses the new claim when the organization differs (e.g. popup login for another org)", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub, org_id: "org_b", [claim]: [] }),
+        "id_token",
+        sessionWith({ sub, org_id: "org_a", [claim]: ["a:invite"] })
+      );
+
+      expect(finalized.user[claim]).toEqual([]);
+    });
+
+    it("does not carry the claim over to a different user", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub: "other_user" }),
+        "id_token",
+        sessionWith({ sub, [claim]: ["a:invite"] })
+      );
+
+      expect(finalized.user[claim]).toBeUndefined();
+    });
+
+    it("gives the hook its own copy of the retained permissions", async () => {
+      const previous = sessionWith({ sub, [claim]: ["a", "b"] });
+      const { authClient } = await makeClient(async (session) => {
+        (session.user[claim] as string[]).splice(0, 1);
+        return session;
+      });
+
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub }),
+        "id_token",
+        previous
+      );
+
+      expect(finalized.user[claim]).toEqual(["b"]);
+      expect(previous.user[claim]).toEqual(["a", "b"]);
+    });
+
     it("uses the new claim when the previous session did not have one", async () => {
       const { authClient } = await makeClient();
       const finalized = await authClient.finalizeSession(

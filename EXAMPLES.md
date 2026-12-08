@@ -3104,7 +3104,7 @@ Common scopes for My Organization API:
 
 Auth0 includes a `urn:auth0:my_org_current_user_permissions` claim in the ID token containing all `my_org:*` permissions the authenticated user holds in their current organization. The SDK passes this claim through to `session.user` automatically — no additional scope or `beforeSessionSaved` configuration is required.
 
-The permissions are cached in the encrypted session cookie, so there is no extra network call on each component mount. Auth0 only adds the claim to ID tokens issued for the My Organization audience, so the SDK keeps the value stored in the session when the session is later updated with an ID token for another audience (for example after a My Account call). The stored value is only replaced when the user logs in again, which means permission changes made in Auth0 show up after the next login. A `beforeSessionSaved` hook can override this.
+The permissions are cached in the encrypted session cookie, so there is no extra network call on each component mount. Auth0 only adds the claim to ID tokens issued for the My Organization audience, so the SDK keeps the value stored in the session when the session is later updated with an ID token for another audience (for example after a My Account call). The stored value is only replaced when the user logs in again, which means permission changes made in Auth0 show up after the next login. It is not kept if the stored and the new user have a different `sub` or `org_id`, such as a popup login for another organization. A `beforeSessionSaved` hook can override this.
 
 #### Server Component
 
@@ -3307,7 +3307,9 @@ Do realize that this has an impact on the size of the cookie being issued, so it
 
 #### Keeping claims from the previous session
 
-When an existing session is updated with a newly issued ID token (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), `session.user` has already been replaced by the new ID token's claims. The hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
+When an existing session is updated (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), the hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
+
+Do not assume that `previousSession` means the ID token claims were replaced. A refresh that returns no ID token leaves `session.user` unchanged, and popup updates merge the new claims into the existing user. Compare `session.user` with `previousSession.user` instead of relying on its presence.
 
 Use it to carry over claims that the new ID token does not include. (`urn:auth0:my_org_current_user_permissions` is already kept by the SDK, see [Reading Organization Permissions](#reading-organization-permissions).)
 

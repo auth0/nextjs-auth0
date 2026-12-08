@@ -1725,7 +1725,8 @@ export class Auth0Client {
       const finalSession = await authClient.finalizeSession(
         refreshedSession,
         refreshedSession.tokenSet.idToken,
-        session ?? undefined
+        // refreshedSession shares nested data with `session`, so snapshot it
+        session ? structuredClone(session) : undefined
       );
       await this.saveToSession(finalSession, req, res);
     }
