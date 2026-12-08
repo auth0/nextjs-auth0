@@ -484,6 +484,76 @@ describe("AuthClient - beforeSessionSaved hook", async () => {
       expect(finalized.user[claim]).toBeUndefined();
     });
 
+    it("does not carry the claim over from a session created for a different domain", async () => {
+      const { authClient } = await makeClient();
+      const previous = sessionWith({ sub, [claim]: ["a:invite"] });
+      previous.internal.mcd = {
+        domain: "other.auth0.com",
+        issuer: "https://other.auth0.com/"
+      };
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub }),
+        "id_token",
+        previous
+      );
+
+      expect(finalized.user[claim]).toBeUndefined();
+    });
+
+    it("does not carry the claim over from a session with a different issuer", async () => {
+      const { authClient } = await makeClient();
+      const previous = sessionWith({ sub, [claim]: ["a:invite"] });
+      previous.internal.mcd = {
+        domain,
+        issuer: "https://other.auth0.com/"
+      };
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub }),
+        "id_token",
+        previous
+      );
+
+      expect(finalized.user[claim]).toBeUndefined();
+    });
+
+    it("keeps the claim when the session was created for the same domain and issuer", async () => {
+      const { authClient } = await makeClient();
+      const previous = sessionWith({ sub, [claim]: ["a:invite"] });
+      previous.internal.mcd = {
+        domain: authClient.domain,
+        issuer: authClient.issuer
+      };
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub }),
+        "id_token",
+        previous
+      );
+
+      expect(finalized.user[claim]).toEqual(["a:invite"]);
+    });
+
+    it("uses the new claim when the refreshed ID token carries it", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub, [claim]: ["new:permission"] }),
+        "id_token",
+        sessionWith({ sub, [claim]: ["old:permission"] })
+      );
+
+      expect(finalized.user[claim]).toEqual(["new:permission"]);
+    });
+
+    it("uses an empty new claim instead of the stored one", async () => {
+      const { authClient } = await makeClient();
+      const finalized = await authClient.finalizeSession(
+        sessionWith({ sub, [claim]: [] }),
+        "id_token",
+        sessionWith({ sub, [claim]: ["old:permission"] })
+      );
+
+      expect(finalized.user[claim]).toEqual([]);
+    });
+
     it("gives the hook its own copy of the retained permissions", async () => {
       const previous = sessionWith({ sub, [claim]: ["a", "b"] });
       const { authClient } = await makeClient(async (session) => {

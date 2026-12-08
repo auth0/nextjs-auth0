@@ -5357,10 +5357,12 @@ export class AuthClient {
    * When an existing session is updated (`previousSession` is set), the My
    * Organization permissions claim already stored on it is kept, because Auth0
    * only adds it to ID tokens for the My Organization audience and a refresh for
-   * another audience would otherwise drop it. It is only replaced on a new login.
+   * another audience would otherwise drop it. A value carried by the new ID token
+   * always wins; the stored one is only a fallback when the new token has none.
    * It is not kept when the stored and the new user have different `sub` or
-   * `org_id` values (e.g. a popup login for another organization). This runs
-   * before `beforeSessionSaved`, which can still override it.
+   * `org_id` values (e.g. a popup login for another organization), or when the
+   * stored session was created for a different domain or issuer (MCD). This
+   * runs before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
@@ -5376,10 +5378,19 @@ export class AuthClient {
       previousUser?.[key] === undefined ||
       session.user?.[key] === undefined ||
       previousUser[key] === session.user[key];
+    // In resolver (MCD) mode the stored session records the domain and issuer it
+    // was created for. Permissions from another domain/issuer must not carry over.
+    const previousMcd = previousSession?.internal?.mcd;
+    const sameDomainAndIssuer =
+      !previousMcd ||
+      (previousMcd.domain === this.domain &&
+        previousMcd.issuer === this.issuer);
     if (
       previousPermissions !== undefined &&
+      session.user?.[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
       sameIdentity("sub") &&
-      sameIdentity("org_id")
+      sameIdentity("org_id") &&
+      sameDomainAndIssuer
     ) {
       session = {
         ...session,
