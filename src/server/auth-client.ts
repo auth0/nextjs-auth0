@@ -240,12 +240,32 @@ import {
   TransactionState,
   TransactionStore
 } from "./transaction-store.js";
-import { filterDefaultIdTokenClaims } from "./user.js";
+import {
+  filterDefaultIdTokenClaims,
+  isSameUserAndOrg,
+  MY_ORG_PERMISSIONS_CLAIM
+} from "./user.js";
 
-/** @category Configuration */
+/**
+ * Called right before the session is persisted.
+ *
+ * `previousSession` is a snapshot of the session as it was stored before this
+ * update. It is provided when an existing session is updated, for example after
+ * a token refresh for another audience, and is `undefined` when a new session
+ * is created (login).
+ *
+ * Do not assume that `previousSession` means the ID token claims were replaced:
+ * a refresh that returns no ID token leaves `session.user` unchanged, and popup
+ * updates merge the new claims into the existing user. When the new ID token
+ * replaced `session.user`, use `previousSession.user` to carry over claims it
+ * does not include.
+ *
+ * @category Configuration
+ */
 export type BeforeSessionSavedHook = (
   session: SessionData,
-  idToken: string | null
+  idToken: string | null,
+  previousSession?: SessionData
 ) => Promise<SessionData>;
 
 /** @category Configuration */
@@ -1687,15 +1707,19 @@ export class AuthClient {
       }
 
       if (existingSession) {
+        // snapshot before the merge, which updates the session in place
+        const previousSession = structuredClone(existingSession);
         mergePopupTokenIntoSession(
           existingSession,
           oidcRes,
           transactionState,
-          idTokenClaims
+          idTokenClaims,
+          { domain: this.domain, issuer: this.issuer }
         );
         const mergedSession = await this.finalizeSession(
           existingSession,
-          oidcRes.id_token
+          oidcRes.id_token,
+          previousSession
         );
 
         // Call onCallback after finalization with the actual saved session
@@ -5331,16 +5355,60 @@ export class AuthClient {
    * If a `beforeSessionSaved` callback is configured, it will be invoked to allow
    * custom processing of the session and ID token. Otherwise, default filtering
    * will be applied to remove standard ID token claims from the user object.
+   *
+   * When an existing session is updated (`previousSession` is set), the My
+   * Organization permissions claim already stored on it is kept, because Auth0
+   * only adds it to ID tokens for the My Organization audience and a refresh for
+   * another audience would otherwise drop it. A value carried by the new ID token
+   * always wins; the stored one is only a fallback when the new token has none.
+   * It is not kept when the stored and the new user have different `sub` or
+   * `org_id` values (e.g. a popup login for another organization), or when the
+   * stored session was created for a different domain or issuer (MCD). This
+   * runs before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
-    idToken?: string
+    idToken?: string,
+    previousSession?: SessionData
   ): Promise<SessionData> {
+    const previousUser = previousSession?.user;
+    const previousPermissions = previousUser?.[MY_ORG_PERMISSIONS_CLAIM];
+    // Only keep the stored permissions when they belong to the same user and
+    // organization. A value missing on either side is not treated as a mismatch.
+    const sameIdentity = isSameUserAndOrg(previousUser, session.user);
+    // In resolver (MCD) mode the stored session records the domain and issuer it
+    // was created for. Permissions from another domain/issuer must not carry over.
+    const previousMcd = previousSession?.internal?.mcd;
+    const sameDomainAndIssuer =
+      !previousMcd ||
+      (previousMcd.domain === this.domain &&
+        previousMcd.issuer === this.issuer);
+    if (
+      previousPermissions !== undefined &&
+      session.user?.[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+      sameIdentity &&
+      sameDomainAndIssuer
+    ) {
+      session = {
+        ...session,
+        user: {
+          ...session.user,
+          // copy, so a hook mutating it does not change `previousSession`
+          [MY_ORG_PERMISSIONS_CLAIM]: structuredClone(previousPermissions)
+        }
+      };
+    }
+
     if (this.beforeSessionSaved) {
-      const updatedSession = await this.beforeSessionSaved(
-        session,
-        idToken ?? null
-      );
+      // only pass `previousSession` when updating an existing session so the
+      // hook is called exactly as before on login
+      const updatedSession = previousSession
+        ? await this.beforeSessionSaved(
+            session,
+            idToken ?? null,
+            previousSession
+          )
+        : await this.beforeSessionSaved(session, idToken ?? null);
       session = {
         ...updatedSession,
         internal: session.internal
@@ -7958,6 +8026,8 @@ export class AuthClient {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (tokenSetResponse.idTokenClaims) {
         session.user = tokenSetResponse.idTokenClaims as User;
       }
@@ -7968,7 +8038,8 @@ export class AuthClient {
           ...session,
           ...sessionChanges
         },
-        tokenSetResponse.tokenSet.idToken
+        tokenSetResponse.tokenSet.idToken,
+        previousSession
       );
       await this.sessionStore.set(req.cookies, res.cookies, finalSession);
       addCacheControlHeadersForSession(res);
