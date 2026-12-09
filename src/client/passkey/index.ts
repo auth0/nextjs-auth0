@@ -91,8 +91,11 @@ function decodeRequestOptions(
 // ---------------------------------------------------------------------------
 
 /**
- * Converts a `PublicKeyCredential` returned by the browser into a JSON-safe
- * object, encoding every `ArrayBuffer` as a base64url string.
+ * Converts a `PublicKeyCredential` returned by the browser into an object that
+ * can be sent as JSON, encoding the raw id and the `ArrayBuffer` fields of the
+ * response as base64url strings. The client extension results are passed through
+ * unchanged, so a result that holds an `ArrayBuffer`, such as a PRF output, is
+ * not encoded.
  *
  * @param credential - The credential returned by `navigator.credentials.create()` or `navigator.credentials.get()`.
  * @returns The serialized credential, ready to send to the server.
