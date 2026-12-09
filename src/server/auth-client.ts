@@ -309,7 +309,7 @@ export type OnCallbackContext = {
 /**
  * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
  *
- * In popup flows (`challengeMode` of `popup`), the SDK calls the hook but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent.
+ * In popup flows (`challengeMode` of `popup`), the SDK calls the hook for successful completions, and for a session that has already expired, but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent. Some popup errors, such as a session from another domain in multiple custom domains mode or an expired session without an ID token, return before the hook runs, so do not rely on the hook to observe every popup error.
  *
  * @category Configuration
  */
