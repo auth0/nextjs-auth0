@@ -3104,7 +3104,7 @@ Common scopes for My Organization API:
 
 Auth0 includes a `urn:auth0:my_org_current_user_permissions` claim in the ID token containing all `my_org:*` permissions the authenticated user holds in their current organization. The SDK passes this claim through to `session.user` automatically — no additional scope or `beforeSessionSaved` configuration is required.
 
-The permissions are cached in the encrypted session cookie and refreshed only when the ID token is re-issued, so there is no extra network call on each component mount.
+The permissions are cached in the encrypted session cookie, so there is no extra network call on each component mount. Auth0 only adds the claim to ID tokens issued for the My Organization audience, so the SDK keeps the value stored in the session when the session is later updated with an ID token for another audience (for example after a My Account call). If the new ID token carries the claim, that value is used; the stored one is only a fallback when the new token has none. Permission changes made in Auth0 therefore show up on the next login or on a refresh for the My Organization audience, but not on a refresh for another audience. It is not kept if the stored and the new user have a different `sub` or `org_id` (such as a popup login for another organization), or if the stored session was created for a different domain or issuer (multiple custom domains). A `beforeSessionSaved` hook can override this.
 
 #### Server Component
 
@@ -3261,7 +3261,7 @@ The SDK exposes hooks to enable you to provide custom logic that would be run at
 
 The `beforeSessionSaved` hook is run right before the session is persisted. It provides a mechanism to modify the session claims before persisting them.
 
-The hook recieves a `SessionData` object and an ID token. The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData) => Promise<SessionData>`. For example:
+The hook recieves a `SessionData` object, an ID token and, when an existing session is being updated, the previous session (see [Keeping claims from the previous session](#keeping-claims-from-the-previous-session)). The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData, idToken: string | null, previousSession?: SessionData) => Promise<SessionData>`. For example:
 
 ```ts
 import {
@@ -3304,6 +3304,33 @@ export const auth0 = new Auth0Client({
 ```
 
 Do realize that this has an impact on the size of the cookie being issued, so it's best to limit the claims to only those that are necessary for your application.
+
+#### Keeping claims from the previous session
+
+When an existing session is updated (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), the hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
+
+Do not assume that `previousSession` means the ID token claims were replaced. A refresh that returns no ID token leaves `session.user` unchanged, and popup updates merge the new claims into the existing user. Compare `session.user` with `previousSession.user` instead of relying on its presence.
+
+Use it to carry over claims that the new ID token does not include. (`urn:auth0:my_org_current_user_permissions` is already kept by the SDK, see [Reading Organization Permissions](#reading-organization-permissions).)
+
+```ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+
+export const auth0 = new Auth0Client({
+  async beforeSessionSaved(session, idToken, previousSession) {
+    const claim = "https://example.com/plan";
+
+    return {
+      ...session,
+      user: {
+        ...session.user,
+        // keep the previous value when the new ID token does not include it
+        [claim]: session.user[claim] ?? previousSession?.user[claim]
+      }
+    };
+  }
+});
+```
 
 ### `onCallback`
 
