@@ -34,7 +34,7 @@ export class DiscoveryError extends SdkError {
 }
 
 /**
- * Thrown when the callback request has no state parameter.
+ * Created when the callback request has no state parameter. It is not thrown to your code, the callback passes it to the `onCallback` hook.
  *
  * @category Login & Logout
  */
@@ -48,7 +48,7 @@ export class MissingStateError extends SdkError {
 }
 
 /**
- * Thrown when the state of the callback cannot be matched to a login transaction, for example because the transaction cookie is missing.
+ * Created when the state of the callback cannot be matched to a login transaction, for example because the transaction cookie is missing. It is not thrown to your code, the callback passes it to the `onCallback` hook.
  *
  * @category Login & Logout
  */
@@ -108,7 +108,7 @@ export class AuthorizationError extends SdkError {
 }
 
 /**
- * Thrown when the authorization code grant request cannot be prepared or sent.
+ * Created when the authorization code grant request cannot be prepared or sent. It is not thrown to your code, the callback passes it to the `onCallback` hook.
  *
  * @category Login & Logout
  */
@@ -125,7 +125,7 @@ export class AuthorizationCodeGrantRequestError extends SdkError {
 }
 
 /**
- * Thrown when the exchange of the authorization code for tokens fails. The authorization server can reject the exchange, or the SDK can reject the token response when it fails validation, for example when the ID token nonce does not match the transaction. The `cause` holds the error details the SDK could extract from the failure. When there are none, its `code` is `unknown_error`.
+ * Created when the exchange of the authorization code for tokens fails. It is not thrown to your code, the callback passes it to the `onCallback` hook. The authorization server can reject the exchange, or the SDK can reject the token response when it fails validation, for example when the ID token nonce does not match the transaction. The `cause` holds the error details the SDK could extract from the failure. When there are none, its `code` is `unknown_error`.
  *
  * @category Login & Logout
  */
