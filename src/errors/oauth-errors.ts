@@ -92,7 +92,7 @@ export class EnterpriseConnectError extends InvalidConfigurationError {
 }
 
 /**
- * Thrown when the authorization server returns an error to the callback, or rejects a pushed authorization request. The `cause` holds the error reported by the authorization server.
+ * Thrown when the authorization server returns an error to the callback, or rejects a pushed authorization request. The `cause` holds the error details the SDK could extract from the failure. When there are none, its `code` is `unknown_error`.
  *
  * @category Login & Logout
  */
