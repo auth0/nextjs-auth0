@@ -38,8 +38,7 @@ export class AnonymousSessionError extends SdkError {
 
 /**
  * Map authorization server error response to AnonymousSessionError.
- * Populates description and cause fields from server response (CASCADE §D).
- * Codes per DESIGN §3.C7.
+ * Populates the description and cause fields from the server response.
  *
  * @param code Error code from the authorization server or SDK validation.
  * @param serverDescription Optional `error_description` reported by the authorization
@@ -96,7 +95,7 @@ export function mapAnonymousErrorCode(
 }
 
 /**
- * Map an anonymous-session error code to its HTTP status per DESIGN §3.C7.
+ * Map an anonymous-session error code to its HTTP status.
  * 401 invalid_client; 403 feature_not_enabled / unauthorized_client;
  * 500 server_error / invalid_response; 400 for every other (client/request) code.
  *
