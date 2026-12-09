@@ -19,7 +19,11 @@ export class OAuth2Error extends SdkError {
   }
 }
 
-/** @category Configuration */
+/**
+ * Thrown when the OpenID Connect discovery document of the authorization server cannot be fetched.
+ *
+ * @category Configuration
+ */
 export class DiscoveryError extends SdkError {
   public code: string = "discovery_error";
 
@@ -29,7 +33,11 @@ export class DiscoveryError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when the callback request has no state parameter.
+ *
+ * @category Login & Logout
+ */
 export class MissingStateError extends SdkError {
   public code: string = "missing_state";
 
@@ -39,7 +47,11 @@ export class MissingStateError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when the state of the callback cannot be matched to a login transaction, for example because the transaction cookie is missing.
+ *
+ * @category Login & Logout
+ */
 export class InvalidStateError extends SdkError {
   public code: string = "invalid_state";
 
@@ -49,7 +61,11 @@ export class InvalidStateError extends SdkError {
   }
 }
 
-/** @category Configuration */
+/**
+ * Thrown when the SDK is configured incorrectly, for example when a required option or environment variable is missing or invalid.
+ *
+ * @category Configuration
+ */
 export class InvalidConfigurationError extends SdkError {
   public code: string = "invalid_configuration";
 
@@ -59,7 +75,11 @@ export class InvalidConfigurationError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when a method that is not available in Enterprise Connect mode is used.
+ *
+ * @category Login & Logout
+ */
 export class EnterpriseConnectError extends InvalidConfigurationError {
   public override code: string = "enterprise_connect_not_supported";
 
@@ -71,7 +91,11 @@ export class EnterpriseConnectError extends InvalidConfigurationError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when the authorization server returns an error to the callback, or rejects a pushed authorization request. The `cause` holds the error reported by the authorization server.
+ *
+ * @category Login & Logout
+ */
 export class AuthorizationError extends SdkError {
   public code: string = "authorization_error";
   public cause: OAuth2Error;
@@ -83,7 +107,11 @@ export class AuthorizationError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when the authorization code grant request cannot be prepared or sent.
+ *
+ * @category Login & Logout
+ */
 export class AuthorizationCodeGrantRequestError extends SdkError {
   public code: string = "authorization_code_grant_request_error";
 
@@ -96,7 +124,11 @@ export class AuthorizationCodeGrantRequestError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when the authorization server rejects the exchange of the authorization code for tokens. The `cause` holds the error reported by the authorization server.
+ *
+ * @category Login & Logout
+ */
 export class AuthorizationCodeGrantError extends SdkError {
   public code: string = "authorization_code_grant_error";
   public cause: OAuth2Error;
@@ -128,7 +160,11 @@ export class BackchannelLogoutError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when Client-Initiated Backchannel Authentication is used but the authorization server does not support it.
+ *
+ * @category Login & Logout
+ */
 export class BackchannelAuthenticationNotSupportedError extends SdkError {
   public code: string = "backchannel_authentication_not_supported_error";
 
@@ -140,7 +176,11 @@ export class BackchannelAuthenticationNotSupportedError extends SdkError {
   }
 }
 
-/** @category Login & Logout */
+/**
+ * Thrown when Client-Initiated Backchannel Authentication fails. The `cause`, when present, holds the error reported by the authorization server.
+ *
+ * @category Login & Logout
+ */
 export class BackchannelAuthenticationError extends SdkError {
   public code: string = "backchannel_authentication_error";
   public cause?: OAuth2Error;
@@ -154,15 +194,27 @@ export class BackchannelAuthenticationError extends SdkError {
   }
 }
 
-/** @category Access Tokens */
+/**
+ * Codes that tell why an access token could not be retrieved or refreshed.
+ *
+ * @category Access Tokens
+ */
 export enum AccessTokenErrorCode {
+  /** There is no session, so there is no access token to return. */
   MISSING_SESSION = "missing_session",
+  /** There is no access token or it has expired, and the session has no refresh token to renew it. */
   MISSING_REFRESH_TOKEN = "missing_refresh_token",
+  /** The access token could not be renewed with the refresh token. */
   FAILED_TO_REFRESH_TOKEN = "failed_to_refresh_token",
+  /** The session has expired and the user must re-authenticate. */
   SESSION_EXPIRED = "session_expired"
 }
 
-/** @category Access Tokens */
+/**
+ * Thrown when an access token cannot be retrieved or refreshed. The `code` tells the reason, see `AccessTokenErrorCode`, and the `cause`, when present, holds the error reported by the authorization server.
+ *
+ * @category Access Tokens
+ */
 export class AccessTokenError extends SdkError {
   public code: string;
   public cause?: OAuth2Error;
