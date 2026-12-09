@@ -125,7 +125,7 @@ export class AuthorizationCodeGrantRequestError extends SdkError {
 }
 
 /**
- * Thrown when the authorization server rejects the exchange of the authorization code for tokens. The `cause` holds the error reported by the authorization server.
+ * Thrown when the exchange of the authorization code for tokens fails. The authorization server can reject the exchange, or the SDK can reject the token response when it fails validation, for example when the ID token nonce does not match the transaction. The `cause` holds the error details the SDK could extract from the failure. When there are none, its `code` is `unknown_error`.
  *
  * @category Login & Logout
  */
@@ -177,7 +177,7 @@ export class BackchannelAuthenticationNotSupportedError extends SdkError {
 }
 
 /**
- * Thrown when Client-Initiated Backchannel Authentication fails. The `cause`, when present, holds the error reported by the authorization server.
+ * Thrown when Client-Initiated Backchannel Authentication fails. The `cause`, when present, holds the error details the SDK could extract from the failure.
  *
  * @category Login & Logout
  */
@@ -211,7 +211,7 @@ export enum AccessTokenErrorCode {
 }
 
 /**
- * Thrown when an access token cannot be retrieved or refreshed. The `code` tells the reason, see `AccessTokenErrorCode`, and the `cause`, when present, holds the error reported by the authorization server.
+ * Thrown when an access token cannot be retrieved or refreshed. The `code` tells the reason, see `AccessTokenErrorCode`, and the `cause`, when present, holds the error details the SDK could extract from the failure.
  *
  * @category Access Tokens
  */
