@@ -20,7 +20,7 @@ export class OAuth2Error extends SdkError {
 }
 
 /**
- * Thrown when the OpenID Connect discovery document of the authorization server cannot be fetched.
+ * Reported when the OpenID Connect discovery document of the authorization server cannot be fetched. Some code paths throw it and others handle it internally and respond with an error, so do not rely on catching it.
  *
  * @category Configuration
  */
@@ -144,7 +144,7 @@ export class AuthorizationCodeGrantError extends SdkError {
 }
 
 /**
- * Error thrown when backchannel logout processing fails.
+ * Created when backchannel logout processing fails, for example when the logout token has an invalid claim. It is not thrown to your code, the backchannel logout route responds with a 400 error.
  *
  * @category Login & Logout
  */
