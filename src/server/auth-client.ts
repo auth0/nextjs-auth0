@@ -309,6 +309,8 @@ export type OnCallbackContext = {
 /**
  * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
  *
+ * In popup flows (`challengeMode` of `popup`), the SDK calls the hook but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent.
+ *
  * @category Configuration
  */
 export type OnCallbackHook = (
@@ -381,7 +383,7 @@ export interface Routes {
   anonymousSessionLogout?: string;
 }
 /**
- * The routes to override. A route that is not set keeps its default path.
+ * The routes to override. A route that is omitted keeps its default path. Omit the property to keep the default, because a property set to `undefined` replaces the default and that route is no longer handled.
  *
  * @category Configuration
  */
