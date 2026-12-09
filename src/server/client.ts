@@ -304,6 +304,8 @@ export interface Auth0ClientOptions {
    * When `false`, only one transaction cookie is kept at a time.
    * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
    *
+   * Defaults to `true`.
+   *
    * @default true
    */
   enableParallelTransactions?: boolean;
