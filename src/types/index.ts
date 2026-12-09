@@ -9,7 +9,11 @@
 import { AuthorizationParameters } from "./authorize.js";
 import { ConnectionTokenSet, type ActClaim } from "./token-vault.js";
 
-/** @category Access Tokens */
+/**
+ * The tokens returned by the authorization server, with the time at which the access token expires.
+ *
+ * @category Access Tokens
+ */
 export interface TokenSet {
   accessToken: string;
   idToken?: string;
@@ -21,14 +25,24 @@ export interface TokenSet {
   token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
 }
 
-/** @category Access Tokens */
+/**
+ * An access token stored in the session for one audience.
+ *
+ * @category Access Tokens
+ */
 export interface AccessTokenSet {
+  /** The access token. */
   accessToken: string;
+  /** The scopes granted for this token. */
   scope?: string;
+  /** The scopes that were requested for this token. */
   requestedScope?: string;
+  /** The audience the access token was issued for. */
   audience: string;
-  expiresAt: number; // the time at which the access token expires in seconds since epoch
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  /** The time at which the access token expires, in seconds since epoch. */
+  expiresAt: number;
+  /** The type of the access token, for example `Bearer` or `DPoP`. */
+  token_type?: string;
 }
 
 /**
@@ -99,7 +113,11 @@ export interface SessionDataStore {
   deleteByLogoutToken?(logoutToken: LogoutToken): Promise<void>;
 }
 
-/** @category Login & Logout */
+/**
+ * The claims of a validated back-channel logout token that identify the session to end.
+ *
+ * @category Login & Logout
+ */
 export type LogoutToken = { sub?: string; sid?: string; iss?: string };
 
 /**
@@ -184,7 +202,11 @@ export type {
  */
 export type LogoutStrategy = "auto" | "oidc" | "v2";
 
-/** @category Login & Logout */
+/**
+ * Options for Client-Initiated Backchannel Authentication.
+ *
+ * @category Login & Logout
+ */
 export interface BackchannelAuthenticationOptions {
   /**
    * Human-readable message to be displayed at the consumption device and authentication device.
@@ -215,20 +237,33 @@ export interface BackchannelAuthenticationOptions {
   authorizationParams?: AuthorizationParameters;
 }
 
-/** @category Login & Logout */
+/**
+ * The result of a successful Client-Initiated Backchannel Authentication. It has the token set, the ID token claims and the authorization details.
+ *
+ * @category Login & Logout
+ */
 export interface BackchannelAuthenticationResponse {
   tokenSet: TokenSet;
   idTokenClaims?: { [key: string]: any };
   authorizationDetails?: AuthorizationDetails[];
 }
 
-/** @category Login & Logout */
+/**
+ * An authorization detail of a Rich Authorization Request. It has a type and any other parameters that are defined for that type.
+ *
+ * @category Login & Logout
+ */
 export interface AuthorizationDetails {
+  /** The type of the authorization detail. */
   readonly type: string;
   readonly [parameter: string]: unknown;
 }
 
-/** @category Access Tokens */
+/**
+ * Options for getting an access token, for example to force a refresh or to get a token for another audience or scope.
+ *
+ * @category Access Tokens
+ */
 export type GetAccessTokenOptions = {
   refresh?: boolean | null;
   scope?: string | null;
@@ -247,7 +282,11 @@ export type GetAccessTokenOptions = {
   mergeScopes?: boolean;
 };
 
-/** @category Access Tokens */
+/**
+ * Options for proxying a request to another API with an access token, such as the path to proxy, the target base URL, the audience and the scope.
+ *
+ * @category Access Tokens
+ */
 export type ProxyOptions = {
   proxyPath: string;
   targetBaseUrl: string;

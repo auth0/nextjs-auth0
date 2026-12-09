@@ -48,6 +48,9 @@ export type Auth0ProviderProps = {
  * Seeds `useUser` (and the anonymous session hook) with data fetched on the
  * server, so client components render without a loading flash.
  *
+ * @param props - The initial `user` and `anonymousSession` to seed, optional custom `profileRoute` and `anonymousSessionRoute`, and the `children` to render.
+ * @returns The children wrapped in an SWR configuration that holds the seeded data.
+ *
  * @category Getting Started
  */
 export function Auth0Provider({

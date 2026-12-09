@@ -92,7 +92,11 @@ import {
   TransactionStore
 } from "./transaction-store.js";
 
-/** @category Configuration */
+/**
+ * Options to configure the Auth0 client. Many of them can also be set with environment variables, see each option.
+ *
+ * @category Configuration
+ */
 export interface Auth0ClientOptions {
   // authorization server configuration
   /**
@@ -299,6 +303,15 @@ export interface Auth0ClientOptions {
    */
   noContentProfileResponseWhenUnauthenticated?: boolean;
 
+  /**
+   * Controls whether multiple parallel login transactions are allowed.
+   * When `false`, only one transaction cookie is kept at a time.
+   * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
+   *
+   * Defaults to `true`.
+   *
+   * @default true
+   */
   enableParallelTransactions?: boolean;
 
   /**
@@ -542,9 +555,17 @@ export interface Auth0ClientOptions {
   anonymousSession?: AnonymousSessionConfig;
 }
 
-/** @category Session */
+/**
+ * A request of the Pages Router, which is a Node.js incoming message or a Next.js API request.
+ *
+ * @category Session
+ */
 export type PagesRouterRequest = IncomingMessage | NextApiRequest;
-/** @category Session */
+/**
+ * A response of the Pages Router, which is a Node.js server response or a Next.js API response.
+ *
+ * @category Session
+ */
 export type PagesRouterResponse =
   ServerResponse<IncomingMessage> | NextApiResponse;
 

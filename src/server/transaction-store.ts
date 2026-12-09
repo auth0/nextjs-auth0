@@ -89,7 +89,11 @@ export function clampReturnTo(returnTo: string, fallback: string): string {
   return clampTransactionField("returnTo", returnTo, fallback);
 }
 
-/** @category Login & Logout */
+/**
+ * The state of a login transaction. It is kept in an encrypted cookie until the callback completes the login. The cookie can expire first (`transactionCookie.maxAge`, 1 hour by default) or be evicted when the transaction cookies grow too large, and the callback then fails because the transaction cannot be found.
+ *
+ * @category Login & Logout
+ */
 export interface TransactionState extends jose.JWTPayload {
   codeVerifier?: string;
   responseType: RESPONSE_TYPES;
@@ -151,7 +155,11 @@ export interface TransactionState extends jose.JWTPayload {
   anonymousSessionRef?: string;
 }
 
-/** @category Configuration */
+/**
+ * Options of the cookie that stores the state of a login transaction.
+ *
+ * @category Configuration
+ */
 export interface TransactionCookieOptions {
   /**
    * The prefix of the cookie used to store the transaction state.
@@ -190,7 +198,11 @@ export interface TransactionCookieOptions {
   maxAge?: number;
 }
 
-/** @category Login & Logout */
+/**
+ * Options for creating a transaction store.
+ *
+ * @category Login & Logout
+ */
 export interface TransactionStoreOptions {
   secret: string;
   cookieOptions?: TransactionCookieOptions;

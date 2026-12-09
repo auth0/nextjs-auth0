@@ -268,7 +268,11 @@ export type BeforeSessionSavedHook = (
   previousSession?: SessionData
 ) => Promise<SessionData>;
 
-/** @category Configuration */
+/**
+ * Context that the callback hook receives about the callback being handled.
+ *
+ * @category Configuration
+ */
 export type OnCallbackContext = {
   /**
    * The type of response expected from the authorization server.
@@ -302,7 +306,13 @@ export type OnCallbackContext = {
    */
   anonymousSessionLinked?: boolean;
 };
-/** @category Configuration */
+/**
+ * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
+ *
+ * In popup flows (`challengeMode` of `popup`), the SDK calls the hook for successful completions, and for a session that has already expired, but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent. Some popup errors, such as a session from another domain in multiple custom domains mode or an expired session without an ID token, return before the hook runs, so do not rely on the hook to observe every popup error.
+ *
+ * @category Configuration
+ */
 export type OnCallbackHook = (
   error: SdkError | null,
   ctx: OnCallbackContext,
@@ -342,7 +352,11 @@ const GRANT_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
 const REQUESTED_TOKEN_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
   "http://auth0.com/oauth/token-type/federated-connection-access-token";
 
-/** @category Configuration */
+/**
+ * The paths of the routes that the SDK handles, such as login, callback and profile.
+ *
+ * @category Configuration
+ */
 export interface Routes {
   login: string;
   logout: string;
@@ -368,7 +382,11 @@ export interface Routes {
   anonymousSession?: string;
   anonymousSessionLogout?: string;
 }
-/** @category Configuration */
+/**
+ * The routes to override. A route that is omitted keeps its default path. Omit the property to keep the default, because a property set to `undefined` replaces the default and that route is no longer handled.
+ *
+ * @category Configuration
+ */
 export type RoutesOptions = Partial<Routes>;
 
 /**
