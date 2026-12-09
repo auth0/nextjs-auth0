@@ -68,7 +68,11 @@ export type WithPageAuthRequired = <P extends object>(
   options?: WithPageAuthRequiredOptions
 ) => React.FC<P>;
 
-/** @category Route Protection */
+/**
+ * Higher order component that protects a client page. Anonymous users are redirected to the login page and returned to the page after login.
+ *
+ * @category Route Protection
+ */
 export const withPageAuthRequired: WithPageAuthRequired = (
   Component,
   options = {}

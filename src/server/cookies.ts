@@ -156,7 +156,11 @@ export interface CookieOptions {
   transient?: boolean;
 }
 
-/** @category Session */
+/**
+ * Request cookies that can be read but not changed. They are the request cookies without the set, clear and delete methods.
+ *
+ * @category Session
+ */
 export type ReadonlyRequestCookies = Omit<
   RequestCookies,
   "set" | "clear" | "delete"

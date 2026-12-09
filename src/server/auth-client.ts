@@ -268,7 +268,11 @@ export type BeforeSessionSavedHook = (
   previousSession?: SessionData
 ) => Promise<SessionData>;
 
-/** @category Configuration */
+/**
+ * Context that the callback hook receives about the callback being handled.
+ *
+ * @category Configuration
+ */
 export type OnCallbackContext = {
   /**
    * The type of response expected from the authorization server.
@@ -302,7 +306,11 @@ export type OnCallbackContext = {
    */
   anonymousSessionLinked?: boolean;
 };
-/** @category Configuration */
+/**
+ * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
+ *
+ * @category Configuration
+ */
 export type OnCallbackHook = (
   error: SdkError | null,
   ctx: OnCallbackContext,
@@ -342,7 +350,11 @@ const GRANT_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
 const REQUESTED_TOKEN_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
   "http://auth0.com/oauth/token-type/federated-connection-access-token";
 
-/** @category Configuration */
+/**
+ * The paths of the routes that the SDK handles, such as login, callback and profile.
+ *
+ * @category Configuration
+ */
 export interface Routes {
   login: string;
   logout: string;
@@ -368,7 +380,11 @@ export interface Routes {
   anonymousSession?: string;
   anonymousSessionLogout?: string;
 }
-/** @category Configuration */
+/**
+ * The routes to override. A route that is not set keeps its default path.
+ *
+ * @category Configuration
+ */
 export type RoutesOptions = Partial<Routes>;
 
 /**

@@ -27,7 +27,11 @@ export enum TOKEN_TYPES {
   SESSION_TRANSFER_TOKEN = "urn:auth0:params:oauth:token-type:session_transfer_token"
 }
 
-/** @category Access Tokens */
+/**
+ * The type of the subject token sent in a token exchange request.
+ *
+ * @category Access Tokens
+ */
 export enum SUBJECT_TOKEN_TYPES {
   /**
    * Indicates that the token is an OAuth 2.0 refresh token issued by the given authorization server.

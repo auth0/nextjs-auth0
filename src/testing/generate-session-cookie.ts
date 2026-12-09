@@ -1,7 +1,11 @@
 import { encrypt } from "../server/cookies.js";
 import { SessionData } from "../types/index.js";
 
-/** @category Testing */
+/**
+ * Configuration for generating a session cookie for tests.
+ *
+ * @category Testing
+ */
 export type GenerateSessionCookieConfig = {
   /**
    * The secret used to derive an encryption key for the session cookie.
