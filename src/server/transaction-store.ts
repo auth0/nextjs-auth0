@@ -90,7 +90,7 @@ export function clampReturnTo(returnTo: string, fallback: string): string {
 }
 
 /**
- * The state of a login transaction. It is kept in an encrypted cookie until the callback completes the login.
+ * The state of a login transaction. It is kept in an encrypted cookie until the callback completes the login. The cookie can expire first (`transactionCookie.maxAge`, 1 hour by default) or be evicted when the transaction cookies grow too large, and the callback then fails because the transaction cannot be found.
  *
  * @category Login & Logout
  */
