@@ -26,7 +26,7 @@ export type UseUserOptions = {
  * `user`, `isLoading`, `error` and `invalidate()` to refetch.
  *
  * @param options - Optional settings, such as a custom `route` for the profile endpoint.
- * @returns An object with `user` (the logged-in user, `null` when there is none or the request failed, `undefined` until the first response), `isLoading`, `error` and `invalidate()` which refetches the user.
+ * @returns An object with `user` (the logged-in user, `null` when there is none or the request failed, `undefined` until the first response when no cached or `Auth0Provider`-seeded user is available), `isLoading`, `error` and `invalidate()` which refetches the user.
  *
  * @category Getting Started
  */
