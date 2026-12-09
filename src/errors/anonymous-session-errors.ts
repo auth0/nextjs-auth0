@@ -14,10 +14,10 @@ export class AnonymousSessionError extends SdkError {
 
   /**
    * Construct an AnonymousSessionError.
-   * @param code Error code from auth server or SDK validation (e.g., "metadata_too_large")
-   * @param message Human-readable error message; defaults to generic message
-   * @param description Server's error_description field (optional)
-   * @param cause Raw error body or underlying cause (optional)
+   * @param code - Error code from auth server or SDK validation (e.g., "metadata_too_large")
+   * @param message - Human-readable error message; defaults to generic message
+   * @param description - Server's error_description field (optional)
+   * @param cause - Raw error body or underlying cause (optional)
    */
   constructor(
     code: string,
@@ -40,12 +40,12 @@ export class AnonymousSessionError extends SdkError {
  * Map authorization server error response to AnonymousSessionError.
  * Populates the description and cause fields from the server response.
  *
- * @param code Error code from the authorization server or SDK validation.
- * @param serverDescription Optional `error_description` reported by the authorization
+ * @param code - Error code from the authorization server or SDK validation.
+ * @param serverDescription - Optional `error_description` reported by the authorization
  * server. When present it is preferred over the canned message, because the
  * server description names the concrete cause (which audience was rejected,
  * which scope was refused) while the canned message only restates the code.
- * @param rawBody Raw error body or underlying cause (optional)
+ * @param rawBody - Raw error body or underlying cause (optional)
  * @returns An `AnonymousSessionError` carrying the code, a message and the cause.
  *
  * @category Session
@@ -99,7 +99,7 @@ export function mapAnonymousErrorCode(
  * 401 invalid_client; 403 feature_not_enabled / unauthorized_client;
  * 500 server_error / invalid_response; 400 for every other (client/request) code.
  *
- * @param code The anonymous-session error code.
+ * @param code - The anonymous-session error code.
  * @returns The HTTP status code for that error code.
  *
  * @category Session
