@@ -15,6 +15,10 @@ export type GenerateSessionCookieConfig = {
  * Generates an encrypted session cookie value for tests, so a test can act as
  * an authenticated user without going through the login flow.
  *
+ * This value works only with the stateless session store. A stateful session
+ * store reads the `id` from the cookie payload and looks up a server-side
+ * record. The generated value sets no `id`, so a stateful store returns no session.
+ *
  * If `session` has no `internal` property, one is added to it with a fixed
  * `sid` and the current time as `createdAt`. The cookie expires one hour after
  * it is generated.
