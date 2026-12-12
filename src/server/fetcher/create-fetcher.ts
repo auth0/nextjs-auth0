@@ -159,9 +159,10 @@ function newDpopHandle(
 
 /**
  * nextjs's `httpOptions` headers (oauth4webapi uses only the signal for resource requests, so they
- * are kept for parity). The time limit is not here: it is on the fetch, see `fetcherFactory`.
+ * are kept for parity). Also sent on the My Account calls the SDK makes itself (passkey
+ * enrollment). The time limit is not here: it is on the fetch, see `fetcherFactory`.
  */
-function httpOptions(options: EngineConfig["options"]) {
+export function httpOptions(options: EngineConfig["options"]) {
   const headers = new Headers();
   if (options.enableTelemetry ?? true) {
     const name = "nextjs-auth0";

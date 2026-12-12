@@ -24,6 +24,7 @@ import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
 import type { CookieContext } from "../engine/adapters/context.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 import { withHttpTimeout } from "../engine/http-timeout.js";
+import { httpOptions } from "../fetcher/create-fetcher.js";
 
 type EngineRegisterOptions = Parameters<Engine["passkey"]["register"]>[0];
 type EngineGetTokenOptions = Parameters<Engine["passkey"]["getToken"]>[0];
@@ -124,7 +125,8 @@ export async function getPasskeyToken(
     throw await setup.errors.toSdkError(e, "passkeyGetToken", {
       audience:
         options.audience ?? config.authorizationParameters.audience ?? "",
-      scope: options.scope ?? config.loginScope
+      scope: options.scope ?? config.loginScope,
+      origin: "login"
     });
   }
 }
@@ -199,7 +201,7 @@ export async function enrollmentChallenge(
   try {
     const response = await limitedFetch(setup)(
       new URL("/me/v1/authentication-methods", issuer).toString(),
-      myAccountRequest(accessToken, body)
+      myAccountRequest(setup, accessToken, body)
     );
     if (!response.ok) {
       const errorBody = await response.json().catch(() => ({
@@ -255,7 +257,7 @@ export async function enrollmentVerify(
         `/me/v1/authentication-methods/${options.authenticationMethodId}/verify`,
         issuer
       ).toString(),
-      myAccountRequest(accessToken, {
+      myAccountRequest(setup, accessToken, {
         auth_session: options.authSession,
         authn_response: options.authResponse
       })
@@ -313,16 +315,21 @@ async function myAccountToken(
   return { issuer, accessToken: result.accessToken.token };
 }
 
+/**
+ * A My Account POST, with the telemetry headers nextjs sent on it (`Auth0-Client`, `User-Agent`;
+ * none with `enableTelemetry: false`).
+ */
 function myAccountRequest(
+  setup: EngineSetup,
   accessToken: string,
   body: Record<string, unknown>
 ): RequestInit {
+  const headers = new Headers(httpOptions(setup.config.options).headers);
+  headers.set("Content-Type", "application/json");
+  headers.set("Authorization", `Bearer ${accessToken}`);
   return {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`
-    },
+    headers,
     body: JSON.stringify(body)
   };
 }

@@ -97,6 +97,7 @@ export function resolveConfig(options: Auth0ClientOptions): EngineConfig {
     !!(clientSecret || clientAssertionSigningKey) || useMtls
   );
   warnDpopWithoutKeyPair(options);
+  warnDpopRetryDeprecated(options);
   const mfaTokenTtl = resolveMfaTokenTtl(
     options.mfaTokenTtl,
     process.env.AUTH0_MFA_TOKEN_TTL
@@ -200,6 +201,28 @@ function warnDpopWithoutKeyPair(options: Auth0ClientOptions) {
       "DPoP will not be used and protected requests will use bearer authentication instead. " +
       "To enable DPoP, provide a dpopKeyPair in the Auth0Client options or set " +
       "AUTH0_DPOP_PUBLIC_KEY and AUTH0_DPOP_PRIVATE_KEY environment variables."
+  );
+}
+
+/**
+ * The wait before the DPoP nonce retry is not used at login, refresh and the other requests to
+ * Auth0, which retry at once with the nonce Auth0 sent. Only `createFetcher` and the proxy still
+ * wait.
+ */
+function warnDpopRetryDeprecated(options: Auth0ClientOptions) {
+  const retry = options.dpopOptions?.retry;
+  const fromEnv =
+    options.useDPoP &&
+    (process.env.AUTH0_RETRY_DELAY !== undefined ||
+      process.env.AUTH0_RETRY_JITTER !== undefined);
+  if (retry?.delay === undefined && retry?.jitter === undefined && !fromEnv) {
+    return;
+  }
+  console.warn(
+    "[auth0-nextjs] dpopOptions.retry (AUTH0_RETRY_DELAY, AUTH0_RETRY_JITTER) is deprecated. " +
+      "Login, token refresh and the other requests to Auth0 retry a DPoP nonce error at once, " +
+      "without the delay. It still applies to createFetcher and the proxy, and will be removed " +
+      "in a future major version."
   );
 }
 

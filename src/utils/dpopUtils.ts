@@ -99,6 +99,29 @@ export interface DpopConfigurationOptions {
 }
 
 /**
+ * `clockSkew` and `clockTolerance` for the OAuth client, as nextjs applied them: the
+ * `dpopOptions` values, and with `useDPoP` also the `AUTH0_DPOP_CLOCK_SKEW` and
+ * `AUTH0_DPOP_CLOCK_TOLERANCE` environment variables. `undefined` when neither is set, so the
+ * defaults (0 and 30 seconds) apply.
+ */
+export function resolveDpopClockOptions(options: DpopConfigurationOptions): {
+  clockSkew?: number;
+  clockTolerance?: number;
+} {
+  const fromEnv = (name: string) => {
+    const value = options.useDPoP ? process.env[name] : undefined;
+    return value ? parseInt(value, 10) : undefined;
+  };
+  return {
+    clockSkew:
+      options.dpopOptions?.clockSkew ?? fromEnv("AUTH0_DPOP_CLOCK_SKEW"),
+    clockTolerance:
+      options.dpopOptions?.clockTolerance ??
+      fromEnv("AUTH0_DPOP_CLOCK_TOLERANCE")
+  };
+}
+
+/**
  * Validates DPoP configuration and returns keypair and options if available.
  * Attempts to load from environment variables if not provided in options.
  *
@@ -150,11 +173,8 @@ export async function validateDpopConfiguration(
   }
 
   // Build DPoP options with defaults from environment variables or provided options
-  const clockTolerance =
-    options.dpopOptions?.clockTolerance ??
-    (process.env.AUTH0_DPOP_CLOCK_TOLERANCE
-      ? parseInt(process.env.AUTH0_DPOP_CLOCK_TOLERANCE, 10)
-      : DEFAULT_DPOP_CLOCK_TOLERANCE);
+  const clock = resolveDpopClockOptions(options);
+  const clockTolerance = clock.clockTolerance ?? DEFAULT_DPOP_CLOCK_TOLERANCE;
 
   // Warn if clock tolerance exceeds recommended maximum (but don't enforce)
   if (clockTolerance > MAX_RECOMMENDED_DPOP_CLOCK_TOLERANCE) {
@@ -182,11 +202,7 @@ export async function validateDpopConfiguration(
   }
 
   const dpopOptions: DpopOptions = {
-    clockSkew:
-      options.dpopOptions?.clockSkew ??
-      (process.env.AUTH0_DPOP_CLOCK_SKEW
-        ? parseInt(process.env.AUTH0_DPOP_CLOCK_SKEW, 10)
-        : DEFAULT_DPOP_CLOCK_SKEW),
+    clockSkew: clock.clockSkew ?? DEFAULT_DPOP_CLOCK_SKEW,
     clockTolerance,
     retry: {
       delay:

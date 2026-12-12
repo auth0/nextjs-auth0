@@ -34,6 +34,7 @@ import { sessionDomainOf } from "../engine/adapters/session-mapper.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 import { toTokenSet } from "../fetcher/create-fetcher.js";
 import type { OnCallbackContext, OnCallbackHook } from "../types/hooks.js";
+import { isSameUserAndOrg, MY_ORG_PERMISSIONS_CLAIM } from "../user.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
 
 type InteractiveLoginResult = Awaited<
@@ -386,8 +387,9 @@ async function handleConnectCallback(
  *   a normal login.
  * - a session stored for another domain (resolver mode): nothing is saved.
  * - an answer without an ID token: the exchange fails, as on nextjs.
- * `beforeSessionSaved` runs on the merged session, then `onCallback` with it; its response is not
- * used. The answer is the page that posts the result to the opener window and closes.
+ * `beforeSessionSaved` runs on the merged session (with the session read before the exchange as
+ * `previousSession`, when there was one), then `onCallback` with it; its response is not used.
+ * The answer is the page that posts the result to the opener window and closes.
  */
 async function handlePopupCallback(
   req: NextRequest,
@@ -461,7 +463,10 @@ async function handlePopupCallback(
             const final = await finalizeSession(
               config,
               setup.sessionMapper.toSessionData(merged),
-              stateData.idToken
+              stateData.idToken,
+              // A copy, as on nextjs: the merged session shares objects with `existing`.
+              existing &&
+                setup.sessionMapper.toSessionData(structuredClone(existing))
             );
             await onCallback(null, callbackCtx(anonymousSessionLinked), final);
             saved = final;
@@ -551,12 +556,25 @@ function mergePopupState(
     tokenSets = primary ? [primary, ...accessTokens] : accessTokens;
   }
 
+  const user = { ...existing.user, ...idTokenClaims } as NonNullable<
+    StateData["user"]
+  >;
+  // The spread would carry the stored My Org permissions onto a different user or organization
+  // when the new ID token has none of its own, as nextjs removes them. A session stored for
+  // another domain never gets here: the popup refuses it.
+  if (
+    idTokenClaims[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+    !isSameUserAndOrg(existing.user, idTokenClaims)
+  ) {
+    delete user[MY_ORG_PERMISSIONS_CLAIM];
+  }
+
   return {
     ...existing,
     tokenSets,
     refreshToken: stateData.refreshToken ?? existing.refreshToken,
     idToken: stateData.idToken,
-    user: { ...existing.user, ...idTokenClaims } as StateData["user"]
+    user
   };
 }
 
@@ -661,9 +679,8 @@ async function hasWrongIssuer(
 }
 
 /**
- * The transaction of this login and where it was read. A magic link has no PKCE verifier, and
- * the engine always stores it under the fixed identifier, so with parallel transactions on it is
- * looked for there when none is stored for the `state`.
+ * The transaction of this login and where it was read. A magic link has no PKCE verifier (the
+ * engine's marker for it); the engine stores it under the same identifier as any other login.
  */
 async function findTransaction(
   setup: EngineSetup,
@@ -675,17 +692,8 @@ async function findTransaction(
 > {
   const identifier = transactionIdentifier(setup, state);
   const transaction = await readTransaction(setup, identifier, ctx);
-  if (transaction) {
-    return { transaction, identifier, magicLink: !transaction.codeVerifier };
-  }
-
-  const fixed = setup.config.transactionCookie.prefix;
-  if (identifier === fixed) {
-    return undefined;
-  }
-  const magicLink = await readTransaction(setup, fixed, ctx);
-  return magicLink && !magicLink.codeVerifier
-    ? { transaction: magicLink, identifier: fixed, magicLink: true }
+  return transaction
+    ? { transaction, identifier, magicLink: !transaction.codeVerifier }
     : undefined;
 }
 

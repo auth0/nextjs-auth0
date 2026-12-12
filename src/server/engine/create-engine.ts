@@ -16,6 +16,7 @@ import {
   DEFAULT_ANONYMOUS_SESSION_COOKIE_NAME,
   RESERVED_SESSION_TOKEN_PARAM
 } from "../../utils/anonymous-session-constants.js";
+import { resolveDpopClockOptions } from "../../utils/dpopUtils.js";
 import { createSizeLimitedFetch } from "../../utils/fetchUtils.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import type { Auth0ClientOptions } from "../types/options.js";
@@ -139,6 +140,9 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
         enableParallelTransactions: config.enableParallelTransactions,
         customFetch,
         httpTimeout: options.httpTimeout ?? undefined,
+        // As on nextjs, for every request to Auth0, not only DPoP ones: the DPoP proof's `iat`
+        // and the ID token's `exp`, `nbf` and `auth_time` checks.
+        ...resolveDpopClockOptions(options),
         // `http` for a static domain only; a resolver's issuer always uses https.
         allowInsecureRequests,
         // nextjs always kept the path of the domain (an Okta custom authorization server, for

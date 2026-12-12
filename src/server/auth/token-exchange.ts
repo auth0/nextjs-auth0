@@ -163,7 +163,8 @@ async function transfer(
     // nextjs encrypts the MFA token of the actor refresh with no audience and the login scope.
     throw await setup.errors.toSdkError(e, "sessionTransfer", {
       audience: "",
-      scope: DEFAULT_SCOPES
+      scope: DEFAULT_SCOPES,
+      origin: "refresh"
     });
   }
 

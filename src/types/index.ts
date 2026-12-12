@@ -9,7 +9,8 @@ export interface TokenSet {
   refreshToken?: string;
   expiresAt: number; // the time at which the access token expires in seconds since epoch
   audience?: string;
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  // the type of the access token, lowercase: "bearer" or "dpop". Compare it case-insensitively.
+  token_type?: string;
 }
 
 export interface AccessTokenSet {
@@ -18,7 +19,8 @@ export interface AccessTokenSet {
   requestedScope?: string;
   audience: string;
   expiresAt: number; // the time at which the access token expires in seconds since epoch
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  // the type of the access token, lowercase: "bearer" or "dpop". Compare it case-insensitively.
+  token_type?: string;
 }
 
 export interface SessionData {
@@ -26,7 +28,8 @@ export interface SessionData {
   tokenSet: TokenSet;
   accessTokens?: AccessTokenSet[];
   internal: {
-    // the session ID from the authorization server
+    // the session ID from the authorization server (the `sid` claim of the ID token).
+    // Absent when the ID token has no `sid`, for example after a passwordless login.
     sid: string;
     // the time at which the session was created in seconds since epoch
     createdAt: number;

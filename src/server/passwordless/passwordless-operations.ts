@@ -1,6 +1,9 @@
 import type { NextRequest } from "next/server.js";
 
-import { PasswordlessVerifyError } from "../../errors/index.js";
+import {
+  PasswordlessStartError,
+  PasswordlessVerifyError
+} from "../../errors/index.js";
 import type {
   PasswordlessDbChallenge,
   PasswordlessDbChallengeEmailOptions,
@@ -31,7 +34,8 @@ const MAGIC_LINK_EXCLUDED_PARAMS = [
 
 /**
  * Sends a code (email or SMS) or a magic link. The engine sends the request; for a magic link it
- * also saves a transaction, completed by the callback route. The magic link carries the
+ * also saves a transaction, completed by the callback route. An email `send` that is not `code` or
+ * `link` is refused with `bad.send` before anything is sent. The magic link carries the
  * configured authorization parameters; the caller's `authParams` are not sent.
  */
 export async function startPasswordless(
@@ -41,6 +45,18 @@ export async function startPasswordless(
   options: PasswordlessStartOptions
 ): Promise<void> {
   const { config } = setup;
+  // Checked here, before anything is sent: the engine sends a code for any value that is not
+  // `link`. nextjs passed the value on and Auth0 refused it with `bad.send`.
+  if (
+    options.connection === "email" &&
+    options.send !== "code" &&
+    options.send !== "link"
+  ) {
+    throw new PasswordlessStartError(
+      "bad.send",
+      `send must be "code" or "link", got ${JSON.stringify(options.send)}.`
+    );
+  }
   const engine = await setup.getEngine();
   const { language } = options;
 
@@ -126,7 +142,8 @@ export async function verifyPasswordless(
     }
     throw await setup.errors.toSdkError(e, "passwordlessVerify", {
       audience: config.authorizationParameters.audience ?? "",
-      scope: config.loginScope
+      scope: config.loginScope,
+      origin: "login"
     });
   }
 }
@@ -183,7 +200,8 @@ export async function loginWithDbOtp(
     }
     throw await setup.errors.toSdkError(e, "passwordlessDbGetToken", {
       audience: audience ?? "",
-      scope: config.loginScope
+      scope: config.loginScope,
+      origin: "login"
     });
   }
 }

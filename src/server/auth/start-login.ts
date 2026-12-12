@@ -61,9 +61,10 @@ export async function startLogin(
     );
   }
   // The call's parameters go to the engine as they are: it puts them over its defaults and leaves
-  // out a `null` or `undefined`, so a call can remove a configured value. What it cannot do is
-  // ours: ignore the parameters it does not honor, resolve a scope map for the audience of this
-  // login, and check `max_age`.
+  // out a `null` or `undefined`, so a call can remove a configured value such as `audience`. Not
+  // `scope` or `organization`: for those the engine uses the configured value when the call's is
+  // `null`, and it refuses a blank organization. What it cannot do is ours: ignore the parameters
+  // it does not honor, resolve a scope map for the audience of this login, and check `max_age`.
   const { audience, scope, max_age } = {
     ...config.authorizationParameters,
     ...options.authorizationParameters

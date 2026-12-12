@@ -57,6 +57,7 @@ export function toAuth0ChallengeType(challengeType: string): string {
  * @param mfaRequirements - MFA requirements from Auth0
  * @param secret - Cookie secret for encryption
  * @param ttlSeconds - TTL in seconds for JWE expiration
+ * @param options - `mergeScopes` and `origin` of the call that required MFA, kept only when set
  * @returns Encrypted JWE string containing full MFA context
  */
 export async function encryptMfaToken(
@@ -65,14 +66,17 @@ export async function encryptMfaToken(
   scope: string,
   mfaRequirements: MfaRequirements | undefined,
   secret: string,
-  ttlSeconds: number
+  ttlSeconds: number,
+  { mergeScopes, origin }: Pick<MfaContext, "mergeScopes" | "origin"> = {}
 ): Promise<string> {
   const context: MfaContext = {
     mfaToken,
     audience,
     scope,
     mfaRequirements,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    ...(mergeScopes !== undefined && { mergeScopes }),
+    ...(origin !== undefined && { origin })
   };
   return await encrypt(
     context as any,
