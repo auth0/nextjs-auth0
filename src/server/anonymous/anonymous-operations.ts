@@ -11,6 +11,7 @@ import {
   METADATA_SIZE_LIMIT_BYTES
 } from "../../utils/anonymous-session-constants.js";
 import type { CookieContext } from "../engine/adapters/context.js";
+import { ENGINE_DEFAULT_AUDIENCE } from "../engine/adapters/session-mapper.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 
 export interface CreateAnonymousSessionOptions {
@@ -53,14 +54,15 @@ export async function readAnonymousSession(
 
 /**
  * The anonymous session with a usable access token, or `null` when there is none (the GET
- * route). The engine renews the token when it has expired, and deletes the session when Auth0
- * says it is gone (`session_expired`, `invalid_session_token`), then the error is thrown.
+ * route). The token is the one `readAnonymousSession` shows, so a session created for a per-call
+ * audience keeps returning that audience's token. The engine renews it when it has expired, and
+ * deletes the session when Auth0 says it is gone (`session_expired`, `invalid_session_token`),
+ * then the error is thrown.
  */
 export async function fetchAnonymousSession(
   setup: EngineSetup,
   ctx: CookieContext
 ): Promise<AnonymousSession | null> {
-  const { audience, scope } = setup.config.anonymousSession ?? {};
   const engine = await setup.getEngine();
   const found = await setup.errors.callEngine("anonymous", async () => {
     const data = await engine.anonymous.getSession(ctx);
@@ -69,7 +71,7 @@ export async function fetchAnonymousSession(
     }
     try {
       const tokenSet = await engine.anonymous.getAccessToken(
-        { audience, scope },
+        tokenRequest(setup, pickTokenSet(setup, data)),
         ctx
       );
       return { tokenSet, metadata: data.metadata };
@@ -147,6 +149,30 @@ function pickTokenSet(
     (audience && data.tokenSets.find((t) => t.audience === audience)) ||
     data.tokenSets[0]
   );
+}
+
+/**
+ * The engine request for the token shown for the session: its audience and granted scope, so
+ * the engine returns it from the store or renews that same token. Without a stored token, the
+ * configured audience and scope.
+ */
+function tokenRequest(
+  { config }: EngineSetup,
+  tokenSet: TokenSet | undefined
+): { audience: string | undefined; scope: string | undefined } {
+  if (!tokenSet) {
+    const { audience, scope } = config.anonymousSession ?? {};
+    return { audience, scope };
+  }
+  return {
+    // The engine stores a token minted without an audience under its default label.
+    audience:
+      tokenSet.audience === ENGINE_DEFAULT_AUDIENCE
+        ? undefined
+        : tokenSet.audience,
+    // The granted scope matches the stored token, also when Auth0 granted less than was asked.
+    scope: tokenSet.scope
+  };
 }
 
 /**

@@ -588,8 +588,17 @@ export function createErrorMapper({
           )
         : e;
     }
-    // Plain HTTP calls: any other failure (network, a body that is not JSON).
-    return new ErrorClass("unexpected_error", mapping.unexpectedDescription!);
+    // Plain HTTP calls: any other failure of the request (network, a body that is not JSON). An
+    // error from elsewhere, such as a cookie Next.js does not let this context write or a failing
+    // store, is thrown as it is, as on nextjs.
+    if (
+      code !== undefined ||
+      fetchErrors.has(e as object) ||
+      e instanceof SyntaxError
+    ) {
+      return new ErrorClass("unexpected_error", mapping.unexpectedDescription!);
+    }
+    return e;
   }
 
   async function toSdkError(
