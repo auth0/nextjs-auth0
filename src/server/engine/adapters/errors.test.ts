@@ -194,11 +194,13 @@ describe("createErrorMapper", () => {
   });
 
   describe("refresh", () => {
-    it("reports a missing refresh token before any request, with the text for a missing access token", async () => {
+    it("reports a missing refresh token before any request, with the engine's text for a missing access token", async () => {
       const mapped = (await mapper.toSdkError(
-        engineError("token_by_refresh_token_error"),
-        "refresh",
-        { accessTokenFound: false }
+        engineError("token_by_refresh_token_error", {
+          message:
+            "No access token found and a refresh token was not provided. The user needs to re-authenticate."
+        }),
+        "refresh"
       )) as AccessTokenError;
 
       expect(mapped).toBeInstanceOf(AccessTokenError);
@@ -208,11 +210,13 @@ describe("createErrorMapper", () => {
       );
     });
 
-    it("uses the expired-token text when the session held an access token", async () => {
+    it("uses the engine's expired-token text when the session held an access token", async () => {
       const mapped = (await mapper.toSdkError(
-        engineError("token_by_refresh_token_error"),
-        "refresh",
-        { accessTokenFound: true }
+        engineError("token_by_refresh_token_error", {
+          message:
+            "The access token has expired and a refresh token was not provided. The user needs to re-authenticate."
+        }),
+        "refresh"
       )) as AccessTokenError;
 
       expect(mapped.code).toBe(AccessTokenErrorCode.MISSING_REFRESH_TOKEN);
@@ -1024,12 +1028,34 @@ describe("createErrorMapper", () => {
           });
         });
       } else {
-        it("maps any other failure (network, a body that is not JSON) to `unexpected_error`", async () => {
-          const mapped = await map(new Error("socket hang up"));
+        it("maps a failed fetch to `unexpected_error`", async () => {
+          const failing = wrapFetch(async () => {
+            throw new TypeError("fetch failed");
+          });
+          const caught = await failing("https://tenant.auth0.com/x").catch(
+            (e) => e
+          );
+          const mapped = await map(caught);
 
           expect(mapped).toBeInstanceOf(f.ErrorClass);
           expect(mapped.error).toBe("unexpected_error");
           expect(mapped.error_description).toBe(f.unexpectedDescription);
+        });
+
+        it("maps a body that is not JSON to `unexpected_error`", async () => {
+          const mapped = await map(new SyntaxError("Unexpected token"));
+
+          expect(mapped).toBeInstanceOf(f.ErrorClass);
+          expect(mapped.error).toBe("unexpected_error");
+          expect(mapped.error_description).toBe(f.unexpectedDescription);
+        });
+
+        it("returns an error that did not come from the request unchanged", async () => {
+          const e = new Error(
+            "cookies can only be modified in a Server Action"
+          );
+
+          expect(await map(e)).toBe(e);
         });
       }
     });

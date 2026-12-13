@@ -5,6 +5,7 @@ import {
   type SessionStore,
   type StateData
 } from "@auth0/auth0-server-js";
+import type { JWTPayload } from "jose";
 
 import type { SessionData, SessionDataStore } from "../../../types/index.js";
 import type { CookieContext } from "../adapters/context.js";
@@ -16,6 +17,8 @@ import {
   readV3SessionId
 } from "../legacy/legacy-cookies.js";
 import { normalizeStatefulSession } from "../legacy/normalize-session.js";
+import type { SecretCheck } from "../secret-check.js";
+import { noneIfExpired } from "./store-decrypt.js";
 
 export interface NextStatefulStateStoreOptions extends SessionConfiguration {
   secret: string;
@@ -29,7 +32,7 @@ export interface NextStatefulStateStoreOptions extends SessionConfiguration {
    */
   deleteOptions: CookieSerializeOptions;
   /**
-   * The consumer's session store. Rows keep today's `SessionData` shape.
+   * The consumer's session store. Rows keep the public `SessionData` shape.
    */
   store: SessionDataStore;
   /**
@@ -40,6 +43,11 @@ export interface NextStatefulStateStoreOptions extends SessionConfiguration {
    * Converts engine session data to the row shape written to the consumer's store.
    */
   toSessionData: (stateData: StateData) => SessionData;
+  /**
+   * Throws for a missing or empty secret, run before the ID cookie is encrypted, decrypted or
+   * verified.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -87,7 +95,7 @@ function toEngineStore(
 
 /**
  * The engine's stateful store, connected to the consumer's `SessionDataStore`, plus:
- * - reads old v4 ID cookies (same name, JWE without `kid`) in place, keeping the session ID
+ * - reads legacy ID cookies (same name, JWE without `kid`) in place, keeping the session ID
  * - on read, falls back to old v3 signed ID cookies when the engine finds no session
  * - on save and delete, deletes the old v3 row and every old-format cookie present in the request
  * - `deleteByReqCookies`: deletes the row without touching cookies (session ceiling reached)
@@ -99,6 +107,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
   readonly #deleteOptions: CookieSerializeOptions;
   readonly #store: SessionDataStore;
   readonly #engineStore: SessionStore<CookieContext>;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     cookieHandler,
@@ -107,6 +116,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     store,
     toStateData,
     toSessionData,
+    requireSecret,
     ...options
   }: NextStatefulStateStoreOptions) {
     const engineStore = toEngineStore(store, toStateData, toSessionData);
@@ -118,19 +128,27 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     this.#deleteOptions = deleteOptions;
     this.#store = store;
     this.#engineStore = engineStore;
+    this.#requireSecret = requireSecret;
   }
 
   override async get(
     identifier: string,
     ctx?: CookieContext
   ): Promise<StateData | undefined> {
-    const stateData = await super.get(identifier, ctx);
-    if (stateData || !ctx) {
-      return stateData;
-    }
+    try {
+      const stateData = await super.get(identifier, ctx);
+      if (stateData || !ctx) {
+        return stateData;
+      }
 
-    const v3SessionId = await this.#readV3SessionId(ctx);
-    return v3SessionId ? this.#engineStore.get(v3SessionId) : undefined;
+      const v3SessionId = await this.#readV3SessionId(ctx);
+      return v3SessionId ? await this.#engineStore.get(v3SessionId) : undefined;
+    } catch (e) {
+      if (ctx?.ignoreReadErrors) {
+        return undefined;
+      }
+      throw e;
+    }
   }
 
   override async set(
@@ -143,8 +161,8 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     const v3SessionId = await this.#readV3SessionId(ctx);
 
     // The new ID cookie may not reach the browser (read-only call, or a Server Component where
-    // the write fails). The browser keeps the v3 cookie, so update the v3 row in place, as nextjs
-    // does, instead of moving the session to a new ID and deleting the row it points to.
+    // the write fails). The browser keeps the v3 cookie, so update the v3 row in place instead of
+    // moving the session to a new ID and deleting the row it points to.
     if (v3SessionId && !removeIfExists && !canWriteCookies(ctx)) {
       await this.#updateRow(v3SessionId, stateData);
       return;
@@ -165,7 +183,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
 
   /**
    * Deletes the session row (and a v3 row) found from the request cookies, without writing or
-   * deleting any cookie. Used when the session ceiling is reached on a read, as on nextjs.
+   * deleting any cookie. Used when the session ceiling is reached on a read.
    */
   deleteByReqCookies(
     identifier: string,
@@ -175,26 +193,31 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     return this.delete(identifier, { reqCookies });
   }
 
+  protected override async encrypt<TData extends JWTPayload>(
+    identifier: string,
+    stateData: TData,
+    expiration: number
+  ) {
+    this.#requireSecret();
+    return super.encrypt(identifier, stateData, expiration);
+  }
+
   /**
-   * A v4 ID cookie is a JWE without `kid`, which the engine cannot decrypt (it throws instead of
-   * returning nothing). Decrypt it the v4 way and hand the ID to the engine.
+   * A legacy ID cookie is a JWE without `kid`, which the engine cannot decrypt (it throws instead
+   * of returning nothing). Decrypt it the legacy way and hand the ID to the engine.
    *
-   * An expired cookie is treated as no session, as on nextjs; the engine throws `JWTExpired`.
+   * An expired cookie is treated as no session; the engine throws `JWTExpired`.
    * The browser can still send one when the cookie is `transient` (no `Max-Age`).
    */
   protected override async decrypt<TData>(
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
+    this.#requireSecret();
     if (!isLegacyJwe(encryptedStateData)) {
-      try {
-        return await super.decrypt<TData>(identifier, encryptedStateData);
-      } catch (e: any) {
-        if (e?.code === "ERR_JWT_EXPIRED") {
-          return undefined;
-        }
-        throw e;
-      }
+      return noneIfExpired(
+        super.decrypt<TData>(identifier, encryptedStateData)
+      );
     }
 
     const id = await decryptLegacySessionId(encryptedStateData, this.#secret);
@@ -214,7 +237,12 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     if (!ctx) {
       return Promise.resolve(null);
     }
-    return readV3SessionId(ctx.reqCookies, this.#sessionName, this.#secret);
+    return readV3SessionId(
+      ctx.reqCookies,
+      this.#sessionName,
+      this.#secret,
+      this.#requireSecret
+    );
   }
 
   async #deleteLegacy(

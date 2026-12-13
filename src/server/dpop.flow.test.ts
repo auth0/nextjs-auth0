@@ -270,9 +270,8 @@ describe("DPoP key pair configuration", () => {
       const pem = await pemOf(pair);
       vi.stubEnv("AUTH0_DPOP_PRIVATE_KEY", pem.privateKey);
       vi.stubEnv("AUTH0_DPOP_PUBLIC_KEY", pem.publicKey);
-      const browser = new Browser(
-        createClient({ useDPoP: true, dpopOptions: FAST_RETRY })
-      );
+      // No `dpopOptions.retry`: it is deprecated and logs a warning.
+      const browser = new Browser(createClient({ useDPoP: true }));
 
       const { authorizeUrl, callbackRes } = await login(browser);
 
@@ -861,52 +860,51 @@ describe("DPoP clock options at the code exchange (LG-7)", () => {
     ).toEqual([]);
   });
 
-  // Differs from main: LG-7 clockTolerance is not applied at the code exchange (the engine's
-  // 30 s); main accepts this token.
-  it("does not apply dpopOptions.clockTolerance to the ID token", async () => {
+  // LG-7 clockTolerance reaches the engine, so the code exchange accepts this token, as main does.
+  it("applies dpopOptions.clockTolerance to the ID token", async () => {
     idTokenExpiring("-5 minutes");
     const browser = await withClock({ clockTolerance: 600 });
 
     const { callbackRes } = await login(browser);
 
-    expect(callbackRes.status).toBe(500);
+    expect(callbackRes.status).toBe(307);
   });
 
-  // Differs from main: LG-7 (same, with the variable).
-  it("does not apply AUTH0_DPOP_CLOCK_TOLERANCE to the ID token", async () => {
+  // LG-7 (same, with the variable).
+  it("applies AUTH0_DPOP_CLOCK_TOLERANCE to the ID token", async () => {
     vi.stubEnv("AUTH0_DPOP_CLOCK_TOLERANCE", "600");
     idTokenExpiring("-5 minutes");
     const browser = new Browser(dpopClient(await es256Pair()));
 
     const { callbackRes } = await login(browser);
 
-    expect(callbackRes.status).toBe(500);
+    expect(callbackRes.status).toBe(307);
   });
 
-  // Differs from main: LG-7 clockSkew is not applied at the code exchange; main treats the clock
-  // as 400 s ahead, so it refuses this token.
-  it("does not apply dpopOptions.clockSkew to the ID token", async () => {
+  // LG-7 clockSkew reaches the engine, which treats the clock as 400 s ahead and refuses this
+  // token, as main does.
+  it("applies dpopOptions.clockSkew to the ID token", async () => {
     idTokenExpiring("100 seconds");
     const browser = await withClock({ clockSkew: 400 });
 
     const { callbackRes } = await login(browser);
 
-    expect(callbackRes.status).toBe(307);
+    expect(callbackRes.status).toBe(500);
   });
 
-  // Differs from main: LG-7 (same, with the variable).
-  it("does not apply AUTH0_DPOP_CLOCK_SKEW to the ID token", async () => {
+  // LG-7 (same, with the variable).
+  it("applies AUTH0_DPOP_CLOCK_SKEW to the ID token", async () => {
     vi.stubEnv("AUTH0_DPOP_CLOCK_SKEW", "400");
     idTokenExpiring("100 seconds");
     const browser = new Browser(dpopClient(await es256Pair()));
 
     const { callbackRes } = await login(browser);
 
-    expect(callbackRes.status).toBe(307);
+    expect(callbackRes.status).toBe(500);
   });
 
-  // Differs from main: LG-7 / E8 main applied the options from the constructor, with DPoP off too.
-  it("does not apply the clock options when DPoP is off", async () => {
+  // LG-7 / E8 the options are applied with DPoP off too, as main does.
+  it("applies the clock options when DPoP is off", async () => {
     idTokenExpiring("-5 minutes");
     const browser = new Browser(
       createClient({ dpopOptions: { clockTolerance: 600 } })
@@ -914,6 +912,6 @@ describe("DPoP clock options at the code exchange (LG-7)", () => {
 
     const { callbackRes } = await login(browser);
 
-    expect(callbackRes.status).toBe(500);
+    expect(callbackRes.status).toBe(307);
   });
 });

@@ -327,22 +327,23 @@ describe("GET /auth/anonymous-session", () => {
       expect(renewal.body.session_token).toBe("session-1");
     });
 
-    it("sends no audience and no scope when none is configured", async () => {
+    // The creation sends neither; the renewal asks for the stored token by the scope Auth0 granted
+    // it (the engine request of the GET route), and still sends no audience.
+    it("sends no audience and no scope in the create when none is configured", async () => {
       const { browser } = await expiredSession();
 
       await browser.get(ROUTE);
 
-      for (const call of [
-        ...anon.callsOf("create"),
-        ...anon.callsOf("renew")
-      ]) {
-        expect(call.body).not.toHaveProperty("audience");
-        expect(call.body).not.toHaveProperty("scope");
-      }
+      const [create] = anon.callsOf("create");
+      expect(create.body).not.toHaveProperty("audience");
+      expect(create.body).not.toHaveProperty("scope");
+      const [renewal] = anon.callsOf("renew");
+      expect(renewal.body).not.toHaveProperty("audience");
+      expect(renewal.body.scope).toBe("read:catalog");
     });
 
-    // Differs from main: AN-2 the login audience is the default audience of the anonymous token.
-    it("sends the login audience when anonymousSession.audience is not set", async () => {
+    // AN-2 the login audience is not the default audience of the anonymous token, as on main.
+    it("sends no audience when anonymousSession.audience is not set, whatever the login audience", async () => {
       const browser = new Browser(
         createClient({
           anonymousSession: { enabled: true },
@@ -352,9 +353,7 @@ describe("GET /auth/anonymous-session", () => {
 
       await createAnonymous(browser);
 
-      expect(anon.callsOf("create")[0].body.audience).toBe(
-        "https://login.example.com"
-      );
+      expect(anon.callsOf("create")[0].body).not.toHaveProperty("audience");
     });
 
     it("answers with both the JSON and the renewed cookie when two requests renew at once", async () => {
@@ -852,8 +851,8 @@ describe("client.createAnonymousSession", () => {
       expect(session.metadata).toEqual({ sent: "value" });
     });
 
-    // Differs from main: AN-13 the GET route asks for a token for the configured audience at once.
-    it("gets a token for the configured audience when the session was created for another", async () => {
+    // AN-13 the GET route serves the token of the audience the session was created for, as on main.
+    it("serves the token of the audience the session was created for when another is configured", async () => {
       const browser = new Browser(
         enabledClient({ audience: "https://api.example.com" })
       );
@@ -862,9 +861,7 @@ describe("client.createAnonymousSession", () => {
       const res = await browser.get(ROUTE);
 
       expect(res.status).toBe(200);
-      const renewals = anon.callsOf("renew");
-      expect(renewals).toHaveLength(1);
-      expect(renewals[0].body.audience).toBe("https://api.example.com");
+      expect(anon.callsOf("renew")).toHaveLength(0);
     });
   });
 

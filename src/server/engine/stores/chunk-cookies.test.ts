@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createCookieContext } from "../../../test/cookie-context.js";
 import type { CookieContext } from "../adapters/context.js";
-import {
-  clearChunks,
-  countWrittenChunks,
-  getClearUpTo,
-  withChunkCookieNames
-} from "./chunk-cookies.js";
+import { withChunkClearing, withChunkCookieNames } from "./chunk-cookies.js";
 
 function createInnerHandler(
   cookies: Record<string, string> = {}
@@ -152,131 +147,172 @@ describe("withChunkCookieNames", () => {
   });
 });
 
-describe("getClearUpTo", () => {
-  it("is 5 (the minimum sweep) when the request has no chunks", () => {
-    const { ctx } = createCookieContext();
-
-    expect(getClearUpTo("__session", ctx)).toBe(5);
-  });
-
-  it("is 5 without a context", () => {
-    expect(getClearUpTo("__session")).toBe(5);
-  });
-
-  it("stays 5 when the highest chunk is within the minimum sweep", () => {
-    const { ctx } = createCookieContext({
-      __session__0: "a",
-      __session__4: "b"
-    });
-
-    expect(getClearUpTo("__session", ctx)).toBe(5);
-  });
-
-  it("grows to highest index + 1 when a chunk is above the minimum sweep", () => {
-    const { ctx } = createCookieContext({
-      __session__0: "a",
-      __session__7: "b"
-    });
-
-    expect(getClearUpTo("__session", ctx)).toBe(8);
-  });
-
-  it("ignores cookies that are not chunks of the name", () => {
-    const { ctx } = createCookieContext({
-      __session__9x: "a",
-      other__9: "b",
-      __session: "c"
-    });
-
-    expect(getClearUpTo("__session", ctx)).toBe(5);
-  });
-});
-
-describe("countWrittenChunks", () => {
-  it("is 0 when there are no chunks", () => {
-    const { ctx } = createCookieContext();
-
-    expect(countWrittenChunks("__session", ctx)).toBe(0);
-  });
-
-  it("is 0 without a context", () => {
-    expect(countWrittenChunks("__session")).toBe(0);
-  });
-
-  it("counts chunks from 0 up to the first one with no value", () => {
-    const { ctx } = createCookieContext({
-      __session__0: "a",
-      __session__1: "b",
-      __session__3: "d"
-    });
-
-    expect(countWrittenChunks("__session", ctx)).toBe(2);
-  });
-
-  it("stops at an empty chunk", () => {
-    const { ctx } = createCookieContext({
-      __session__0: "a",
-      __session__1: "",
-      __session__2: "c"
-    });
-
-    expect(countWrittenChunks("__session", ctx)).toBe(1);
-  });
-});
-
-describe("clearChunks", () => {
+describe("withChunkClearing", () => {
   const deleteOptions = { path: "/", secure: true, httpOnly: true };
 
-  function run(from: number, clearUpTo: number) {
-    const { ctx } = createCookieContext();
+  /**
+   * Runs `withChunkClearing` over a request with `requestCookies`. `engineRun` stands in for the
+   * engine's save or delete, which mirrors its writes into the request cookies.
+   */
+  async function clear(
+    requestCookies: Record<string, string>,
+    operation: "set" | "delete",
+    engineRun: (ctx: CookieContext) => void = () => {}
+  ) {
+    const { ctx } = createCookieContext(requestCookies);
     const handler = createInnerHandler();
-    clearChunks(handler, ctx, {
-      name: "__session",
-      from,
-      clearUpTo,
-      deleteOptions
-    });
-    return { handler, ctx };
+    await withChunkClearing(
+      handler,
+      ctx,
+      { name: "__session", deleteOptions, operation },
+      async () => engineRun(ctx)
+    );
+    return {
+      handler,
+      ctx,
+      deleted: vi.mocked(handler.deleteCookie).mock.calls.map(([name]) => name)
+    };
   }
 
-  it("deletes the chunks from `from` up to `clearUpTo` and then the unchunked name", () => {
-    const { handler, ctx } = run(1, 5);
+  const writeChunks = (count: number) => (ctx: CookieContext) => {
+    for (let i = 0; i < count; i++) {
+      ctx.reqCookies.set(`__session__${i}`, "v");
+    }
+  };
+
+  it("runs the engine operation before it clears anything", async () => {
+    const order: string[] = [];
+    const { ctx } = createCookieContext();
+    const handler = createInnerHandler();
+    vi.mocked(handler.deleteCookie).mockImplementation(() => {
+      order.push("delete");
+    });
+
+    await withChunkClearing(
+      handler,
+      ctx,
+      { name: "__session", deleteOptions, operation: "set" },
+      async () => {
+        order.push("run");
+      }
+    );
+
+    expect(order[0]).toBe("run");
+    expect(order).toContain("delete");
+  });
+
+  it("after a save, deletes the chunks above the ones written, then the unchunked name", async () => {
+    const { deleted, handler, ctx } = await clear({}, "set", writeChunks(2));
 
     expect(vi.mocked(handler.deleteCookie).mock.calls).toEqual([
-      ["__session__1", ctx, deleteOptions],
       ["__session__2", ctx, deleteOptions],
       ["__session__3", ctx, deleteOptions],
       ["__session__4", ctx, deleteOptions],
       ["__session", ctx, deleteOptions]
     ]);
+    expect(deleted).not.toContain("__session__0");
+    expect(deleted).not.toContain("__session__1");
   });
 
-  it("deletes only the unchunked name when `from` reaches `clearUpTo`", () => {
-    const { handler, ctx } = run(5, 5);
+  it("after a save that wrote no chunks, sweeps chunks 0 to 4 (the minimum sweep) and the unchunked name", async () => {
+    const { deleted } = await clear({}, "set");
 
-    expect(vi.mocked(handler.deleteCookie).mock.calls).toEqual([
-      ["__session", ctx, deleteOptions]
+    expect(deleted).toEqual([
+      "__session__0",
+      "__session__1",
+      "__session__2",
+      "__session__3",
+      "__session__4",
+      "__session"
     ]);
   });
 
-  it("starts at chunk 0 for a delete", () => {
-    const { handler } = run(0, 2);
+  it("after a save, deletes only the unchunked name when the chunks written reach the sweep", async () => {
+    const { deleted } = await clear({}, "set", writeChunks(5));
 
-    expect(
-      vi.mocked(handler.deleteCookie).mock.calls.map(([name]) => name)
-    ).toEqual(["__session__0", "__session__1", "__session"]);
+    expect(deleted).toEqual(["__session"]);
   });
 
-  it("does nothing without a context", () => {
-    const handler = createInnerHandler();
-
-    clearChunks(handler, undefined, {
-      name: "__session",
-      from: 0,
-      clearUpTo: 5,
-      deleteOptions
+  it("counts the chunks written up to the first one with no value", async () => {
+    const { deleted } = await clear({}, "set", (ctx) => {
+      ctx.reqCookies.set("__session__0", "a");
+      ctx.reqCookies.set("__session__1", "");
+      ctx.reqCookies.set("__session__2", "c");
     });
 
+    expect(deleted[0]).toBe("__session__1");
+  });
+
+  it("after a delete, clears every chunk from 0 and the unchunked name", async () => {
+    const { deleted } = await clear({}, "delete");
+
+    expect(deleted).toEqual([
+      "__session__0",
+      "__session__1",
+      "__session__2",
+      "__session__3",
+      "__session__4",
+      "__session"
+    ]);
+  });
+
+  it("reaches chunks above the minimum sweep that the request arrived with", async () => {
+    const { deleted } = await clear(
+      { __session__0: "a", __session__7: "b" },
+      "delete"
+    );
+
+    expect(deleted).toEqual([
+      "__session__0",
+      "__session__1",
+      "__session__2",
+      "__session__3",
+      "__session__4",
+      "__session__5",
+      "__session__6",
+      "__session__7",
+      "__session"
+    ]);
+  });
+
+  it("reads the highest chunk from the request as it arrived, before the engine changes it", async () => {
+    const { deleted } = await clear({ __session__8: "b" }, "delete", (ctx) =>
+      ctx.reqCookies.delete("__session__8")
+    );
+
+    expect(deleted).toContain("__session__8");
+  });
+
+  it("stays at the minimum sweep when the highest chunk is within it", async () => {
+    const { deleted } = await clear(
+      { __session__0: "a", __session__4: "b" },
+      "delete"
+    );
+
+    expect(deleted).toHaveLength(6);
+  });
+
+  it("ignores cookies that are not chunks of the name", async () => {
+    const { deleted } = await clear(
+      { __session__9x: "a", other__9: "b", __session: "c" },
+      "delete"
+    );
+
+    expect(deleted).toHaveLength(6);
+  });
+
+  it("does nothing after the engine operation without a context", async () => {
+    const handler = createInnerHandler();
+    const run = vi.fn(async () => {});
+
+    await withChunkClearing(
+      handler,
+      undefined,
+      { name: "__session", deleteOptions, operation: "delete" },
+      run
+    );
+
+    expect(run).toHaveBeenCalledOnce();
     expect(handler.deleteCookie).not.toHaveBeenCalled();
   });
 });

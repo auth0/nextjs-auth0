@@ -42,8 +42,8 @@ export function sessionDomainOf(issuer: string): string {
 }
 
 /**
- * nextjs's `mcd` for a session domain of the engine: the host as `domain`, and the issuer, with
- * the path kept as given (nextjs added no trailing slash to a path issuer).
+ * The public `mcd` for a session domain of the engine: the host as `domain`, and the issuer, with
+ * the path kept as given (no trailing slash is added to a path issuer).
  */
 function toMcd(domain: string): MCDMetadata {
   const slash = domain.indexOf("/");
@@ -53,7 +53,7 @@ function toMcd(domain: string): MCDMetadata {
 }
 
 /**
- * The engine's session domain for nextjs's `mcd`. nextjs kept the path in `issuer` only, so the
+ * The engine's session domain for the public `mcd`. The path is kept in `issuer` only, so the
  * domain is read from it, and from `domain` when the issuer cannot be read.
  */
 function fromMcd(mcd: MCDMetadata): string {
@@ -65,7 +65,7 @@ function fromMcd(mcd: MCDMetadata): string {
 }
 
 /**
- * Converts between today's `SessionData` (the public shape: `getSession()`, `updateSession()`,
+ * Converts between `SessionData` (the public shape: `getSession()`, `updateSession()`,
  * hooks, `SessionDataStore` rows) and the engine's `StateData` (used everywhere inside).
  *
  * Only fields whose place differs are moved. Every other field, on the session, in `internal`
@@ -94,13 +94,13 @@ export function createSessionMapper({
       sessionExpiresAt: _sessionExpiresAt,
       ...rest
     } = session;
-    // nextjs saves a session without `tokenSet`, so one can be stored; it becomes no entries.
+    // A session can be saved without `tokenSet`; it becomes no entries.
     const { idToken, refreshToken, ...primary } = (tokenSet ?? {}) as TokenSet;
     const { mcd, sessionExpiresAt, ...internalRest } = internal;
 
     // A primary token without an audience is filed under the engine's key so the engine finds it
-    // (`||`, as in nextjs's rule). Entries keep fields the engine does not read; the engine type
-    // has no index signature.
+    // (`||`). Entries keep fields the engine does not read; the engine type has no index
+    // signature.
     const tokenSets = [
       ...(tokenSet
         ? [{ ...primary, audience: primary.audience || defaultAudienceKey }]
@@ -117,7 +117,7 @@ export function createSessionMapper({
       refreshToken,
       tokenSets,
       ...(connectionTokenSets && {
-        // Same fields; today's `scope` is optional, the engine's is `string | undefined`.
+        // Same fields; the public `scope` is optional, the engine's is `string | undefined`.
         connectionTokenSets:
           connectionTokenSets as StateData["connectionTokenSets"]
       }),
@@ -137,7 +137,7 @@ export function createSessionMapper({
       domain,
       sessionExpiresAt,
       internal,
-      // Today's field names: dropped when used as custom fields.
+      // The public field names: dropped when used as custom fields.
       tokenSet: _tokenSet,
       accessTokens: _accessTokens,
       ...rest
@@ -154,14 +154,14 @@ export function createSessionMapper({
           entry as unknown as TokenEntry
         ) as unknown as EngineTokenSet
     );
-    // The login token stays the primary one, as on nextjs: it is the first entry, and a token
+    // The login token stays the primary one: it is the first entry, and a token
     // requested later is appended.
     const [primary, ...others] = entries;
 
     let tokenSet: TokenSet | undefined;
     if (primary) {
       // Only the engine's own placeholder goes back to "no audience"; a configured or per-login
-      // audience is kept, as today's login writes it.
+      // audience is kept, as the login writes it.
       const { audience: primaryAudience, ...primaryRest } = primary;
       tokenSet = {
         ...primaryRest,
@@ -191,13 +191,12 @@ export function createSessionMapper({
         ...internalRest,
         ...(sessionExpiresAt !== undefined && { sessionExpiresAt }),
         // The engine stores the host, with the path of an issuer that is not at the root of its
-        // host. On Auth0 the issuer is `https://{domain}/`, as nextjs fills it for sessions
-        // without `mcd`.
+        // host. On Auth0 the issuer is `https://{domain}/`.
         ...(domain && { mcd: toMcd(domain) })
       }
     };
-    // nextjs saves a session without `user` or `tokenSet` and reads it back the same way, so an
-    // app's `if (!session.tokenSet)` behaves as before. The type requires both.
+    // A session can be saved without `user` or `tokenSet` and is read back the same way, so an
+    // app's `if (!session.tokenSet)` keeps working. The type requires both.
     return session as SessionData;
   }
 
@@ -205,7 +204,7 @@ export function createSessionMapper({
 }
 
 /**
- * Today's `token_type` on a token entry is the engine's `tokenType`.
+ * The public `token_type` on a token entry is the engine's `tokenType`.
  */
 function toEngineEntry(entry: TokenEntry): TokenEntry {
   const { token_type, tokenType: _tokenType, ...rest } = entry;

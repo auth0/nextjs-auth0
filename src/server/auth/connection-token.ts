@@ -8,7 +8,8 @@ import {
   SUBJECT_TOKEN_TYPES,
   type AccessTokenForConnectionOptions
 } from "../../types/index.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import { withCallContext } from "../engine/adapters/call-context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 import type {
@@ -21,12 +22,12 @@ import { readSession } from "./session.js";
  * `getAccessTokenForConnection(options)` and `(options, req, res)`: a token for an external
  * provider held in Auth0 Token Vault. The engine finds the cached token for the connection and
  * `login_hint`, exchanges the session token at Auth0 when needed, saves the session, and removes
- * an expired token when the exchange fails. Around it, nextjs's rules:
+ * an expired token when the exchange fails. Around it, these rules:
  * 1. the session is read without the session ceiling (connection tokens follow the provider's
  *    lifetime); none: `missing_session`; resolver mode, stored for another domain: the
  *    `SessionDomainMismatchError`
  * 2. `subject_token_type` set to the access token type sends the session access token
- * 3. the errors are nextjs's codes and texts
+ * 3. the errors have the SDK's codes and texts
  */
 export async function getAccessTokenForConnection(
   setup: EngineSetup,
@@ -44,11 +45,11 @@ export async function getAccessTokenForConnection(
     if (!state) {
       throw new AccessTokenForConnectionError(
         AccessTokenForConnectionErrorCode.MISSING_SESSION,
-        "The user does not have an active session."
+        MISSING_SESSION_MESSAGE
       );
     }
 
-    const dpopKeyPair = await getDpopKeyPair(setup.config);
+    const requestOptions = await getDpopRequestOptions(setup.config);
     const tokenSet = await setup.errors.callEngine(
       "connectionToken",
       async () =>
@@ -62,7 +63,7 @@ export async function getAccessTokenForConnection(
             })
           },
           ctx,
-          dpopKeyPair ? { dpopKeyPair } : undefined
+          requestOptions
         )
     );
 

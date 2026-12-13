@@ -1,27 +1,32 @@
 import type { GetAccessTokenHooks } from "@auth0/auth0-server-js";
 
 import { InvalidConfigurationError } from "../../errors/index.js";
-import type { SessionData, User } from "../../types/index.js";
+import type { SessionData } from "../../types/index.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 import type { EngineConfig } from "../engine/resolve-config.js";
 import { filterDefaultIdTokenClaims } from "../user.js";
 
 /**
- * What is saved at login: the `beforeSessionSaved` result, or the session with the default ID
- * token claims. `internal` is always the one the SDK built.
+ * What is saved: the `beforeSessionSaved` result, or the session with the default ID token claims.
+ * `internal` is always the one the SDK built.
+ *
+ * `previousSession` is the session as it was stored before this update, given only when an
+ * existing session is updated (a refresh, a popup login over a session, an MFA step-up). The hook
+ * then gets it as its third argument; otherwise it is called with two.
  */
 export async function finalizeSession(
   config: EngineConfig,
   session: SessionData,
-  idToken?: string
+  idToken?: string,
+  previousSession?: SessionData
 ): Promise<SessionData> {
   const hook = config.options.beforeSessionSaved;
   let final: SessionData;
   if (hook) {
-    final = {
-      ...(await hook(session, idToken ?? null)),
-      internal: session.internal
-    };
+    const updated = previousSession
+      ? await hook(session, idToken ?? null, previousSession)
+      : await hook(session, idToken ?? null);
+    final = { ...updated, internal: session.internal };
   } else {
     final = { ...session, user: filterDefaultIdTokenClaims(session.user) };
   }
@@ -44,7 +49,8 @@ export interface LoginHook {
   /**
    * For the engine's `beforeSessionSaved` on a login without the redirect callback (MFA verify,
    * passkey, passwordless): `beforeSessionSaved` (or the default claim filter) runs on the session
-   * the engine built, as the callback's does.
+   * the engine built, as the callback's does. On an MFA step-up that continues the session the hook
+   * also gets the session as stored before it as `previousSession`, as on a refresh.
    */
   beforeSessionSaved: NonNullable<CompleteLoginOptions["beforeSessionSaved"]>;
   /**
@@ -71,7 +77,10 @@ export function createLoginHook(
 ): LoginHook {
   let failed = false;
   return {
-    beforeSessionSaved: async (stateData, { idTokenClaims }) => {
+    beforeSessionSaved: async (
+      stateData,
+      { idTokenClaims, previousStateData }
+    ) => {
       try {
         if (missingIdToken && !idTokenClaims) {
           throw missingIdToken();
@@ -80,7 +89,13 @@ export function createLoginHook(
           throw noIdToken();
         }
         const session = sessionMapper.toSessionData(stateData);
-        const final = await finalizeSession(config, session, stateData.idToken);
+        const final = await finalizeSession(
+          config,
+          session,
+          stateData.idToken,
+          // Set by the engine only on an MFA step-up that continues the session, as on a refresh.
+          previousStateData && sessionMapper.toSessionData(previousStateData)
+        );
         return sessionMapper.toStateData(final);
       } catch (e) {
         failed = true;
@@ -95,8 +110,11 @@ export function createLoginHook(
 
 export interface RefreshHook {
   /**
-   * For the engine's `beforeSessionSaved` on a refresh: the new ID token claims go to `user`,
-   * then `beforeSessionSaved` (or the default claim filter) runs, as on nextjs.
+   * For the engine's `beforeSessionSaved` on a refresh: `beforeSessionSaved` (or the default claim
+   * filter) runs on the session the engine built. The engine has already merged the new ID token
+   * claims into `user` and kept the claims the ID token does not carry (for example the My Org
+   * permissions claim, which Auth0 adds only to ID tokens for the My Organization audience).
+   * The hook gets the session as it was stored before the refresh as `previousSession`.
    */
   beforeSessionSaved: NonNullable<GetAccessTokenHooks["beforeSessionSaved"]>;
   /**
@@ -119,13 +137,16 @@ export function createRefreshHook({
   let ran = false;
   let failed = false;
   return {
-    beforeSessionSaved: async (stateData, { idTokenClaims }) => {
+    beforeSessionSaved: async (stateData, { previousStateData }) => {
       try {
         const session = sessionMapper.toSessionData(stateData);
-        if (idTokenClaims) {
-          session.user = idTokenClaims as User;
-        }
-        const final = await finalizeSession(config, session, stateData.idToken);
+        const final = await finalizeSession(
+          config,
+          session,
+          stateData.idToken,
+          // The engine passes a copy of the session as it was stored before the refresh.
+          previousStateData && sessionMapper.toSessionData(previousStateData)
+        );
         ran = true;
         return sessionMapper.toStateData(final);
       } catch (e) {

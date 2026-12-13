@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { InvalidConfigurationError } from "../../../errors/index.js";
 import {
   createCookieContext,
   deletedCookies,
@@ -10,11 +11,13 @@ import {
   createStateData,
   createV3Payload
 } from "../../../test/engine-fixtures.js";
+import { sign } from "../../../test/sign-cookie.js";
 import { generateSecret } from "../../../test/utils.js";
 import type { SessionData, SessionDataStore } from "../../../types/index.js";
-import { encrypt, sign } from "../../utils/encryption.js";
+import { encrypt } from "../../utils/encryption.js";
 import { NextCookieHandler } from "../adapters/cookie-handler.js";
 import { createSessionMapper } from "../adapters/session-mapper.js";
+import { createSecretCheck } from "../secret-check.js";
 import {
   NextStatefulStateStore,
   type NextStatefulStateStoreOptions
@@ -66,6 +69,7 @@ describe("NextStatefulStateStore", () => {
     const mapper = createSessionMapper({});
     const store = new NextStatefulStateStore({
       secret,
+      requireSecret: createSecretCheck(secret),
       cookieHandler: new NextCookieHandler({
         sessionName: SESSION,
         ...handlerOptions
@@ -573,6 +577,48 @@ describe("NextStatefulStateStore", () => {
       expect(() => store.deleteByLogoutToken({ sub: "x" })).toThrow(
         "The session store does not implement deleteByLogoutToken."
       );
+    });
+  });
+  describe("blank secret", () => {
+    const blank = { secret: "  ", requireSecret: createSecretCheck("  ") };
+
+    it("reads no session and does not throw when there is no cookie", async () => {
+      const { store } = createStore(undefined, blank);
+
+      expect(
+        await store.get(SESSION, createCookieContext().ctx)
+      ).toBeUndefined();
+    });
+
+    it("throws InvalidConfigurationError when it saves a session", async () => {
+      const { store } = createStore(undefined, blank);
+
+      await expect(
+        store.set(SESSION, createStateData(), false, createCookieContext().ctx)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("throws InvalidConfigurationError when it reads an existing cookie", async () => {
+      const sessionStore = new MemoryStore();
+      const { cookies } = await login(
+        createStore(sessionStore).store,
+        sessionStore
+      );
+      const { store } = createStore(sessionStore, blank);
+
+      await expect(
+        store.get(SESSION, createCookieContext(cookies).ctx)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("still round-trips with a valid secret", async () => {
+      const sessionStore = new MemoryStore();
+      const { store } = createStore(sessionStore);
+      const { cookies } = await login(store, sessionStore);
+
+      expect(
+        await store.get(SESSION, createCookieContext(cookies).ctx)
+      ).toBeDefined();
     });
   });
 });

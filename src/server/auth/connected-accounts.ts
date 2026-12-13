@@ -1,4 +1,3 @@
-import { cookies } from "next/headers.js";
 import { NextResponse, type NextRequest } from "next/server.js";
 import type {
   ConnectionTokenSet,
@@ -24,10 +23,12 @@ import {
 import type { TokenSet } from "../../types/index.js";
 import { transferCookies } from "../../utils/anonymous-session-constants.js";
 import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import { createSizeLimitedFetch } from "../../utils/fetchUtils.js";
 import { createRouteUrl } from "../../utils/pathUtils.js";
 import { withCallContext } from "../engine/adapters/call-context.js";
 import {
+  copyToCookieStore,
   requestContext,
   type CookieContext
 } from "../engine/adapters/context.js";
@@ -42,12 +43,13 @@ import type {
   PagesRouterResponse
 } from "../types/index.js";
 import { retrieveAccessToken, type AccessToken } from "./access-token.js";
+import { CONNECT_ACCOUNT_SCOPE, myAccountAudience } from "./my-account.js";
 import { readSession } from "./session.js";
 import { resolveReturnTo } from "./start-login.js";
 
 /**
- * The My Account API token the calls below send, in nextjs's shape: `token_type` only when the
- * caller had one (nextjs's public methods pass none).
+ * The My Account API token the calls below send: `token_type` only when the caller had one (the
+ * public methods pass none).
  */
 export type MyAccountToken = Pick<
   TokenSet,
@@ -55,7 +57,7 @@ export type MyAccountToken = Pick<
 >;
 
 /**
- * The connect transaction, stored next to the login ones (`__txn_{state}`), with nextjs's fields.
+ * The connect transaction, stored next to the login ones (`__txn_{state}`).
  * The callback finishes it itself; the engine never reads it.
  */
 export interface ConnectTransaction {
@@ -97,7 +99,7 @@ async function myAccountToken(
   scope: string
 ): Promise<{ accessToken: AccessToken; refreshed: boolean }> {
   const result = await retrieveAccessToken(setup, ctx, {
-    audience: `${issuer}me/`,
+    audience: myAccountAudience(issuer),
     scope
   });
   if (result.error) {
@@ -109,7 +111,7 @@ async function myAccountToken(
 /**
  * `connectAccount(options, req?)`: the redirect to the provider, carrying the transaction cookie
  * and, when the token was refreshed, the session. When the flow cannot start, a refreshed session
- * is written best-effort to `cookies()` before the error is thrown, as on nextjs.
+ * is written best-effort to `cookies()` before the error is thrown.
  */
 export async function connectAccount(
   setup: EngineSetup,
@@ -124,12 +126,12 @@ export async function connectAccount(
   if (!state) {
     throw new ConnectAccountError({
       code: ConnectAccountErrorCodes.MISSING_SESSION,
-      message: "The user does not have an active session."
+      message: MISSING_SESSION_MESSAGE
     });
   }
 
   const issuer = await issuerOf(setup, ctx);
-  const scope = "create:me:connected_accounts";
+  const scope = CONNECT_ACCOUNT_SCOPE;
   const { accessToken, refreshed } = await myAccountToken(
     setup,
     ctx,
@@ -148,7 +150,8 @@ export async function connectAccount(
 
   if (result.error) {
     if (refreshed) {
-      await writeToAmbientCookies(scratch);
+      // No request: the session goes to `cookies()`.
+      await copyToCookieStore(scratch, { warnOnFailure: true });
     }
     throw result.error;
   }
@@ -158,9 +161,8 @@ export async function connectAccount(
 }
 
 /**
- * nextjs's `authClient.connectAccount`: creates the connect ticket at the My Account API, stores
- * the transaction in `ctx`, and returns the redirect to the provider. The caller puts the cookies
- * written to `ctx` on the redirect.
+ * Creates the connect ticket at the My Account API, stores the transaction in `ctx`, and returns
+ * the redirect to the provider. The caller puts the cookies written to `ctx` on the redirect.
  */
 export async function startConnectAccount(
   setup: EngineSetup,
@@ -259,8 +261,7 @@ export async function startConnectAccount(
 }
 
 /**
- * nextjs's `completeConnectAccount`, for the callback: the account is created at the My Account
- * API from the `connect_code`.
+ * For the callback: the account is created at the My Account API from the `connect_code`.
  */
 export async function completeConnectAccount(
   setup: EngineSetup,
@@ -325,7 +326,7 @@ export async function completeConnectAccount(
 /**
  * `disconnectAccount(options, req?, res?)`: every account of the connection is deleted at the My
  * Account API, then the connection's cached tokens are removed from the session, also when a
- * delete failed (the error is thrown after the save), as on nextjs.
+ * delete failed (the error is thrown after the save).
  */
 export async function disconnectAccount(
   setup: EngineSetup,
@@ -425,7 +426,7 @@ async function requireSession(
   if (!state) {
     throw new ConnectedAccountsError({
       code: ConnectedAccountsErrorCodes.MISSING_SESSION,
-      message: "The user does not have an active session."
+      message: MISSING_SESSION_MESSAGE
     });
   }
   return issuerOf(setup, ctx);
@@ -462,8 +463,8 @@ async function removeConnectionTokens(
 }
 
 /**
- * nextjs's `listConnectedAccounts`: every page of the list, failing when the pagination does not
- * end (a repeated `next`, or more than 100 pages).
+ * Every page of the list, failing when the pagination does not end (a repeated `next`, or more
+ * than 100 pages).
  */
 async function listAccounts(
   setup: EngineSetup,
@@ -542,7 +543,7 @@ async function listAccounts(
 }
 
 /**
- * nextjs's `deleteConnectedAccount`: one account, by id.
+ * Deletes one account, by id.
  */
 async function deleteAccount(
   fetcher: Fetcher<Response>,
@@ -576,7 +577,7 @@ async function deleteAccount(
 }
 
 /**
- * nextjs's fetcher for the My Account API calls: its `fetch` (the app's `customFetch`, 1 MB
+ * The fetcher for the My Account API calls: its `fetch` (the app's `customFetch`, 1 MB
  * response limit) and DPoP when configured, with the token given.
  */
 function myAccountFetcher(
@@ -652,8 +653,7 @@ function myAccountApiErrorFrom(
 }
 
 /**
- * A DPoP failure, matched on its code as nextjs does (`instanceof` breaks across copies of the
- * class).
+ * A DPoP failure, matched on its code (`instanceof` breaks across copies of the class).
  */
 function isDPoPError(
   e: unknown
@@ -680,23 +680,4 @@ export function transactionIdentifier(
   return config.enableParallelTransactions && state
     ? `${prefix}${state}`
     : prefix;
-}
-
-/**
- * nextjs's `saveToSession(session)` with no request: the cookies written to `scratch` go to
- * `cookies()`; a write Next refuses (middleware, a Server Component) is skipped.
- */
-async function writeToAmbientCookies(scratch: NextResponse): Promise<void> {
-  try {
-    const jar = await cookies();
-    for (const cookie of scratch.cookies.getAll()) {
-      jar.set(cookie);
-    }
-  } catch {
-    if (process.env.NODE_ENV === "development") {
-      console.warn(
-        "Failed to persist the updated token set. `getAccessToken()` was likely called from a Server Component which cannot set cookies."
-      );
-    }
-  }
 }

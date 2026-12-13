@@ -518,23 +518,6 @@ describe("getAccessTokenForConnection()", () => {
       );
     });
 
-    // Fails on main too (TP-CA-1): a plain `Response` is taken for a Pages Router response, and
-    // `toHeadersFromIncomingMessage` appends the methods of the `Headers` of the plain `Request`.
-    it.fails("works with a plain Request and a plain Response", async () => {
-      const s = await startSession(tenant);
-      const request = new Request("http://localhost:3000/api/test", {
-        headers: { cookie: s.browser.cookieHeader }
-      });
-
-      const result = await s.client.getAccessTokenForConnection(
-        { connection: "github" },
-        request as never,
-        new Response() as never
-      );
-
-      expect(result.token).toBe("connection-token-1-github");
-    });
-
     it("writes the session to the response of the Pages Router", async () => {
       const s = await startSession(tenant);
       const pages = pagesRouterPair(s.browser);

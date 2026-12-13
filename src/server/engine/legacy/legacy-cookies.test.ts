@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { InvalidConfigurationError } from "../../../errors/index.js";
 import {
   createCookieContext,
   deletedCookies
@@ -8,9 +9,11 @@ import {
   createSessionData,
   createV3Payload
 } from "../../../test/engine-fixtures.js";
+import { sign } from "../../../test/sign-cookie.js";
 import { generateSecret } from "../../../test/utils.js";
-import { encrypt, sign } from "../../utils/encryption.js";
+import { encrypt } from "../../utils/encryption.js";
 import { NextCookieHandler } from "../adapters/cookie-handler.js";
+import { createSecretCheck, type SecretCheck } from "../secret-check.js";
 import {
   decryptLegacySessionId,
   deleteLegacyCookies,
@@ -21,10 +24,12 @@ import {
 
 describe("legacy cookies", () => {
   let secret: string;
+  let requireSecret: SecretCheck;
   const inOneHour = () => Math.floor(Date.now() / 1000) + 3600;
 
   beforeEach(async () => {
     secret = await generateSecret(32);
+    requireSecret = createSecretCheck(secret);
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
@@ -57,7 +62,9 @@ describe("legacy cookies", () => {
     it("returns null when there is no cookie", async () => {
       const { req } = createCookieContext();
 
-      expect(await readLegacySession(req, "__session", secret)).toBeNull();
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("reads a v4 session from the unchunked `__session` cookie", async () => {
@@ -66,9 +73,9 @@ describe("legacy cookies", () => {
         __session: await encrypt(v4 as never, secret, inOneHour())
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toMatchObject(
-        v4
-      );
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toMatchObject(v4);
     });
 
     it("joins v4 `__session__N` chunks in order", async () => {
@@ -81,9 +88,9 @@ describe("legacy cookies", () => {
         __session__0: value.slice(0, 3000)
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toMatchObject(
-        v4
-      );
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toMatchObject(v4);
     });
 
     it("reads a v3 `appSession` cookie when there is no v4 cookie", async () => {
@@ -97,7 +104,12 @@ describe("legacy cookies", () => {
         })
       });
 
-      const session = await readLegacySession(req, "__session", secret);
+      const session = await readLegacySession(
+        req,
+        "__session",
+        secret,
+        requireSecret
+      );
 
       expect(session).toMatchObject({
         user: payload.user,
@@ -119,7 +131,9 @@ describe("legacy cookies", () => {
         "appSession.1": value.slice(3000)
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toMatchObject({
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toMatchObject({
         internal: { createdAt: iat }
       });
     });
@@ -135,7 +149,12 @@ describe("legacy cookies", () => {
         })
       });
 
-      const session = await readLegacySession(req, "__session", secret);
+      const session = await readLegacySession(
+        req,
+        "__session",
+        secret,
+        requireSecret
+      );
 
       expect(session?.user.sub).toBe("v4-user");
     });
@@ -149,7 +168,9 @@ describe("legacy cookies", () => {
         )
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toBeNull();
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("returns null for an expired cookie", async () => {
@@ -161,7 +182,9 @@ describe("legacy cookies", () => {
         )
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toBeNull();
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("returns null for an incomplete chunk sequence", async () => {
@@ -175,7 +198,9 @@ describe("legacy cookies", () => {
         __session__2: value.slice(100)
       });
 
-      expect(await readLegacySession(req, "__session", secret)).toBeNull();
+      expect(
+        await readLegacySession(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("adds v4 `__FC_N` connection token sets, and skips one it cannot decrypt", async () => {
@@ -200,7 +225,12 @@ describe("legacy cookies", () => {
         __FC_other: "ignored"
       });
 
-      const session = await readLegacySession(req, "__session", secret);
+      const session = await readLegacySession(
+        req,
+        "__session",
+        secret,
+        requireSecret
+      );
 
       expect(session?.connectionTokenSets).toHaveLength(1);
       expect(session?.connectionTokenSets?.[0]).toMatchObject(connection);
@@ -216,7 +246,7 @@ describe("legacy cookies", () => {
       });
 
       expect(
-        await readLegacySession(req, "__session", secret)
+        await readLegacySession(req, "__session", secret, requireSecret)
       ).not.toHaveProperty("connectionTokenSets");
     });
   });
@@ -246,7 +276,9 @@ describe("legacy cookies", () => {
         __session: await sign("__session", "row-1", secret)
       });
 
-      expect(await readV3SessionId(req, "__session", secret)).toBe("row-1");
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBe("row-1");
     });
 
     it("reads the id from a signed `appSession` cookie", async () => {
@@ -254,13 +286,17 @@ describe("legacy cookies", () => {
         appSession: await sign("appSession", "row-2", secret)
       });
 
-      expect(await readV3SessionId(req, "__session", secret)).toBe("row-2");
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBe("row-2");
     });
 
     it("returns null when there is no cookie", async () => {
       const { req } = createCookieContext();
 
-      expect(await readV3SessionId(req, "__session", secret)).toBeNull();
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("returns null when the signature does not verify", async () => {
@@ -268,7 +304,9 @@ describe("legacy cookies", () => {
         __session: await sign("__session", "row-1", await generateSecret(32))
       });
 
-      expect(await readV3SessionId(req, "__session", secret)).toBeNull();
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("returns null for a value signed for another cookie name", async () => {
@@ -276,7 +314,9 @@ describe("legacy cookies", () => {
         __session: await sign("appSession", "row-1", secret)
       });
 
-      expect(await readV3SessionId(req, "__session", secret)).toBeNull();
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBeNull();
     });
 
     it("returns null for a compact JWE (a v4 or engine cookie)", async () => {
@@ -284,7 +324,50 @@ describe("legacy cookies", () => {
         __session: await encrypt({ id: "row-1" }, secret, inOneHour())
       });
 
-      expect(await readV3SessionId(req, "__session", secret)).toBeNull();
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBeNull();
+    });
+  });
+
+  describe("blank secret", () => {
+    const blank = createSecretCheck("  ");
+
+    it("reads no session and does not throw when there is no cookie", async () => {
+      const { req } = createCookieContext();
+
+      expect(await readLegacySession(req, "__session", "  ", blank)).toBeNull();
+      expect(await readV3SessionId(req, "__session", "  ", blank)).toBeNull();
+    });
+
+    it("throws InvalidConfigurationError once a v4 cookie is present", async () => {
+      const { req } = createCookieContext({
+        __session: await encrypt(createV3Payload(), secret, inOneHour())
+      });
+
+      await expect(
+        readLegacySession(req, "__session", "  ", blank)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("throws InvalidConfigurationError once a v3 signed cookie is present", async () => {
+      const { req } = createCookieContext({
+        __session: await sign("__session", "row-1", secret)
+      });
+
+      await expect(
+        readV3SessionId(req, "__session", "  ", blank)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("keeps reading with a valid secret", async () => {
+      const { req } = createCookieContext({
+        __session: await sign("__session", "row-1", secret)
+      });
+
+      expect(
+        await readV3SessionId(req, "__session", secret, requireSecret)
+      ).toBe("row-1");
     });
   });
 

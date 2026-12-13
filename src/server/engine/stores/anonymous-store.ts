@@ -4,16 +4,13 @@ import {
   type CookieSerializeOptions,
   type StatelessAnonymousStoreOptions
 } from "@auth0/auth0-server-js";
+import type { JWTPayload } from "jose";
 
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
-import { isLegacyJwe } from "../legacy/legacy-cookies.js";
-import {
-  clearChunks,
-  countWrittenChunks,
-  getClearUpTo,
-  withChunkCookieNames
-} from "./chunk-cookies.js";
+import type { SecretCheck } from "../secret-check.js";
+import { withChunkClearing, withChunkCookieNames } from "./chunk-cookies.js";
+import { decryptCurrent } from "./store-decrypt.js";
 
 export interface NextAnonymousStoreOptions extends StatelessAnonymousStoreOptions {
   cookieHandler: NextCookieHandler;
@@ -25,29 +22,37 @@ export interface NextAnonymousStoreOptions extends StatelessAnonymousStoreOption
    * Attributes used to delete anonymous cookies (`httpOnly`, `secure`, `sameSite`, `path`).
    */
   deleteOptions: CookieSerializeOptions;
+  /**
+   * Throws for a missing or empty secret, run before an anonymous cookie is encrypted or
+   * decrypted.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
  * The engine's anonymous store, plus:
- * - writes the chunks under nextjs's names, `name__0`, `name__1`, ... (see `withChunkCookieNames`)
- * - on save and delete, clears the unused chunks and the unchunked `name` the way nextjs did.
- *   Create, renew, logout, clear on login and a session Auth0 says is gone all end in `set` or
- *   `delete`, so nextjs's own `name` / `name__N` cookies also go at the first of them. A plain
- *   read leaves them alone.
+ * - writes the chunks as `name__0`, `name__1`, ... like the legacy cookie format (see
+ *   `withChunkCookieNames`)
+ * - on save and delete, clears the unused chunks and the unchunked `name`. Create, renew, logout,
+ *   clear on login and a session Auth0 says is gone all end in `set` or `delete`, so legacy
+ *   `name` / `name__N` cookies also go at the first of them. A plain read leaves them alone.
  */
 export class NextAnonymousStore extends StatelessAnonymousStore<CookieContext> {
   readonly #cookieHandler: NextCookieHandler;
   readonly #name: string;
   readonly #deleteOptions: CookieSerializeOptions;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     cookieHandler,
     name,
     deleteOptions,
+    requireSecret,
     ...options
   }: NextAnonymousStoreOptions) {
     super(options, withChunkCookieNames(cookieHandler, name));
 
+    this.#requireSecret = requireSecret;
     this.#cookieHandler = cookieHandler;
     this.#name = name;
     this.#deleteOptions = deleteOptions;
@@ -59,41 +64,54 @@ export class NextAnonymousStore extends StatelessAnonymousStore<CookieContext> {
     removeIfExists?: boolean,
     ctx?: CookieContext
   ): Promise<void> {
-    const clearUpTo = getClearUpTo(this.#name, ctx);
-    await super.set(identifier, anonymousStateData, removeIfExists, ctx);
-    this.#clearChunks(countWrittenChunks(this.#name, ctx), clearUpTo, ctx);
+    await this.#withChunkClearing("set", ctx, () =>
+      super.set(identifier, anonymousStateData, removeIfExists, ctx)
+    );
   }
 
   override async delete(
     identifier: string,
     ctx?: CookieContext
   ): Promise<void> {
-    const clearUpTo = getClearUpTo(this.#name, ctx);
-    await super.delete(identifier, ctx);
-    this.#clearChunks(0, clearUpTo, ctx);
+    await this.#withChunkClearing("delete", ctx, () =>
+      super.delete(identifier, ctx)
+    );
+  }
+
+  protected override async encrypt<TData extends JWTPayload>(
+    identifier: string,
+    stateData: TData,
+    expiration: number
+  ) {
+    this.#requireSecret();
+    return super.encrypt(identifier, stateData, expiration);
   }
 
   /**
-   * nextjs's anonymous cookie (a JWE without `kid`, in `name__N`, which are also the engine's chunk
-   * names here) is treated as no anonymous session, where the engine throws. It is not read: the
+   * A legacy anonymous cookie (a JWE without `kid`) and an expired one are treated as no anonymous
+   * session, where the engine throws (see `decryptCurrent`). The legacy cookie is not read: the
    * visitor gets a new anonymous session once.
    */
-  protected override async decrypt<TData>(
+  protected override decrypt<TData>(
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
-    if (isLegacyJwe(encryptedStateData)) {
-      return undefined;
-    }
-    return super.decrypt<TData>(identifier, encryptedStateData);
+    this.#requireSecret();
+    return decryptCurrent(encryptedStateData, (value) =>
+      super.decrypt<TData>(identifier, value)
+    );
   }
 
-  #clearChunks(from: number, clearUpTo: number, ctx?: CookieContext): void {
-    clearChunks(this.#cookieHandler, ctx, {
-      name: this.#name,
-      from,
-      clearUpTo,
-      deleteOptions: this.#deleteOptions
-    });
+  #withChunkClearing(
+    operation: "set" | "delete",
+    ctx: CookieContext | undefined,
+    run: () => Promise<void>
+  ): Promise<void> {
+    return withChunkClearing(
+      this.#cookieHandler,
+      ctx,
+      { name: this.#name, deleteOptions: this.#deleteOptions, operation },
+      run
+    );
   }
 }

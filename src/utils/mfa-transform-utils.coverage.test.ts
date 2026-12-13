@@ -1,19 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { InvalidRequestError, MfaVerifyError } from "../errors/mfa-errors.js";
-import {
-  GRANT_TYPE_MFA_OOB,
-  GRANT_TYPE_MFA_OTP,
-  GRANT_TYPE_MFA_RECOVERY_CODE,
-  type EnrollmentApiResponse,
-  type VerifyMfaOptions
-} from "../types/mfa.js";
+import { InvalidRequestError } from "../errors/mfa-errors.js";
+import { type EnrollmentApiResponse } from "../types/mfa.js";
 import {
   buildEnrollmentResponse,
-  buildVerifyParams,
   camelizeAuthenticator,
   camelizeChallengeResponse,
-  getVerifyGrantType,
   transformVerifyBodyToOptions
 } from "./mfa-transform-utils.js";
 
@@ -193,108 +185,6 @@ describe("mfa-transform-utils (coverage)", () => {
       expect(() => transformVerifyBodyToOptions({})).toThrow(
         InvalidRequestError
       );
-    });
-  });
-
-  describe("buildVerifyParams", () => {
-    it("sends the mfa token and an otp", () => {
-      const params = buildVerifyParams({ mfaToken: "m", otp: "123" }, "m");
-
-      expect(params.toString()).toBe("mfa_token=m&otp=123");
-    });
-
-    it("adds audience and scope when given, ahead of the credential", () => {
-      const params = buildVerifyParams(
-        { mfaToken: "m", otp: "123" },
-        "m",
-        "https://api",
-        "read:x"
-      );
-
-      expect(params.get("audience")).toBe("https://api");
-      expect(params.get("scope")).toBe("read:x");
-      expect(params.get("otp")).toBe("123");
-    });
-
-    it("sends oob_code and binding_code together", () => {
-      const params = buildVerifyParams(
-        { mfaToken: "m", oobCode: "o", bindingCode: "b" },
-        "m"
-      );
-
-      expect(params.get("oob_code")).toBe("o");
-      expect(params.get("binding_code")).toBe("b");
-      expect(params.has("otp")).toBe(false);
-    });
-
-    it("sends a recovery code", () => {
-      const params = buildVerifyParams(
-        { mfaToken: "m", recoveryCode: "r" },
-        "m"
-      );
-
-      expect(params.get("recovery_code")).toBe("r");
-    });
-
-    it("uses the explicit mfa token argument, not the one in options", () => {
-      const params = buildVerifyParams(
-        { mfaToken: "from-options", otp: "1" },
-        "from-argument"
-      );
-
-      expect(params.get("mfa_token")).toBe("from-argument");
-    });
-
-    it.each([
-      ["an empty otp", { mfaToken: "m", otp: "" }],
-      ["oobCode without bindingCode", { mfaToken: "m", oobCode: "o" }],
-      ["bindingCode without oobCode", { mfaToken: "m", bindingCode: "b" }],
-      ["an empty recoveryCode", { mfaToken: "m", recoveryCode: "" }],
-      ["no credential", { mfaToken: "m" }]
-    ])("throws an invalid_request MfaVerifyError for %s", (_label, options) => {
-      let thrown: unknown;
-      try {
-        buildVerifyParams(options as unknown as VerifyMfaOptions, "m");
-      } catch (e) {
-        thrown = e;
-      }
-
-      expect(thrown).toBeInstanceOf(MfaVerifyError);
-      expect((thrown as MfaVerifyError).error).toBe("invalid_request");
-      expect((thrown as MfaVerifyError).error_description).toBe(
-        "At least one verification credential required (otp, oobCode+bindingCode, or recoveryCode)"
-      );
-    });
-  });
-
-  describe("getVerifyGrantType", () => {
-    it("picks the otp grant", () => {
-      expect(getVerifyGrantType(new URLSearchParams({ otp: "1" }))).toBe(
-        GRANT_TYPE_MFA_OTP
-      );
-    });
-
-    it("picks the oob grant when both oob_code and binding_code are present", () => {
-      expect(
-        getVerifyGrantType(
-          new URLSearchParams({ oob_code: "o", binding_code: "b" })
-        )
-      ).toBe(GRANT_TYPE_MFA_OOB);
-    });
-
-    it("picks the recovery code grant", () => {
-      expect(
-        getVerifyGrantType(new URLSearchParams({ recovery_code: "r" }))
-      ).toBe(GRANT_TYPE_MFA_RECOVERY_CODE);
-    });
-
-    it("throws without any credential, and with oob_code alone", () => {
-      expect(() => getVerifyGrantType(new URLSearchParams())).toThrow(
-        MfaVerifyError
-      );
-      expect(() =>
-        getVerifyGrantType(new URLSearchParams({ oob_code: "o" }))
-      ).toThrow("No verification credential provided");
     });
   });
 });

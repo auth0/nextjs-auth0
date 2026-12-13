@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCookieContext } from "../../../test/cookie-context.js";
 import { createStateData } from "../../../test/engine-fixtures.js";
+import { sign } from "../../../test/sign-cookie.js";
 import { generateSecret } from "../../../test/utils.js";
 import type { SessionData, SessionDataStore } from "../../../types/index.js";
-import { sign } from "../../utils/encryption.js";
 import { NextCookieHandler } from "../adapters/cookie-handler.js";
 import { createSessionMapper } from "../adapters/session-mapper.js";
+import { createSecretCheck } from "../secret-check.js";
 import { NextStatefulStateStore } from "./stateful-state-store.js";
 
 const SESSION = "__session";
@@ -76,6 +77,7 @@ describe("NextStatefulStateStore (coverage)", () => {
     const mapper = createSessionMapper({});
     const store = new NextStatefulStateStore({
       secret,
+      requireSecret: createSecretCheck(secret),
       cookieHandler,
       sessionName: SESSION,
       deleteOptions,

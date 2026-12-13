@@ -8,6 +8,7 @@ import {
 } from "../../errors/index.js";
 import type { ProxyOptions } from "../../types/index.js";
 import { transferCookies } from "../../utils/anonymous-session-constants.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import { createSizeLimitedFetch } from "../../utils/fetchUtils.js";
 import {
   buildForwardedRequestHeaders,
@@ -15,6 +16,7 @@ import {
   transformTargetUrl
 } from "../../utils/proxy.js";
 import { retrieveAccessToken, type AccessToken } from "../auth/access-token.js";
+import { myAccountAudience } from "../auth/my-account.js";
 import { readSession } from "../auth/session.js";
 import {
   middlewareContext,
@@ -24,6 +26,7 @@ import {
   MAX_RESPONSE_BODY_SIZE,
   type EngineSetup
 } from "../engine/create-engine.js";
+import { withHttpTimeout } from "../engine/http-timeout.js";
 import {
   createDpopHandle,
   fetcherFactory,
@@ -31,8 +34,9 @@ import {
 } from "../fetcher/create-fetcher.js";
 import type { AccessTokenFactory } from "../fetcher/fetcher.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
+import { mfaRequiredResponse } from "../utils/route-responses.js";
 
-// DPoP handles per audience, kept across proxied requests so nonces carry over, as on nextjs.
+// DPoP handles per audience, kept across proxied requests so nonces carry over.
 const dpopHandles = new WeakMap<EngineSetup, Map<string, DPoPHandle>>();
 
 /**
@@ -46,7 +50,7 @@ export async function handleMyAccount(
     handleProxy(req, setup, ctx, {
       proxyPath: "/me",
       targetBaseUrl: `${issuer}me/v1`,
-      audience: `${issuer}me/`,
+      audience: myAccountAudience(issuer),
       scope: req.headers.get("scope")
     })
   );
@@ -87,8 +91,8 @@ async function withScratch(
 }
 
 /**
- * nextjs's `#handleProxy`, with the token from `retrieveAccessToken` (the engine refreshes and
- * saves the session before the API call):
+ * Proxies the request to the upstream API, with the token from `retrieveAccessToken` (the engine
+ * refreshes and saves the session before the API call):
  * 1. no session, or one for another domain: 401, text body
  * 2. a CORS preflight: forwarded without a token
  * 3. headers from the allow list, `host` set to the target, the body buffered for a DPoP nonce retry
@@ -97,7 +101,7 @@ async function withScratch(
  * 6. MFA required: 403 with the MFA body, no-cache; any other token error: 401, text body;
  *    anything else (a `beforeSessionSaved` error too): 500, text body
  *
- * A `DiscoveryError` leaves the middleware, as on nextjs.
+ * A `DiscoveryError` leaves the middleware.
  */
 async function handleProxy(
   req: NextRequest,
@@ -108,16 +112,13 @@ async function handleProxy(
   const { config } = setup;
   const { state, error: sessionError } = await readSession(setup, ctx);
   if (sessionError || !state) {
-    return new NextResponse(
-      sessionError?.message ?? "The user does not have an active session.",
-      {
-        status: 401
-      }
-    );
+    return new NextResponse(sessionError?.message ?? MISSING_SESSION_MESSAGE, {
+      status: 401
+    });
   }
 
-  // nextjs's `this.fetch`: no `User-Agent` and no timeout, so the browser's allowed headers go
-  // through unchanged.
+  // A plain fetch with no `User-Agent`, so the browser's allowed headers go through unchanged. The
+  // upstream request gets the `httpTimeout` from the fetcher below; the preflight gets it here.
   const proxyFetch = createSizeLimitedFetch(
     config.options.customFetch ?? fetch,
     MAX_RESPONSE_BODY_SIZE
@@ -128,7 +129,11 @@ async function handleProxy(
     req.method === "OPTIONS" &&
     req.headers.has("access-control-request-method")
   ) {
-    return handlePreflight(req, options, proxyFetch);
+    return handlePreflight(
+      req,
+      options,
+      withHttpTimeout(proxyFetch, config.httpTimeout)
+    );
   }
 
   const headers = buildForwardedRequestHeaders(req);
@@ -202,16 +207,14 @@ async function handleProxy(
 
     return res;
   } catch (e: any) {
-    // On nextjs discovery runs before the call and its failure leaves the middleware.
+    // A discovery failure leaves the middleware.
     if (e instanceof DiscoveryError) {
       throw e;
     }
 
     // MFA required: the session was saved again by `retrieveAccessToken`.
     if (e instanceof MfaRequiredError) {
-      const res = NextResponse.json(e.toJSON(), { status: 403 });
-      addCacheControlHeadersForSession(res);
-      return res;
+      return mfaRequiredResponse(e);
     }
 
     // Return 401 for any error returned by `retrieveAccessToken` (e.g. missing, stale or revoked
@@ -233,8 +236,8 @@ async function handleProxy(
 }
 
 /**
- * nextjs's `#handlePreflight`: forwarded without a token or DPoP proof (RFC 7231 4.3.1, RFC 9449
- * 4.1), with the upstream status and allowed headers back; a failure gives 500.
+ * A CORS preflight: forwarded without a token or DPoP proof (RFC 7231 4.3.1, RFC 9449 4.1), with
+ * the upstream status and allowed headers back; a failure gives 500.
  */
 async function handlePreflight(
   req: NextRequest,
@@ -269,7 +272,7 @@ async function handlePreflight(
 }
 
 /**
- * The DPoP handle for an audience, created on first use (nextjs's `proxyDpopHandles`).
+ * The DPoP handle for an audience, created on first use.
  */
 async function proxyDpopHandle(
   setup: EngineSetup,

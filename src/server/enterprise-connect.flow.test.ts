@@ -677,27 +677,25 @@ describe("the client in Enterprise Connect mode", () => {
       warn.mockRestore();
     });
 
-    // Unexpected, TP-MCD-3: `main` looks for `offline_access` as a word of the scope; the engine
-    // checks `scope.includes("offline_access")` (auth0-server-js `server-client.ts`), so a scope
-    // such as `offline_access_audit` warns. Only a warning.
-    it.fails(
-      "does not warn about a scope that only contains the letters of it (TP-MCD-3)",
-      () => {
-        const warn = warnings();
+    // Differs from main: TP-MCD-3 `main` looks for `offline_access` as a word of the scope; the
+    // engine checks `scope.includes("offline_access")` (auth0-server-js `server-client.ts`), so a
+    // scope such as `offline_access_audit` warns. Only a warning.
+    it("warns about a scope that only contains the letters of offline_access (TP-MCD-3)", () => {
+      const warn = warnings();
 
-        createClient(
-          enterprise({
-            authorizationParameters: {
-              scope: "openid profile email offline_access_audit"
-            }
-          })
-        );
+      createClient(
+        enterprise({
+          authorizationParameters: {
+            scope: "openid profile email offline_access_audit"
+          }
+        })
+      );
 
-        expect(warn).not.toHaveBeenCalledWith(
-          expect.stringContaining("offline_access")
-        );
-      }
-    );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("offline_access")
+      );
+      warn.mockRestore();
+    });
 
     it("does not warn when the scope has no offline_access", () => {
       const warn = warnings();

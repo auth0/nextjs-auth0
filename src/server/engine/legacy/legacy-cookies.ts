@@ -6,6 +6,7 @@ import { getAllChunkedCookies, getChunkedCookie } from "../../utils/chunks.js";
 import { decrypt, verifySigned } from "../../utils/encryption.js";
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
+import type { SecretCheck } from "../secret-check.js";
 import {
   LEGACY_COOKIE_NAME,
   LegacySessionPayload,
@@ -13,12 +14,16 @@ import {
 } from "./normalize-session.js";
 
 /**
- * Old-format cookies written by v4 and v3 of this SDK.
+ * Legacy cookies: the session cookies written by earlier SDK versions, in two formats:
+ * - a JWE without `kid` in its header: in `name` / `name__N` (stateless), or holding `{ id }` in
+ *   `name` (stateful); also the `__FC_<n>` connection token set cookies
+ * - v3: a signed value in `appSession` / `appSession.N` (stateless), or in `appSession` or the
+ *   session name (stateful)
  *
  * Read here so that upgrading does not log anyone out, and deleted by exact name once the
- * session has been saved in the engine format. Nothing here writes the old format.
+ * session has been saved in the engine format. Nothing here writes a legacy format.
  *
- * Remove once old cookies have expired (future major).
+ * Remove once legacy cookies have expired (future major).
  */
 
 const CONNECTION_TOKEN_SET_COOKIE_REGEX = /^__FC_\d+$/;
@@ -26,14 +31,16 @@ const CONNECTION_TOKEN_SET_COOKIE_REGEX = /^__FC_\d+$/;
 type RequestCookieSource = CookieContext["reqCookies"];
 
 /**
- * Reads a v4 (`name` / `name__N`) or v3 (`appSession` / `appSession.N`) stateless session,
- * plus any v4 `__FC_<n>` connection token set cookies. Returns `null` when nothing readable is
- * present. Same order and checks as `StatelessSessionStore.get` on nextjs.
+ * Reads a JWE (`name` / `name__N`) or v3 (`appSession` / `appSession.N`) stateless session,
+ * plus any `__FC_<n>` connection token set cookies. Returns `null` when nothing readable is
+ * present. The order and checks are those earlier SDK versions used, so every cookie they
+ * accepted is accepted here. `requireSecret` runs once a cookie is found, before it is decrypted.
  */
 export async function readLegacySession(
   reqCookies: RequestCookieSource,
   sessionName: string,
-  secret: string
+  secret: string,
+  requireSecret: SecretCheck
 ): Promise<SessionData | null> {
   const cookieValue =
     getChunkedCookie(sessionName, reqCookies) ??
@@ -43,6 +50,7 @@ export async function readLegacySession(
     return null;
   }
 
+  requireSecret();
   const originalSession = await decrypt<SessionData | LegacySessionPayload>(
     cookieValue,
     secret
@@ -73,8 +81,8 @@ export async function readLegacySession(
 }
 
 /**
- * Reads the session ID from a v4 stateful cookie value (JWE `{ id }`). Returns `null` when the
- * value cannot be decrypted. Same checks as `StatefulSessionStore.get` on nextjs.
+ * Reads the session ID from a legacy JWE stateful cookie value (`{ id }`). Returns `null` when
+ * the value cannot be decrypted. The checks are those earlier SDK versions used.
  */
 export async function decryptLegacySessionId(
   value: string,
@@ -95,14 +103,15 @@ export async function decryptLegacySessionId(
 
 /**
  * Reads the session ID from a v3 signed stateful cookie, under the session name or `appSession`.
- * Returns `null` when no ID can be recovered, including when the cookie is a JWE (v4 or engine
- * format, read through `decryptLegacySessionId` or the engine). Same checks as
- * `StatefulSessionStore.get` on nextjs.
+ * Returns `null` when no ID can be recovered, including when the cookie is a JWE (legacy or
+ * engine format, read through `decryptLegacySessionId` or the engine). The checks are those
+ * earlier SDK versions used. `requireSecret` runs once a cookie is found, before it is verified.
  */
 export async function readV3SessionId(
   reqCookies: RequestCookieSource,
   sessionName: string,
-  secret: string
+  secret: string,
+  requireSecret: SecretCheck
 ): Promise<string | null> {
   const cookie =
     reqCookies.get(sessionName) || reqCookies.get(LEGACY_COOKIE_NAME);
@@ -111,11 +120,12 @@ export async function readV3SessionId(
     return null;
   }
 
+  requireSecret();
   return (await verifySigned(cookie.name, cookie.value, secret)) ?? null;
 }
 
 /**
- * Whether a cookie value is a v3 or v4 JWE: same compact format as the engine's, but without `kid`
+ * Whether a cookie value is a legacy JWE: same compact format as the engine's, but without `kid`
  * in the header. The engine throws a plain `Error` on these instead of returning no session.
  */
 export function isLegacyJwe(value: string): boolean {
@@ -140,8 +150,8 @@ function isCompactJwe(value: string): boolean {
  * - both modes: `appSession` (skipped when the session name is `appSession`), `appSession.N`
  *
  * `name` and `name__N` are not deleted here. The stateless store writes `name__N` itself and
- * clears `name` and the unused `name__N` the way nextjs did; in stateful mode the engine writes
- * `name` itself. Deleting a name written in this response would replace the write, because the
+ * clears `name` and the unused `name__N`; in stateful mode the engine writes `name` itself.
+ * Deleting a name written in this response would replace the write, because the
  * response keeps one entry per cookie name.
  */
 export function deleteLegacyCookies(

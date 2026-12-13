@@ -15,6 +15,7 @@ import {
 import { RESPONSE_TYPES, type SessionData } from "../../types/index.js";
 import { transferCookies } from "../../utils/anonymous-session-constants.js";
 import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import { createAuthCompletePostMessageResponse } from "../../utils/html-helpers.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import { createRouteUrl } from "../../utils/pathUtils.js";
@@ -27,13 +28,18 @@ import {
   type ConnectTransaction
 } from "../auth/connected-accounts.js";
 import { finalizeSession } from "../auth/hooks.js";
+import {
+  CONNECT_ACCOUNT_SCOPE,
+  myAccountAudience
+} from "../auth/my-account.js";
 import { readSession } from "../auth/session.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import { middlewareContext } from "../engine/adapters/context.js";
 import { sessionDomainOf } from "../engine/adapters/session-mapper.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 import { toTokenSet } from "../fetcher/create-fetcher.js";
 import type { OnCallbackContext, OnCallbackHook } from "../types/hooks.js";
+import { isSameUserAndOrg, MY_ORG_PERMISSIONS_CLAIM } from "../user.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
 
 type InteractiveLoginResult = Awaited<
@@ -50,8 +56,8 @@ interface LoginAppState {
 
 /**
  * Route: GET /auth/callback. The engine exchanges the code and builds the session; just before it
- * saves, it calls the hook below, which runs `onCallback` and `beforeSessionSaved` in nextjs's
- * order. Anything thrown there stops the save.
+ * saves, it calls the hook below, which runs `onCallback`, then `beforeSessionSaved`. Anything
+ * thrown there stops the save.
  *
  * A passwordless magic link returns here too: its transaction has no PKCE verifier (the
  * engine's marker for it), and the engine completes it with `completePasswordlessMagicLink`.
@@ -71,7 +77,7 @@ export async function handleCallback(
   const scratch = NextResponse.next();
   const ctx = middlewareContext(req, scratch);
 
-  // Read the transaction here too, so errors can carry `returnTo` as on nextjs.
+  // Read the transaction here too, so errors can carry `returnTo`.
   const found = await findTransaction(setup, state, ctx);
   if (!found) {
     return onCallbackOf(setup)(new InvalidStateError(), {}, null);
@@ -84,28 +90,24 @@ export async function handleCallback(
   let anonymousSessionLinked: boolean | undefined;
   const callbackCtx = (): OnCallbackContext => ({
     responseType: RESPONSE_TYPES.CODE,
-    // The engine's magic-link transaction has no `returnTo`; nextjs stored this one.
+    // The engine's magic-link transaction has no `returnTo`, so `signInReturnToPath` is used.
     returnTo: magicLink ? config.signInReturnToPath : appState?.returnTo,
     challengeMode: appState?.challengeMode || "redirect",
     appBaseUrl,
     anonymousSessionLinked: anonymousSessionLinked ?? false
   });
+  // The context is built when the error happens, so it has the `anonymousSessionLinked` the
+  // engine reported by then.
+  const fail = (error: SdkError) =>
+    handleCallbackError(error, callbackCtx(), req, setup, identifier);
 
-  // As on nextjs: the `state` stored in the transaction must be the one that came back.
+  // The `state` stored in the transaction must be the one that came back.
   if (
     config.enableParallelTransactions &&
     typeof transaction.state === "string" &&
     transaction.state !== state
   ) {
-    return handleCallbackError(
-      new AuthorizationError({
-        cause: new OAuth2Error({ code: "unknown_error" })
-      }),
-      callbackCtx(),
-      req,
-      setup,
-      identifier
-    );
+    return fail(unknownAuthorizationError());
   }
 
   if (isConnectTransaction(transaction)) {
@@ -117,19 +119,11 @@ export async function handleCallback(
   }
 
   if (!magicLink && (await hasWrongIssuer(setup, req, transaction))) {
-    return handleCallbackError(
-      new AuthorizationError({
-        cause: new OAuth2Error({ code: "unknown_error" })
-      }),
-      callbackCtx(),
-      req,
-      setup,
-      identifier
-    );
+    return fail(unknownAuthorizationError());
   }
 
-  // A popup login (nextjs's postMessage branch). Enterprise Connect saves no session, and
-  // `/auth/login` refuses a popup in that mode.
+  // A popup login (answered with a page that posts the result to the opener window). Enterprise
+  // Connect saves no session, and `/auth/login` refuses a popup in that mode.
   if (
     appState?.challengeMode === "popup" &&
     !magicLink &&
@@ -150,7 +144,7 @@ export async function handleCallback(
   const callbackUrl = createRouteUrl(config.routes.callback, appBaseUrl);
   callbackUrl.search = req.nextUrl.search;
 
-  const dpopKeyPair = await getDpopKeyPair(config);
+  const requestOptions = await getDpopRequestOptions(config);
   const engine = await setup.getEngine();
   const onCallback = onCallbackOf(setup);
 
@@ -186,6 +180,9 @@ export async function handleCallback(
       }
     }
   };
+  // The engine reads the session the browser holds, to merge it. A session that cannot be read
+  // must not stop the login, which replaces it.
+  const loginCtx = { ...ctx, ignoreReadErrors: true };
   try {
     let result: InteractiveLoginResult | undefined;
     if (magicLink) {
@@ -193,15 +190,15 @@ export async function handleCallback(
       // magic link was sent.
       await engine.completePasswordlessMagicLink(
         callbackUrl,
-        ctx,
-        dpopKeyPair ? { dpopKeyPair } : undefined,
+        loginCtx,
+        requestOptions,
         loginOptions
       );
     } else {
       result = await engine.completeInteractiveLogin(
         callbackUrl,
-        ctx,
-        dpopKeyPair ? { dpopKeyPair } : undefined,
+        loginCtx,
+        requestOptions,
         loginOptions
       );
     }
@@ -209,13 +206,7 @@ export async function handleCallback(
     if (result && config.options.enterpriseConnect) {
       anonymousSessionLinked = result.anonymousSessionLinked;
       if (!result.idTokenClaims) {
-        return handleCallbackError(
-          noIdTokenError(),
-          callbackCtx(),
-          req,
-          setup,
-          identifier
-        );
+        return fail(noIdTokenError());
       }
       // Auth0 is only an SSO relay: no session is saved, so the hook did not run. `onCallback`
       // is the only way a cookie reaches the browser.
@@ -244,15 +235,9 @@ export async function handleCallback(
     }
   } catch (e) {
     if (noIdToken) {
-      return handleCallbackError(
-        noIdTokenError(),
-        callbackCtx(),
-        req,
-        setup,
-        identifier
-      );
+      return fail(noIdTokenError());
     }
-    // `onCallback` and `beforeSessionSaved` errors reach the app as thrown, as on nextjs.
+    // `onCallback` and `beforeSessionSaved` errors reach the app as thrown.
     if (hookFailed) {
       throw e;
     }
@@ -260,7 +245,7 @@ export async function handleCallback(
     if (!(error instanceof SdkError)) {
       throw error;
     }
-    return handleCallbackError(error, callbackCtx(), req, setup, identifier);
+    return fail(error);
   }
 
   if (!res) {
@@ -277,13 +262,13 @@ export async function handleCallback(
 }
 
 /**
- * The return from a connect account flow (nextjs's `connect_code` branch): the account is created
+ * The return from a connect account flow (a `connect_code` callback): the account is created
  * at the My Account API from the `connect_code`, then `onCallback` gets the connected account and
  * the session, and the transaction is deleted on its response. Any failure (no session, the My
  * Account API token, the API call) goes to `onCallback` as the error.
  *
  * The engine saves the session when it refreshes the My Account API token; that save (a new
- * refresh token) goes out on the response, where nextjs dropped it.
+ * refresh token) goes out on the response, also when the callback fails.
  */
 async function handleConnectCallback(
   req: NextRequest,
@@ -307,35 +292,42 @@ async function handleConnectCallback(
     appBaseUrl,
     anonymousSessionLinked: false
   };
-
-  const { state, error: sessionError } = await readSession(setup, ctx);
-  if (sessionError || !state) {
-    return handleCallbackError(
-      sessionError ||
-        new ConnectAccountError({
-          code: ConnectAccountErrorCodes.MISSING_SESSION,
-          message: "The user does not have an active session."
-        }),
+  // A session the engine saved while getting the My Account API token (a refresh, or the save
+  // before `mfa_required`) goes out on the error response too, as on `/auth/connect`: with refresh
+  // token rotation, the old refresh token is no longer valid.
+  const fail = async (error: SdkError) => {
+    const res = await handleCallbackError(
+      error,
       callbackCtx,
       req,
       setup,
       identifier
+    );
+    if (scratch.cookies.getAll().length > 0) {
+      transferCookies(scratch, res);
+      addCacheControlHeadersForSession(res);
+    }
+    return res;
+  };
+
+  const { state, error: sessionError } = await readSession(setup, ctx);
+  if (sessionError || !state) {
+    return fail(
+      sessionError ||
+        new ConnectAccountError({
+          code: ConnectAccountErrorCodes.MISSING_SESSION,
+          message: MISSING_SESSION_MESSAGE
+        })
     );
   }
 
   const issuer = await issuerOf(setup, ctx);
   const result = await retrieveAccessToken(setup, ctx, {
-    audience: `${issuer}me/`,
-    scope: "create:me:connected_accounts"
+    audience: myAccountAudience(issuer),
+    scope: CONNECT_ACCOUNT_SCOPE
   });
   if (result.error) {
-    return handleCallbackError(
-      result.error,
-      callbackCtx,
-      req,
-      setup,
-      identifier
-    );
+    return fail(result.error);
   }
 
   const completed = await completeConnectAccount(setup, issuer, {
@@ -349,13 +341,7 @@ async function handleConnectCallback(
     codeVerifier: transaction.codeVerifier
   });
   if (completed.error) {
-    return handleCallbackError(
-      completed.error,
-      callbackCtx,
-      req,
-      setup,
-      identifier
-    );
+    return fail(completed.error);
   }
 
   const res = await onCallbackOf(setup)(
@@ -372,9 +358,10 @@ async function handleConnectCallback(
 }
 
 /**
- * The return of a popup login (`challengeMode: "popup"`), nextjs's postMessage branch. The engine
- * exchanges the code and runs its checks as for any login, and it would merge into the stored
- * session; the hook below decides what is saved instead, with nextjs's popup rules:
+ * The return of a popup login (`challengeMode: "popup"`), answered with a page that posts the
+ * result to the opener window. The engine exchanges the code and runs its checks as for any login,
+ * and it would merge into the stored session; the hook below decides what is saved instead, with
+ * these rules:
  * - with a session: the new token goes into `accessTokens`, replacing an entry for the same
  *   audience; the login token, `internal` (so `createdAt` and the session ceiling) and the other
  *   fields are kept; the new ID token (and a new refresh token, when there is one) replaces the
@@ -382,9 +369,10 @@ async function handleConnectCallback(
  * - without a session (it ended while the window was open): the session the engine built, as for
  *   a normal login.
  * - a session stored for another domain (resolver mode): nothing is saved.
- * - an answer without an ID token: the exchange fails, as on nextjs.
- * `beforeSessionSaved` runs on the merged session, then `onCallback` with it; its response is not
- * used. The answer is the page that posts the result to the opener window and closes.
+ * - an answer without an ID token: the exchange fails.
+ * `beforeSessionSaved` runs on the merged session (with the session read before the exchange as
+ * `previousSession`, when there was one), then `onCallback` with it; its response is not used.
+ * The answer is the page that posts the result to the opener window and closes.
  */
 async function handlePopupCallback(
   req: NextRequest,
@@ -403,7 +391,7 @@ async function handlePopupCallback(
 ): Promise<NextResponse> {
   const { config } = setup;
   // Read before the exchange, as the engine would merge into it; the domain is checked after the
-  // exchange, as on nextjs.
+  // exchange.
   const { state: existing, error: sessionError } = await readSession(
     setup,
     ctx
@@ -414,7 +402,7 @@ async function handlePopupCallback(
     resolveAppBaseUrl(config.appBaseUrl, req)
   );
   callbackUrl.search = req.nextUrl.search;
-  const dpopKeyPair = await getDpopKeyPair(config);
+  const requestOptions = await getDpopRequestOptions(config);
   const engine = await setup.getEngine();
   const onCallback = onCallbackOf(setup);
 
@@ -423,53 +411,50 @@ async function handlePopupCallback(
   let hookFailed = false;
   let noIdToken = false;
   try {
-    await engine.completeInteractiveLogin(
-      callbackUrl,
-      ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined,
-      {
-        beforeSessionSaved: async (
-          stateData: StateData,
-          {
-            idTokenClaims,
-            anonymousSessionLinked: linked
-          }: {
-            idTokenClaims?: Record<string, unknown>;
-            anonymousSessionLinked?: boolean;
-          }
-        ) => {
-          anonymousSessionLinked = linked ?? false;
-          // nextjs's popup exchange asks for no ID token, but it expects the `nonce` it sent, so an
-          // answer without one fails the exchange there as on a normal login.
-          if (!idTokenClaims) {
-            noIdToken = true;
-            throw new Error("The token response has no ID token.");
-          }
-          if (sessionError) {
-            throw new PopupFailure(
-              sessionError.code || "session_domain_mismatch",
-              sessionError.message
-            );
-          }
-          try {
-            const merged = existing
-              ? mergePopupState(existing, stateData, idTokenClaims)
-              : stateData;
-            const final = await finalizeSession(
-              config,
-              setup.sessionMapper.toSessionData(merged),
-              stateData.idToken
-            );
-            await onCallback(null, callbackCtx(anonymousSessionLinked), final);
-            saved = final;
-            return setup.sessionMapper.toStateData(final);
-          } catch (e) {
-            hookFailed = true;
-            throw e;
-          }
+    await engine.completeInteractiveLogin(callbackUrl, ctx, requestOptions, {
+      beforeSessionSaved: async (
+        stateData: StateData,
+        {
+          idTokenClaims,
+          anonymousSessionLinked: linked
+        }: {
+          idTokenClaims?: Record<string, unknown>;
+          anonymousSessionLinked?: boolean;
+        }
+      ) => {
+        anonymousSessionLinked = linked ?? false;
+        // An answer without an ID token fails the exchange, as on a normal login.
+        if (!idTokenClaims) {
+          noIdToken = true;
+          throw new Error("The token response has no ID token.");
+        }
+        if (sessionError) {
+          throw new PopupFailure(
+            sessionError.code || "session_domain_mismatch",
+            sessionError.message
+          );
+        }
+        try {
+          const merged = existing
+            ? mergePopupState(existing, stateData, idTokenClaims)
+            : stateData;
+          const final = await finalizeSession(
+            config,
+            setup.sessionMapper.toSessionData(merged),
+            stateData.idToken,
+            // A copy: the merged session shares objects with `existing`.
+            existing &&
+              setup.sessionMapper.toSessionData(structuredClone(existing))
+          );
+          await onCallback(null, callbackCtx(anonymousSessionLinked), final);
+          saved = final;
+          return setup.sessionMapper.toStateData(final);
+        } catch (e) {
+          hookFailed = true;
+          throw e;
         }
       }
-    );
+    });
   } catch (e) {
     if (noIdToken) {
       return handleCallbackError(
@@ -489,7 +474,7 @@ async function handlePopupCallback(
       transferCookies(scratch, res);
       return res;
     }
-    // `onCallback` and `beforeSessionSaved` errors reach the app as thrown, as on nextjs.
+    // `onCallback` and `beforeSessionSaved` errors reach the app as thrown.
     if (hookFailed) {
       throw e;
     }
@@ -523,10 +508,10 @@ async function handlePopupCallback(
 }
 
 /**
- * nextjs's popup merge (`mergePopupTokenIntoSession`) on the engine's state: `existing` is the
- * session read before the exchange, `stateData` the one the engine built from it. The new token
- * is the entry the engine added; it is found by its access token, as a merge can append, replace
- * or (on a change of user or organization) start over.
+ * The popup merge on the engine's state: `existing` is the session read before the exchange,
+ * `stateData` the one the engine built from it. The new token is the entry the engine added; it
+ * is found by its access token, as a merge can append, replace or (on a change of user or
+ * organization) start over.
  */
 function mergePopupState(
   existing: StateData,
@@ -539,7 +524,7 @@ function mergePopupState(
 
   let tokenSets = existing.tokenSets;
   if (issued) {
-    // The entries after the login token are nextjs's `accessTokens`, keyed on audience alone.
+    // The entries after the login token are the session's `accessTokens`, keyed on audience alone.
     const index = others.findIndex((t) => t.audience === issued.audience);
     const accessTokens =
       index >= 0
@@ -548,18 +533,31 @@ function mergePopupState(
     tokenSets = primary ? [primary, ...accessTokens] : accessTokens;
   }
 
+  const user = { ...existing.user, ...idTokenClaims } as NonNullable<
+    StateData["user"]
+  >;
+  // The spread would carry the stored My Org permissions onto a different user or organization
+  // when the new ID token has none of its own, so they are removed. A session stored for
+  // another domain never gets here: the popup refuses it.
+  if (
+    idTokenClaims[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+    !isSameUserAndOrg(existing.user, idTokenClaims)
+  ) {
+    delete user[MY_ORG_PERMISSIONS_CLAIM];
+  }
+
   return {
     ...existing,
     tokenSets,
     refreshToken: stateData.refreshToken ?? existing.refreshToken,
     idToken: stateData.idToken,
-    user: { ...existing.user, ...idTokenClaims } as StateData["user"]
+    user
   };
 }
 
 /**
  * A popup login that ends without a session saved, answered to the opener window without
- * `onCallback`, as on nextjs.
+ * `onCallback`.
  */
 class PopupFailure extends Error {
   constructor(
@@ -588,7 +586,7 @@ function popupResponse(
 /**
  * `onCallback` gets the error and returns the response; the transaction of this login is deleted
  * on it so it does not pile up. A popup login gets the page for the opener window instead, and
- * `onCallback` still sees the error, as on nextjs.
+ * `onCallback` still sees the error.
  */
 async function handleCallbackError(
   error: SdkError,
@@ -597,22 +595,17 @@ async function handleCallbackError(
   setup: EngineSetup,
   identifier?: string
 ): Promise<NextResponse> {
-  if (ctx.challengeMode === "popup") {
-    await onCallbackOf(setup)(error, ctx, null);
-    const res = popupResponse(setup, {
-      success: false,
-      error: { code: error.code || "callback_error", message: error.message }
-    });
-    if (identifier) {
-      await setup.transactionStore.delete(
-        identifier,
-        middlewareContext(req, res)
-      );
-    }
-    return res;
-  }
-
-  const res = await onCallbackOf(setup)(error, ctx, null);
+  const onCallbackResponse = await onCallbackOf(setup)(error, ctx, null);
+  const res =
+    ctx.challengeMode === "popup"
+      ? popupResponse(setup, {
+          success: false,
+          error: {
+            code: error.code || "callback_error",
+            message: error.message
+          }
+        })
+      : onCallbackResponse;
   if (identifier) {
     await setup.transactionStore.delete(
       identifier,
@@ -623,7 +616,7 @@ async function handleCallbackError(
 }
 
 /**
- * nextjs's check of the `iss` in the callback URL, which the engine reports as any other request
+ * The check of the `iss` in the callback URL, which the engine reports as any other request
  * failure. Static mode reads the issuer, and whether Auth0 always sends `iss`, from the discovery
  * document. Resolver mode has no access to it, so only a wrong `iss` is caught, against the
  * domain stored in the transaction. A discovery failure is left to the code exchange to report.
@@ -658,9 +651,8 @@ async function hasWrongIssuer(
 }
 
 /**
- * The transaction of this login and where it was read. A magic link has no PKCE verifier, and
- * the engine always stores it under the fixed identifier, so with parallel transactions on it is
- * looked for there when none is stored for the `state`.
+ * The transaction of this login and where it was read. A magic link has no PKCE verifier (the
+ * engine's marker for it); the engine stores it under the same identifier as any other login.
  */
 async function findTransaction(
   setup: EngineSetup,
@@ -672,17 +664,8 @@ async function findTransaction(
 > {
   const identifier = transactionIdentifier(setup, state);
   const transaction = await readTransaction(setup, identifier, ctx);
-  if (transaction) {
-    return { transaction, identifier, magicLink: !transaction.codeVerifier };
-  }
-
-  const fixed = setup.config.transactionCookie.prefix;
-  if (identifier === fixed) {
-    return undefined;
-  }
-  const magicLink = await readTransaction(setup, fixed, ctx);
-  return magicLink && !magicLink.codeVerifier
-    ? { transaction: magicLink, identifier: fixed, magicLink: true }
+  return transaction
+    ? { transaction, identifier, magicLink: !transaction.codeVerifier }
     : undefined;
 }
 
@@ -700,11 +683,20 @@ async function readTransaction(
 }
 
 /**
- * nextjs asks for an ID token when it exchanges the code (`requireIdToken`), so a response
- * without one is the same failure as any other bad code exchange.
+ * The code exchange asks for an ID token, so a response without one is the same failure as any
+ * other bad code exchange.
  */
 function noIdTokenError(): AuthorizationCodeGrantError {
   return new AuthorizationCodeGrantError({
+    cause: new OAuth2Error({ code: "unknown_error" })
+  });
+}
+
+/**
+ * The error for a callback whose `state` or `iss` does not match the transaction.
+ */
+function unknownAuthorizationError(): AuthorizationError {
+  return new AuthorizationError({
     cause: new OAuth2Error({ code: "unknown_error" })
   });
 }

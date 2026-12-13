@@ -7,6 +7,7 @@ import { createStateData } from "../../../test/engine-fixtures.js";
 import { generateSecret } from "../../../test/utils.js";
 import type { SessionData } from "../../../types/index.js";
 import { NextCookieHandler } from "../adapters/cookie-handler.js";
+import { createSecretCheck } from "../secret-check.js";
 import { NextStatelessStateStore } from "./stateless-state-store.js";
 
 const SESSION = "__session";
@@ -64,6 +65,7 @@ describe("NextStatelessStateStore (coverage)", () => {
     const cookieHandler = new NextCookieHandler({ sessionName: SESSION });
     const store = new NextStatelessStateStore({
       secret,
+      requireSecret: createSecretCheck(secret),
       cookieHandler,
       sessionName: SESSION,
       deleteOptions,

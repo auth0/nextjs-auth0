@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server.js";
 import * as oauth from "oauth4webapi";
 
-import packageJson from "../../../package.json" with { type: "json" };
 import {
   AccessTokenError,
   AccessTokenErrorCode,
@@ -10,6 +9,7 @@ import {
 } from "../../errors/index.js";
 import type { DpopKeyPair, DpopOptions } from "../../types/dpop.js";
 import type { TokenSet } from "../../types/index.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import { isRequest } from "../../utils/request.js";
 import { retrieveAccessToken, type AccessToken } from "../auth/access-token.js";
 import { getSession } from "../auth/session.js";
@@ -20,6 +20,11 @@ import { withHttpTimeout } from "../engine/http-timeout.js";
 import type { EngineConfig } from "../engine/resolve-config.js";
 import type { PagesRouterRequest } from "../types/index.js";
 import { toNextRequest } from "../utils/next-compat.js";
+import {
+  isTelemetryEnabled,
+  SDK_NAME,
+  SDK_VERSION
+} from "../utils/telemetry.js";
 import {
   AccessTokenFactory,
   CustomFetchImpl,
@@ -43,11 +48,11 @@ interface FetcherFactoryOptions<
 }
 
 /**
- * `createFetcher(req, options)`, nextjs's code with the token from the engine:
- * 1. no session: `missing_session`, as on nextjs (a session for another domain throws its error)
+ * `createFetcher(req, options)`, with the token from the engine:
+ * 1. no session: `missing_session` (a session for another domain throws its error)
  * 2. each `fetchWithAuth` gets its token with `retrieveAccessToken` (the engine refreshes and
  *    saves where cookies can be written; a Server Component skips the save with a dev warning)
- * 3. a `getAccessToken` passed in `options` is not used, as on nextjs
+ * 3. a `getAccessToken` passed in `options` is not used
  */
 export async function createFetcher<TOutput extends Response>(
   setup: EngineSetup,
@@ -57,7 +62,7 @@ export async function createFetcher<TOutput extends Response>(
   if (!(await getSession(setup, req))) {
     throw new AccessTokenError(
       AccessTokenErrorCode.MISSING_SESSION,
-      "The user does not have an active session."
+      MISSING_SESSION_MESSAGE
     );
   }
 
@@ -79,7 +84,7 @@ export async function createFetcher<TOutput extends Response>(
 }
 
 /**
- * nextjs's `fetcherFactory`, without its discovery check (the fetcher does not use the metadata).
+ * Builds the fetcher, without a discovery check (the fetcher does not use the metadata).
  * DPoP on with no key pair throws `dpop_configuration_error`.
  */
 export async function fetcherFactory<TOutput extends Response>(
@@ -105,15 +110,12 @@ export async function fetcherFactory<TOutput extends Response>(
     httpOptions: () => httpOptions(config.options),
     allowInsecureRequests: config.options.allowInsecureRequests ?? false,
     retryConfig: dpopOptions?.retry,
-    // The app's `httpTimeout` on each request, the DPoP nonce retry included. The Fetcher falls back to
-    // the global fetch when none is given.
-    fetch:
-      config.options.httpTimeout == null
-        ? options.fetch
-        : withHttpTimeout(
-            options.fetch ?? (fetch as unknown as CustomFetchImpl<TOutput>),
-            config.options.httpTimeout
-          ),
+    // The `httpTimeout` (30 seconds unless the app sets it) on each request, the DPoP nonce retry
+    // included. The global fetch is used when none is given.
+    fetch: withHttpTimeout(
+      options.fetch ?? (fetch as unknown as CustomFetchImpl<TOutput>),
+      config.httpTimeout
+    ),
     getAccessToken: options.getAccessToken,
     baseUrl: options.baseUrl
   };
@@ -127,8 +129,8 @@ export async function fetcherFactory<TOutput extends Response>(
 }
 
 /**
- * A DPoP handle with nextjs's client metadata (`clockSkew` / `clockTolerance` from the resolved
- * DPoP options).
+ * A DPoP handle with the client metadata (`clockSkew` / `clockTolerance` from the resolved DPoP
+ * options).
  */
 export async function createDpopHandle(
   config: EngineConfig
@@ -158,22 +160,25 @@ function newDpopHandle(
 }
 
 /**
- * nextjs's `httpOptions` headers (oauth4webapi uses only the signal for resource requests, so they
- * are kept for parity). The time limit is not here: it is on the fetch, see `fetcherFactory`.
+ * The `User-Agent` and `Auth0-Client` headers, as request options (oauth4webapi uses only the
+ * signal for resource requests, so they have no effect there). Also sent on the My Account calls
+ * the SDK makes itself (passkey enrollment). The time limit is not here: it is on the fetch, see
+ * `fetcherFactory`.
  */
-function httpOptions(options: EngineConfig["options"]) {
+export function httpOptions(options: EngineConfig["options"]) {
   const headers = new Headers();
-  if (options.enableTelemetry ?? true) {
-    const name = "nextjs-auth0";
-    const version = packageJson.version;
-    headers.set("User-Agent", `${name}/${version}`);
-    headers.set("Auth0-Client", btoa(JSON.stringify({ name, version })));
+  if (isTelemetryEnabled(options)) {
+    headers.set("User-Agent", `${SDK_NAME}/${SDK_VERSION}`);
+    headers.set(
+      "Auth0-Client",
+      btoa(JSON.stringify({ name: SDK_NAME, version: SDK_VERSION }))
+    );
   }
   return { headers };
 }
 
 /**
- * The fields the fetcher reads (`accessToken`, `token_type`), in nextjs's `TokenSet` shape.
+ * The fields the fetcher reads (`accessToken`, `token_type`), as a `TokenSet`.
  */
 export function toTokenSet(accessToken: AccessToken): TokenSet {
   return {

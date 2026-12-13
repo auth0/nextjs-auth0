@@ -9,6 +9,8 @@ import { normalizeWithBasePath } from "../../utils/pathUtils.js";
 /**
  * Props for the Auth0Provider component.
  * Adds anonymousSession prop for seeding SWR cache (SSR fallback, no loading flash).
+ *
+ * @category Configuration
  */
 export type Auth0ProviderProps = {
   /**
@@ -42,6 +44,15 @@ export type Auth0ProviderProps = {
   anonymousSessionRoute?: string;
 };
 
+/**
+ * Seeds `useUser` (and the anonymous session hook) with data fetched on the
+ * server, so client components render without a loading flash.
+ *
+ * @param props - The initial `user` and `anonymousSession` to seed, optional custom `profileRoute` and `anonymousSessionRoute`, and the `children` to render.
+ * @returns The children wrapped in an SWR configuration that holds the seeded data.
+ *
+ * @category Getting Started
+ */
 export function Auth0Provider({
   user,
   anonymousSession,

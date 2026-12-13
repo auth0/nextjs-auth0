@@ -131,8 +131,9 @@ describe(`POST ${START}`, () => {
       expect(calls[0].body?.authParams).toBeUndefined();
     });
 
-    // Differs from main: PL-12 the engine sends `send: "code"` for any value but `link`.
-    it("sends a code when `send` is neither `code` nor `link`", async () => {
+    // Differs from main: a `send` that is neither `code` nor `link` is refused with `bad.send`
+    // before any request (9454de79); main passed it on to Auth0.
+    it("refuses a `send` that is neither `code` nor `link`, without calling Auth0", async () => {
       const calls = answerStart(tenant);
 
       const res = await newBrowser().post(START, {
@@ -141,8 +142,9 @@ describe(`POST ${START}`, () => {
         send: "sms"
       });
 
-      expect(res.status).toBe(204);
-      expect(calls[0].body?.send).toBe("code");
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("bad.send");
+      expect(calls).toHaveLength(0);
       expect(txnCookies(res)).toHaveLength(0);
     });
   });
@@ -180,8 +182,8 @@ describe(`POST ${START}`, () => {
       expect(calls[0].headers.get("x-request-language")).toBe("de");
     });
 
-    // Differs from main: PL-5 a number that is not E.164 is refused before any request; main sent
-    // it and passed Auth0's `400 bad.phone_number` on.
+    // Differs from main: a number that is not E.164 is refused before any request; main sent it
+    // and passed Auth0's `400 bad.phone_number` on. The refusal has the same code.
     it("refuses a phone number that is not E.164, without calling Auth0", async () => {
       const calls = answerStart(tenant);
 
@@ -191,7 +193,7 @@ describe(`POST ${START}`, () => {
       });
 
       expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect((await res.json()).error).toBe("bad.phone_number");
       expect(calls).toHaveLength(0);
     });
   });
@@ -434,9 +436,9 @@ describe(`POST ${START}`, () => {
       expect((await res.json()).error).toBe("sms_provider_error");
     });
 
-    // Differs from main: PL-4 a failure with no Auth0 body is `unknown_error` (400); main gave
-    // `unexpected_error` (500).
-    it("answers 400 `unknown_error` when the request fails with no answer", async () => {
+    // As on main: a failure with no Auth0 body is `unexpected_error`, answered 500 `server_error`
+    // (677c4416 and 9454de79 gave this back).
+    it("answers 500 `server_error` when the request fails with no answer", async () => {
       answerStart(tenant, Response.error() as never);
 
       const res = await newBrowser().post(START, {
@@ -445,8 +447,8 @@ describe(`POST ${START}`, () => {
         send: "code"
       });
 
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect(res.status).toBe(500);
+      expect((await res.json()).error).toBe("server_error");
     });
   });
 
@@ -684,8 +686,8 @@ describe(`POST ${VERIFY}`, () => {
       expect(tenant.tokenCalls).toHaveLength(0);
     });
 
-    // Differs from main: PL-5 a number that is not E.164 is refused before any request; main sent
-    // it to Auth0.
+    // Differs from main: a number that is not E.164 is refused before any request; main sent it
+    // to Auth0. The refusal has the code Auth0 gives for a malformed number (9454de79).
     it("refuses a phone number that is not E.164, without calling Auth0", async () => {
       const res = await newBrowser().post(VERIFY, {
         ...verifySms,
@@ -693,7 +695,7 @@ describe(`POST ${VERIFY}`, () => {
       });
 
       expect(res.status).toBe(403);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect((await res.json()).error).toBe("invalid_request");
       expect(tenant.tokenCalls).toHaveLength(0);
     });
   });
@@ -740,9 +742,11 @@ describe(`POST ${VERIFY}`, () => {
       expect(await res.json()).toMatchObject({ error: "server_error" });
     });
 
-    // Differs from main: PL-4 an ID token issuer or audience mismatch is `unknown_error`; main
-    // answered `invalid_issuer` and `invalid_audience`. The status is the same.
-    it("answers 403 and saves nothing for an ID token of another issuer", async () => {
+    // Differs from main: D58 main answered `invalid_issuer` and `invalid_audience`. The branch
+    // answers `unknown_error`: the engine's email/SMS verify (`getTokenByPasswordlessOtp`) does not
+    // classify a claim mismatch, so the error mapper cannot tell it (the DB get-token does, and
+    // answers `invalid_issuer`). Nothing is saved either way.
+    it("answers 403 unknown_error and saves nothing for an ID token of another issuer", async () => {
       const idToken = await tenant.idToken(
         {},
         { issuer: "https://evil.example.com/" }
@@ -757,7 +761,8 @@ describe(`POST ${VERIFY}`, () => {
       expect(browser.cookieNames).toEqual([]);
     });
 
-    it("answers 403 and saves nothing for an ID token of another audience", async () => {
+    // Differs from main: D58, as above; main answered `invalid_audience`.
+    it("answers 403 unknown_error and saves nothing for an ID token of another audience", async () => {
       const idToken = await tenant.idToken({}, { audience: "other-client" });
       tokenWith(tenant, { id_token: idToken });
       const browser = newBrowser();
@@ -1102,28 +1107,29 @@ describe(`POST ${CHALLENGE}`, () => {
     expect((await res.json()).authSession).toBe("fake-blocked-session");
   });
 
-  // Differs from main: PL-4 a failure with no Auth0 body is `unknown_error` (400); main gave
-  // `unexpected_error` (500).
-  it("answers 400 `unknown_error` when the request fails with no answer", async () => {
+  // As on main: a failure with no Auth0 body is `unexpected_error`, answered 500 `server_error`
+  // (677c4416 and 9454de79 gave this back).
+  it("answers 500 `server_error` when the request fails with no answer", async () => {
     answerChallenge(tenant, Response.error() as never);
 
     const res = await newBrowser().post(CHALLENGE, challengeEmail);
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("unknown_error");
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe("server_error");
   });
 
-  // Differs from main: PL-4 same as above for a 200 that is not JSON.
-  it("answers 400 `unknown_error` for a 200 that is not JSON", async () => {
+  // As on main: the same for a 200 that is not JSON (677c4416).
+  it("answers 500 `server_error` for a 200 that is not JSON", async () => {
     answerChallenge(tenant, new Response("ok", { status: 200 }));
 
     const res = await newBrowser().post(CHALLENGE, challengeEmail);
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("unknown_error");
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe("server_error");
   });
 
-  // Differs from main: PL-5 a number that is not E.164 is refused before any request.
+  // Differs from main: a number that is not E.164 is refused before any request, with the code
+  // Auth0 gives for a malformed number (9454de79).
   it("refuses a phone number that is not E.164, without calling Auth0", async () => {
     const calls = answerChallenge(tenant);
 
@@ -1133,7 +1139,7 @@ describe(`POST ${CHALLENGE}`, () => {
     });
 
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("unknown_error");
+    expect((await res.json()).error).toBe("invalid_request");
     expect(calls).toHaveLength(0);
   });
 
@@ -1271,9 +1277,9 @@ describe(`POST ${TOKEN}`, () => {
     );
   });
 
-  // Differs from main: PL-4 a discovery failure on the DB token request is `unknown_error` (400);
-  // main answered `discovery_error` (500).
-  it("answers 400 `unknown_error` when discovery fails", async () => {
+  // As on main: a discovery failure on the DB token request answers `server_error` (500)
+  // (677c4416).
+  it("answers 500 `server_error` when discovery fails", async () => {
     const domain = tenant.newDomain();
     tenant.server.use(
       http.get(
@@ -1284,12 +1290,11 @@ describe(`POST ${TOKEN}`, () => {
 
     const res = await newBrowser({ domain }).post(TOKEN, getToken);
 
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("unknown_error");
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toBe("server_error");
   });
 
-  // Differs from main: PL-4 an ID token issuer mismatch is `unknown_error`; main answered
-  // `invalid_issuer`. The status is the same.
+  // As on main: an ID token issuer mismatch is `invalid_issuer` (400).
   it("answers 400 and saves nothing for an ID token of another issuer", async () => {
     const idToken = await tenant.idToken(
       {},
@@ -1301,7 +1306,7 @@ describe(`POST ${TOKEN}`, () => {
     const res = await browser.post(TOKEN, getToken);
 
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("unknown_error");
+    expect((await res.json()).error).toBe("invalid_issuer");
     expect(browser.cookieNames).toEqual([]);
   });
 
@@ -1795,19 +1800,18 @@ describe("client.passwordless (server methods)", () => {
       expect(jar.writes).toEqual([]);
     });
 
-    // Differs from main: PL-4 a failure with no Auth0 body is `unknown_error`; main gave
-    // `unexpected_error`.
-    it("rejects with `unknown_error` when the request fails with no answer", async () => {
+    // As on main: a failure with no Auth0 body is `unexpected_error`.
+    it("rejects with `unexpected_error` when the request fails with no answer", async () => {
       answerStart(tenant, Response.error() as never);
       const { client } = appRouter();
 
       await expect(client.passwordless.start(code)).rejects.toMatchObject({
         name: "PasswordlessStartError",
-        error: "unknown_error"
+        error: "unexpected_error"
       });
     });
 
-    // Differs from main: PL-5 a number that is not E.164 is refused before any request.
+    // Differs from main: a number that is not E.164 is refused before any request.
     it("rejects a phone number that is not E.164 without calling Auth0", async () => {
       const calls = answerStart(tenant);
       const { client } = appRouter();

@@ -406,9 +406,8 @@ describe("mTLS: discovery without an alias", () => {
     expect(tenant.tokenCalls).toHaveLength(callsAfterLogin);
   });
 
-  // Differs from main: EM-10 `main` threw a MtlsError; the branch throws the engine's
-  // NotSupportedError with the same code (the SDK follow-up that maps it back is open).
-  it("throws the engine's NotSupportedError, not a MtlsError", async () => {
+  // EM-10 a discovery document without the mTLS token endpoint alias gives a MtlsError, as on main.
+  it("throws a MtlsError, not the engine's NotSupportedError", async () => {
     const { customFetch } = recordingFetch();
     const plain = await signedInWithoutMtls();
     const browser = new Browser(mtlsClient(customFetch));
@@ -423,7 +422,7 @@ describe("mTLS: discovery without an alias", () => {
       })
       .catch((e) => e);
 
-    expect(error.name).toBe("NotSupportedError");
-    expect(error.message).toContain("mtls_endpoint_aliases.token_endpoint");
+    expect(error.name).toBe("MtlsError");
+    expect(error.code).toBe(MtlsErrorCode.MTLS_ENDPOINT_ALIASES_MISSING);
   });
 });

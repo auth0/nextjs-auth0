@@ -8,6 +8,7 @@ import {
 } from "../../errors/index.js";
 import { createCookieContext } from "../../test/cookie-context.js";
 import type { DomainResolver } from "../../types/mcd.js";
+import { DEFAULT_HTTP_TIMEOUT_MS } from "../../utils/constants.js";
 import type { Auth0ClientOptions } from "../types/options.js";
 import { NextStatefulStateStore } from "./stores/stateful-state-store.js";
 import { NextStatelessStateStore } from "./stores/stateless-state-store.js";
@@ -189,10 +190,10 @@ describe("createEngine", () => {
       });
     });
 
-    it("passes an unset httpTimeout as undefined", () => {
+    it("passes the default httpTimeout when none is set", () => {
       createEngine(valid);
 
-      expect(lastEngineOptions().httpTimeout).toBeUndefined();
+      expect(lastEngineOptions().httpTimeout).toBe(DEFAULT_HTTP_TIMEOUT_MS);
     });
 
     it("passes the discovery cache and enterprise connect options", () => {

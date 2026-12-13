@@ -1,6 +1,19 @@
+/**
+ * Types for SDK options, sessions, tokens and feature APIs, imported from
+ * `@auth0/nextjs-auth0/types`. This entry point ships types only, so import
+ * with `import type`. Constants listed here cannot be imported as values from
+ * this path.
+ *
+ * @packageDocumentation
+ */
 import { AuthorizationParameters } from "./authorize.js";
 import { ConnectionTokenSet, type ActClaim } from "./token-vault.js";
 
+/**
+ * The tokens returned by the authorization server, with the time at which the access token expires.
+ *
+ * @category Access Tokens
+ */
 export interface TokenSet {
   accessToken: string;
   idToken?: string;
@@ -9,24 +22,43 @@ export interface TokenSet {
   refreshToken?: string;
   expiresAt: number; // the time at which the access token expires in seconds since epoch
   audience?: string;
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  // the type of the access token, lowercase: "bearer" or "dpop". Compare it case-insensitively.
+  token_type?: string;
 }
 
+/**
+ * An access token stored in the session for one audience.
+ *
+ * @category Access Tokens
+ */
 export interface AccessTokenSet {
+  /** The access token. */
   accessToken: string;
+  /** The scopes granted for this token. */
   scope?: string;
+  /** The scopes that were requested for this token. */
   requestedScope?: string;
+  /** The audience the access token was issued for. */
   audience: string;
-  expiresAt: number; // the time at which the access token expires in seconds since epoch
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  /** The time at which the access token expires, in seconds since epoch. */
+  expiresAt: number;
+  /** The type of the access token in lowercase: `"bearer"` or `"dpop"`. Compare it case-insensitively. */
+  token_type?: string;
 }
 
+/**
+ * Data stored in the session: the user profile, the token set and any
+ * per-audience access tokens.
+ *
+ * @category Session
+ */
 export interface SessionData {
   user: User;
   tokenSet: TokenSet;
   accessTokens?: AccessTokenSet[];
   internal: {
-    // the session ID from the authorization server
+    // the session ID from the authorization server (the `sid` claim of the ID token).
+    // Absent when the ID token has no `sid`, for example after a passwordless login.
     sid: string;
     // the time at which the session was created in seconds since epoch
     createdAt: number;
@@ -45,6 +77,8 @@ export interface SessionData {
  *
  * **TTL contract:** every successful write method (`set`, `update`) must reset the session
  * TTL/expiry so that active sessions are not silently expired between requests.
+ *
+ * @category Session
  */
 export interface SessionDataStore {
   /**
@@ -81,8 +115,18 @@ export interface SessionDataStore {
   deleteByLogoutToken?(logoutToken: LogoutToken): Promise<void>;
 }
 
+/**
+ * The claims of a validated back-channel logout token that identify the session to end.
+ *
+ * @category Login & Logout
+ */
 export type LogoutToken = { sub?: string; sid?: string; iss?: string };
 
+/**
+ * Profile of the logged-in user, built from the ID token claims.
+ *
+ * @category Session
+ */
 export interface User {
   sub: string;
   name?: string;
@@ -155,9 +199,16 @@ export type {
 
 /**
  * Logout strategy options for controlling logout endpoint selection.
+ *
+ * @category Login & Logout
  */
 export type LogoutStrategy = "auto" | "oidc" | "v2";
 
+/**
+ * Options for Client-Initiated Backchannel Authentication.
+ *
+ * @category Login & Logout
+ */
 export interface BackchannelAuthenticationOptions {
   /**
    * Human-readable message to be displayed at the consumption device and authentication device.
@@ -188,17 +239,33 @@ export interface BackchannelAuthenticationOptions {
   authorizationParams?: AuthorizationParameters;
 }
 
+/**
+ * The result of a successful Client-Initiated Backchannel Authentication. It has the token set, the ID token claims and the authorization details.
+ *
+ * @category Login & Logout
+ */
 export interface BackchannelAuthenticationResponse {
   tokenSet: TokenSet;
   idTokenClaims?: { [key: string]: any };
   authorizationDetails?: AuthorizationDetails[];
 }
 
+/**
+ * An authorization detail of a Rich Authorization Request. It has a type and any other parameters that are defined for that type.
+ *
+ * @category Login & Logout
+ */
 export interface AuthorizationDetails {
+  /** The type of the authorization detail. */
   readonly type: string;
   readonly [parameter: string]: unknown;
 }
 
+/**
+ * Options for getting an access token, for example to force a refresh or to get a token for another audience or scope.
+ *
+ * @category Access Tokens
+ */
 export type GetAccessTokenOptions = {
   refresh?: boolean | null;
   scope?: string | null;
@@ -217,6 +284,11 @@ export type GetAccessTokenOptions = {
   mergeScopes?: boolean;
 };
 
+/**
+ * Options for proxying a request to another API with an access token, such as the path to proxy, the target base URL, the audience and the scope.
+ *
+ * @category Access Tokens
+ */
 export type ProxyOptions = {
   proxyPath: string;
   targetBaseUrl: string;
@@ -231,6 +303,7 @@ export {
   StartEnterpriseLoginOptions,
   StartInteractiveLoginOptions
 } from "./authorize.js";
+/** @primaryExport */
 export {
   AccessTokenForConnectionOptions,
   ActClaim,
@@ -278,6 +351,7 @@ export {
   EnrollmentApiResponse
 } from "./mfa.js";
 
+/** @primaryExport */
 export type {
   DomainResolver,
   DiscoveryCacheOptions,

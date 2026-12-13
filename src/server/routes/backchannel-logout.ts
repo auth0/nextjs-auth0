@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server.js";
 import { decodeJwt } from "jose";
 
-import { BackchannelLogoutError, DiscoveryError } from "../../errors/index.js";
+import {
+  BackchannelLogoutError,
+  DiscoveryError,
+  MtlsError
+} from "../../errors/index.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import { readContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
@@ -9,14 +13,14 @@ import { NextStatefulStateStore } from "../engine/stores/stateful-state-store.js
 
 /**
  * Route: POST /auth/backchannel-logout. Auth0 posts a `logout_token`; the engine verifies it and
- * calls the session store's `deleteByLogoutToken({ sid, sub, iss })`. nextjs's checks and
- * responses around it:
+ * calls the session store's `deleteByLogoutToken({ sid, sub, iss })`. The checks and responses
+ * around it:
  * - no session store, or one without `deleteByLogoutToken`: 500
  * - no token: 400
  * - token issuer for another domain: 403 (resolver mode: 400 when it has no issuer)
  * - a token with a problem in its claims: 400 with the reason
- * - any other failure to verify (signature, expiry, audience): thrown in static mode, as on
- *   nextjs; in resolver mode logged, 400 "Failed to process logout token."
+ * - any other failure to verify (signature, expiry, audience): thrown in static mode; in
+ *   resolver mode logged, 400 "Failed to process logout token."
  * - done: 204
  */
 export async function handleBackChannelLogout(
@@ -51,7 +55,11 @@ export async function handleBackChannelLogout(
         (await setup.getEngine()).handleBackchannelLogout(logoutToken, ctx)
       );
     } catch (e) {
-      if (e instanceof BackchannelLogoutError || e instanceof DiscoveryError) {
+      if (
+        e instanceof BackchannelLogoutError ||
+        e instanceof DiscoveryError ||
+        e instanceof MtlsError
+      ) {
         return textResponse(e.message, 400);
       }
       throw e;
@@ -61,7 +69,7 @@ export async function handleBackChannelLogout(
 
   if (typeof config.domain === "function") {
     // Resolver mode: the domain resolved for the request is the trust anchor. A resolver error
-    // reaches the app, as on nextjs (its middleware resolves the domain before the route runs).
+    // reaches the app.
     const currentDomain = (await setup.currentDomain(ctx)).domain;
     // The token's issuer is read without verifying, only to compare it.
     try {
@@ -98,7 +106,7 @@ export async function handleBackChannelLogout(
       403
     );
   }
-  // A store error is thrown, as on nextjs.
+  // A store error is thrown.
   return verifyAndDelete();
 }
 

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server.js";
 import type { StateData } from "@auth0/auth0-server-js";
-import { RequestCookies, ResponseCookies } from "@edge-runtime/cookies";
 import { decodeJwt } from "jose";
 
 import { SessionDomainMismatchError } from "../../errors/index.js";
@@ -8,6 +7,8 @@ import type { SessionData } from "../../types/index.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import { isSessionCeilingReached } from "../../utils/session-helpers.js";
 import {
+  middlewareContext,
+  pagesRouterContext,
   readContext,
   sharedJarContext,
   type CookieContext
@@ -19,12 +20,7 @@ import type {
   PagesRouterRequest,
   PagesRouterResponse
 } from "../types/index.js";
-import {
-  toHeadersFromIncomingMessage,
-  toNextRequest,
-  toNextResponse,
-  toUrlFromPagesRouter
-} from "../utils/next-compat.js";
+import { toNextRequest, toNextResponse } from "../utils/next-compat.js";
 import { setPagesRouterCookies } from "../utils/pages-router.js";
 
 export interface ReadSessionResult {
@@ -33,8 +29,7 @@ export interface ReadSessionResult {
 }
 
 /**
- * Reads the stored session with nextjs's checks (`getSessionWithDomainCheck`), keeping `internal`
- * so the state can be saved again:
+ * Reads the stored session with these checks, keeping `internal` so the state can be saved again:
  * 1. no session stored: no session
  * 2. session ceiling reached: no session, and the stateful row is deleted
  * 3. static mode (one fixed domain, also when it is read later from `AUTH0_DOMAIN`): returned as is.
@@ -109,7 +104,7 @@ export async function readSession(
 
 /**
  * The session of the current request, or `null`. A session stored for another domain throws
- * `SessionDomainMismatchError` in resolver mode, as on nextjs. A read never writes a cookie.
+ * `SessionDomainMismatchError` in resolver mode. A read never writes a cookie.
  */
 export async function getSession(
   setup: EngineSetup,
@@ -125,7 +120,7 @@ export async function getSession(
 
 /**
  * Replaces the session of the signed-in user, keeping the SDK's own `internal` (id, created time,
- * domain, ceiling). The three call forms and their errors are nextjs's.
+ * domain, ceiling).
  */
 export async function updateSession(
   setup: EngineSetup,
@@ -133,7 +128,7 @@ export async function updateSession(
   res?: PagesRouterResponse | NextResponse | Response,
   sessionData?: SessionData
 ): Promise<void> {
-  // A plain Request / Response (Next 16 Node runtime) is converted first.
+  // A plain Request / Response (Next.js 16 Node runtime) is converted first.
   if (
     reqOrSession instanceof Request &&
     !(reqOrSession instanceof NextRequest)
@@ -169,34 +164,13 @@ export async function updateSession(
 
   if (req instanceof NextRequest && res instanceof NextResponse) {
     // Middleware.
-    await save(
-      setup,
-      {
-        reqCookies: req.cookies,
-        resCookies: res.cookies,
-        headers: req.headers,
-        url: req.nextUrl
-      },
-      sessionData,
-      existing
-    );
+    await save(setup, middlewareContext(req, res), sessionData, existing);
     return;
   }
 
   // Pages Router: the cookies are written to a holder, then copied onto the response.
-  const written = new Headers();
-  const headers = toHeadersFromIncomingMessage(req as PagesRouterRequest);
-  await save(
-    setup,
-    {
-      reqCookies: new RequestCookies(headers),
-      resCookies: new ResponseCookies(written),
-      headers,
-      url: toUrlFromPagesRouter(req as PagesRouterRequest)
-    },
-    sessionData,
-    existing
-  );
+  const { ctx, written } = pagesRouterContext(req as PagesRouterRequest);
+  await save(setup, ctx, sessionData, existing);
   setPagesRouterCookies(res as PagesRouterResponse, written);
 }
 

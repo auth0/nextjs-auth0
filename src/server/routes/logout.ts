@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server.js";
 import type { LogoutOptions } from "@auth0/auth0-server-js";
 
-import { DiscoveryError } from "../../errors/index.js";
+import { DiscoveryError, MtlsError } from "../../errors/index.js";
 import { transferCookies } from "../../utils/anonymous-session-constants.js";
 import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
 import { readSession } from "../auth/session.js";
@@ -15,12 +15,13 @@ const RP_INITIATED_LOGOUT_NOT_SUPPORTED =
 
 /**
  * Route: GET /auth/logout?returnTo=&state=&federated=. The engine revokes the refresh token,
- * deletes the session and builds the Auth0 logout URL; around it, nextjs's behavior:
+ * deletes the session and builds the Auth0 logout URL; around it:
  * - a session stored for another domain is not cleared and gives no hints
  * - the hint (`id_token_hint`, or `logout_hint` with `includeIdTokenHintInOIDCLogoutUrl: false`),
  *   `state` and `logoutStrategy` are passed to the engine
  * - transaction cookies are always deleted
- * - discovery failure, or `"oidc"` without RP-initiated logout: nextjs's 500 text
+ * - discovery failure (a missing mTLS alias included), or `"oidc"` without RP-initiated logout:
+ *   500 with a fixed text
  */
 export async function handleLogout(
   req: NextRequest,
@@ -68,9 +69,9 @@ export async function handleLogout(
         }
         return engine.logout(options, ctx);
       }
-      // No session that counts (none, unreadable, or its ceiling passed): delete it first, as
-      // nextjs does, also when the logout answers 500. The engine then reads nothing (a delete
-      // also leaves the request jar), so it neither revokes nor sends a hint; in resolver mode it
+      // No session that counts (none, unreadable, or its ceiling passed): delete it first, also
+      // when the logout answers 500. The engine then reads nothing (a delete also leaves the
+      // request jar), so it neither revokes nor sends a hint; in resolver mode it
       // would otherwise delete nothing. Another domain's session (resolver mode) is left alone,
       // by us and by the engine.
       if (!state && !domainMismatch) {
@@ -80,7 +81,7 @@ export async function handleLogout(
     });
   } catch (e) {
     let message: string;
-    if (e instanceof DiscoveryError) {
+    if (e instanceof DiscoveryError || e instanceof MtlsError) {
       message =
         "An error occurred while trying to initiate the logout request.";
     } else if (

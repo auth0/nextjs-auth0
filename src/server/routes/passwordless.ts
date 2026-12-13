@@ -5,8 +5,7 @@ import {
   PasswordlessDbChallengeError,
   PasswordlessDbGetTokenError,
   PasswordlessStartError,
-  PasswordlessVerifyError,
-  SdkError
+  PasswordlessVerifyError
 } from "../../errors/index.js";
 import type {
   PasswordlessDbChallengeEmailOptions,
@@ -28,6 +27,11 @@ import {
   verifyPasswordless
 } from "../passwordless/passwordless-operations.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
+import {
+  mfaRequiredResponse,
+  otherErrorResponse,
+  serverError
+} from "../utils/route-responses.js";
 
 /**
  * Route: POST /auth/passwordless/start, body `{ connection: "email", email, send, language? }` or
@@ -234,9 +238,7 @@ function loginErrorResponse(
 ): NextResponse {
   if (e instanceof MfaRequiredError) {
     // `#createMfaRequiredResponse` with no session: nothing to save.
-    const res = NextResponse.json(e.toJSON(), { status: 403 });
-    addCacheControlHeadersForSession(res);
-    return res;
+    return mfaRequiredResponse(e);
   }
   if (e instanceof ErrorClass) {
     if (e.error === "discovery_error" || e.error === "unexpected_error") {
@@ -245,24 +247,6 @@ function loginErrorResponse(
     return NextResponse.json(e.toJSON(), { status });
   }
   return otherErrorResponse(e);
-}
-
-// Any other SDK error 400 with its code; anything else (an app hook error included) 500.
-function otherErrorResponse(e: unknown): NextResponse {
-  if (e instanceof SdkError) {
-    return NextResponse.json(
-      { error: e.code, error_description: e.message },
-      { status: 400 }
-    );
-  }
-  return serverError();
-}
-
-function serverError(): NextResponse {
-  return NextResponse.json(
-    { error: "server_error", error_description: "Internal server error" },
-    { status: 500 }
-  );
 }
 
 function invalidConnection(): NextResponse {

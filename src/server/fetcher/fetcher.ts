@@ -10,11 +10,6 @@ import {
 import { RetryConfig } from "../../types/dpop.js";
 import { GetAccessTokenOptions, TokenSet } from "../../types/index.js";
 
-export type ResponseHeaders =
-  | Record<string, string | null | undefined>
-  | [string, string][]
-  | { get(name: string): string | null | undefined };
-
 // Custom init type for this fetcher
 export type FetcherInit = {
   method?: string;
@@ -267,18 +262,6 @@ export class Fetcher<TOutput extends Response> {
 
     // Create Request object with resolved URL
     return new Request(resolvedUrl, init);
-  }
-
-  protected getHeader(headers: ResponseHeaders, name: string): string {
-    if (Array.isArray(headers)) {
-      return new Headers(headers).get(name) || "";
-    }
-
-    if (typeof headers.get === "function") {
-      return headers.get(name) || "";
-    }
-
-    return (headers as Record<string, string | null | undefined>)[name] || "";
   }
 
   protected async internalFetchWithAuth(

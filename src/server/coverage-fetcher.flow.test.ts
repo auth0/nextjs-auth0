@@ -138,27 +138,22 @@ describe("the fetch it uses when none is given", () => {
     expect(seen).toHaveLength(1);
   });
 
-  // The fetcher is also built where there is a `window` (the code is shared with browser bundles):
-  // it uses that window's fetch, bound to it.
-  it("is the fetch of the window when there is one", async () => {
+  // Differs from main: main's fetcher uses the fetch of a `window` when there is one (the code is
+  // shared with browser bundles), bound to it. The branch always wraps the global fetch with the
+  // httpTimeout, so the window's is never called. The server has no `window`; this only shows in a
+  // test environment that defines one.
+  it("uses the global fetch even when there is a window", async () => {
     const { client, browser } = await loggedIn();
     const seen = recordUrl(tenant, "get", `${API}/data`);
-    const globalFetch = globalThis.fetch;
-    const windowFetch = vi.fn(function (this: unknown, ...args: unknown[]) {
-      calls.push(this);
-      return (globalFetch as (...a: unknown[]) => Promise<Response>)(...args);
-    });
-    const calls: unknown[] = [];
-    const fakeWindow = { fetch: windowFetch };
-    vi.stubGlobal("window", fakeWindow);
+    const windowFetch = vi.fn();
+    vi.stubGlobal("window", { fetch: windowFetch });
 
     const fetcher = await client.createFetcher(browser.request("/"), {});
     const res = await fetcher.fetchWithAuth(`${API}/data`);
 
     expect(res.status).toBe(200);
     expect(seen).toHaveLength(1);
-    expect(windowFetch).toHaveBeenCalledTimes(1);
-    expect(calls[0]).toBe(fakeWindow);
+    expect(windowFetch).not.toHaveBeenCalled();
   });
 });
 

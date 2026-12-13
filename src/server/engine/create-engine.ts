@@ -5,7 +5,6 @@ import {
   type DomainResolver as EngineDomainResolver
 } from "@auth0/auth0-server-js";
 
-import packageJson from "../../../package.json" with { type: "json" };
 import {
   DomainResolutionError,
   InvalidConfigurationError
@@ -13,12 +12,19 @@ import {
 import type { DomainResolver } from "../../types/mcd.js";
 import {
   ANON_TRANSFER_TOKEN_PARAM,
+  DEFAULT_ANONYMOUS_SESSION_COOKIE_MAX_AGE,
   DEFAULT_ANONYMOUS_SESSION_COOKIE_NAME,
   RESERVED_SESSION_TOKEN_PARAM
 } from "../../utils/anonymous-session-constants.js";
+import { resolveDpopClockOptions } from "../../utils/dpopUtils.js";
 import { createSizeLimitedFetch } from "../../utils/fetchUtils.js";
 import { normalizeDomain } from "../../utils/normalize.js";
 import type { Auth0ClientOptions } from "../types/options.js";
+import {
+  isTelemetryEnabled,
+  SDK_NAME,
+  SDK_VERSION
+} from "../utils/telemetry.js";
 import type { CookieContext } from "./adapters/context.js";
 import { NextCookieHandler } from "./adapters/cookie-handler.js";
 import {
@@ -32,16 +38,15 @@ import {
   type SessionMapper
 } from "./adapters/session-mapper.js";
 import { resolveConfig, type EngineConfig } from "./resolve-config.js";
+import { createSecretCheck, type SecretCheck } from "./secret-check.js";
 import { NextAnonymousStore } from "./stores/anonymous-store.js";
 import { NextStatefulStateStore } from "./stores/stateful-state-store.js";
 import { NextStatelessStateStore } from "./stores/stateless-state-store.js";
 import { NextTransactionStore } from "./stores/transaction-store.js";
 
-// Maximum response body size (1 MB), as on nextjs: guards against oversized discovery, JWKS or
-// token responses.
+// Maximum response body size (1 MB): guards against oversized discovery, JWKS or token
+// responses.
 export const MAX_RESPONSE_BODY_SIZE = 1024 * 1024;
-// nextjs's default anonymous cookie lifetime (30 days).
-const DEFAULT_ANONYMOUS_COOKIE_MAX_AGE = 2592000;
 // Authorization parameters that are ignored wherever they come from, the configuration or a call.
 // The login runs the authorization code flow with PKCE, so a `nonce` is never checked and another
 // `response_type` returns no code; `state` and the anonymous session parameters are set by the
@@ -62,15 +67,15 @@ type BuildEngine = (
 ) => Engine;
 
 /**
- * A domain normalized as nextjs normalizes it.
+ * A domain as `normalizeDomain` normalizes it.
  */
 export interface NormalizedDomain {
   /**
-   * The host, lowercased, without port or path (nextjs's `domain`).
+   * The host, lowercased, without port or path.
    */
   domain: string;
   /**
-   * The issuer URL (nextjs's `issuer`). It keeps the path, and the `http` scheme and the port with
+   * The issuer URL. It keeps the path, and the `http` scheme and the port with
    * `allowInsecureRequests`. This is the value given to the engine.
    */
   issuer: string;
@@ -100,7 +105,7 @@ export interface EngineSetup {
 }
 
 /**
- * Builds every engine piece and the engine `ServerClient` from today's `Auth0ClientOptions`.
+ * Builds every engine piece and the engine `ServerClient` from the `Auth0ClientOptions`.
  */
 export function createEngine(options: Auth0ClientOptions): EngineSetup {
   const config = resolveConfig(options);
@@ -111,13 +116,17 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
   const sessionMapper = createSessionMapper({
     audience: config.authorizationParameters.audience ?? undefined
   });
+  // One check for every store, run when a cookie is first encrypted or decrypted (see
+  // `createSecretCheck`).
+  const requireSecret = createSecretCheck(config.secret);
   const { cookieHandler, sessionStore, transactionStore } = createStores(
     config,
-    sessionMapper
+    sessionMapper,
+    requireSecret
   );
-  const anonymous = createAnonymousStore(config, cookieHandler);
+  const anonymous = createAnonymousStore(config, cookieHandler, requireSecret);
   const customFetch = createFetch(options);
-  // As on nextjs: on by default in tests, so a static `http` domain (a mock server) is kept.
+  // On by default in tests, so a static `http` domain (a mock server) is kept.
   const allowInsecureRequests =
     options.allowInsecureRequests ?? process.env.NODE_ENV === "test";
 
@@ -138,10 +147,13 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
         stateIdentifier: config.sessionCookie.name,
         enableParallelTransactions: config.enableParallelTransactions,
         customFetch,
-        httpTimeout: options.httpTimeout ?? undefined,
+        httpTimeout: config.httpTimeout,
+        // For every request to Auth0, not only DPoP ones: the DPoP proof's `iat` and the ID
+        // token's `exp`, `nbf` and `auth_time` checks.
+        ...resolveDpopClockOptions(options),
         // `http` for a static domain only; a resolver's issuer always uses https.
         allowInsecureRequests,
-        // nextjs always kept the path of the domain (an Okta custom authorization server, for
+        // The path of the domain is always kept (an Okta custom authorization server, for
         // example). The engine then keeps it in the session's domain too.
         keepDomainPath: true,
         transactionStore,
@@ -149,10 +161,9 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
         ...anonymous,
         useMtls: config.useMtls,
         tokenRefreshBuffer: config.tokenRefreshBuffer,
-        telemetry:
-          options.enableTelemetry === false
-            ? { enabled: false }
-            : { name: "nextjs-auth0", version: packageJson.version },
+        telemetry: isTelemetryEnabled(options)
+          ? { name: SDK_NAME, version: SDK_VERSION }
+          : { enabled: false },
         enterpriseConnect: options.enterpriseConnect
       });
     } catch (e) {
@@ -186,7 +197,11 @@ export function withoutUnsupportedParams(params: Record<string, unknown>) {
 /**
  * The cookie handler and the session and transaction stores, all sharing one handler.
  */
-function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
+function createStores(
+  config: EngineConfig,
+  sessionMapper: SessionMapper,
+  requireSecret: SecretCheck
+) {
   const { sessionCookie, options } = config;
   const cookieHandler = new NextCookieHandler({
     sessionName: sessionCookie.name,
@@ -214,7 +229,8 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
     secret: config.secret,
     cookieHandler,
     sessionName: sessionCookie.name,
-    deleteOptions
+    deleteOptions,
+    requireSecret
   };
   const sessionStore = options.sessionStore
     ? new NextStatefulStateStore({
@@ -231,7 +247,8 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
   const transactionStore = new NextTransactionStore({
     secret: config.secret,
     cookieHandler,
-    cookieOptions: config.transactionCookie
+    cookieOptions: config.transactionCookie,
+    requireSecret
   });
 
   return { cookieHandler, sessionStore, transactionStore };
@@ -239,18 +256,19 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
 
 /**
  * The engine's anonymous session options, only when `anonymousSession.enabled`. Without a store
- * the engine never mints a transfer ticket and never clears an anonymous session, as on nextjs
- * with the feature off.
+ * the engine never mints a transfer ticket and never clears an anonymous session, which is the
+ * behaviour with the feature off.
  *
  * The store shares the session's cookie handler. That handler only adds `domain` and `transient`
- * to the session cookie's own names, so the anonymous cookie passes through unchanged (nextjs gave
- * it neither). The store writes its chunks as `auth0_anon__N`, nextjs's names, and clears them the
- * way nextjs did. nextjs's own anonymous cookies are not read (different encryption) and are
- * replaced on the first save or delete of the anonymous session.
+ * to the session cookie's own names, so the anonymous cookie passes through unchanged (it gets
+ * neither). The store writes its chunks as `auth0_anon__N` and clears the leftovers. Legacy
+ * anonymous cookies are not read (different encryption) and are replaced on the first save or
+ * delete of the anonymous session.
  */
 function createAnonymousStore(
   { anonymousSession, secret }: EngineConfig,
-  cookieHandler: NextCookieHandler
+  cookieHandler: NextCookieHandler,
+  requireSecret: SecretCheck
 ) {
   if (!anonymousSession?.enabled) {
     return {};
@@ -264,11 +282,13 @@ function createAnonymousStore(
   } as const;
   const anonymousStore = new NextAnonymousStore({
     secret,
-    sessionTokenLifetime: cookie?.maxAge ?? DEFAULT_ANONYMOUS_COOKIE_MAX_AGE,
+    sessionTokenLifetime:
+      cookie?.maxAge ?? DEFAULT_ANONYMOUS_SESSION_COOKIE_MAX_AGE,
     cookie: cookieOptions,
     cookieHandler,
     name,
-    deleteOptions: { httpOnly: true, ...cookieOptions }
+    deleteOptions: { httpOnly: true, ...cookieOptions },
+    requireSecret
   });
   return {
     anonymousStore,
@@ -361,9 +381,8 @@ function lazyEngine(
 }
 
 /**
- * Calls the user's resolver with `{ headers, url }` and turns its failures into today's errors.
- * The value is normalized without `allowInsecureRequests`, as on nextjs: https, no port, the path
- * kept.
+ * Calls the user's resolver with `{ headers, url }` and turns its failures into the SDK's errors.
+ * The value is normalized without `allowInsecureRequests`: https, no port, the path kept.
  */
 async function resolveDomain(
   resolver: DomainResolver,
@@ -385,8 +404,8 @@ async function resolveDomain(
     );
   }
   const normalized = normalizeDomain(resolved);
-  // nextjs normalizes the issuer again when it picks the client, which refuses a host that is not
-  // valid (a space, `!`) with the same error.
+  // The issuer is normalized once more: that refuses a host that is not valid (a space, `!`)
+  // with the same error.
   normalizeDomain(normalized.issuer);
   return normalized;
 }
@@ -398,10 +417,9 @@ async function resolveDomain(
  */
 function createFetch(options: Auth0ClientOptions): typeof fetch {
   const baseFetch = options.customFetch ?? fetch;
-  const userAgent =
-    options.enableTelemetry === false
-      ? undefined
-      : `nextjs-auth0/${packageJson.version}`;
+  const userAgent = isTelemetryEnabled(options)
+    ? `${SDK_NAME}/${SDK_VERSION}`
+    : undefined;
 
   const withDefaults: typeof fetch = (input, init) => {
     const headers = new Headers(

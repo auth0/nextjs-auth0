@@ -4,24 +4,26 @@ import {
   type TransactionData
 } from "@auth0/auth0-server-js";
 
+import {
+  DEFAULT_TRANSACTION_MAX_AGE,
+  MAX_TRANSACTION_FIELD_BYTES,
+  TRANSACTION_COOKIE_PREFIX
+} from "../../../utils/constants.js";
 import type { TransactionCookieOptions } from "../../types/transaction.js";
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
-import { isLegacyJwe } from "../legacy/legacy-cookies.js";
-
-const TRANSACTION_COOKIE_PREFIX = "__txn_";
-const DEFAULT_TRANSACTION_MAX_AGE = 60 * 60;
+import type { SecretCheck } from "../secret-check.js";
+import { decryptCurrent } from "./store-decrypt.js";
 
 // Maximum total byte size of all transaction cookies combined. When the projected total meets or
 // exceeds this, the oldest cookies are evicted (FIFO by the `{ts}:` value prefix) before the new
 // one is written. A JWE is ~450-555 bytes, so this allows ~6 concurrent in-flight logins while
-// staying well under browser and proxy request header limits. Same limit as nextjs.
+// staying well under browser and proxy request header limits.
 const MAX_TRANSACTION_COOKIE_BYTES = 3500;
 
 // The login request supplies `audience`, which the transaction stores, so it is capped to keep the
-// cookie small. Same limit and warning as nextjs.
-const MAX_AUDIENCE_BYTES = 2048;
-let audienceClampWarned = false;
+// cookie small (`MAX_TRANSACTION_FIELD_BYTES`).
+const clampWarnedFields = new Set<string>();
 
 // Under prefetch or bot traffic set() runs repeatedly, so warn once per process. Separate flags so
 // an operator sees the right diagnostic (accumulation versus a single oversized cookie).
@@ -29,34 +31,45 @@ let txnEvictionWarningEmitted = false;
 let txnOversizeWarningEmitted = false;
 
 /**
- * The transaction without an oversized `audience`: it is left out, as on nextjs, and the request
- * to Auth0 keeps it.
+ * The transaction without an oversized `audience` or `scope`: the field is left out, and the
+ * request to Auth0 keeps it. Each field warns once per process.
  */
-function clampAudience(transactionData: TransactionData): TransactionData {
-  const { audience } = transactionData;
-  if (
-    audience === undefined ||
-    new TextEncoder().encode(audience).length <= MAX_AUDIENCE_BYTES
-  ) {
-    return transactionData;
+function clampOversizedFields(
+  transactionData: TransactionData
+): TransactionData {
+  let clamped = transactionData;
+  for (const field of ["scope", "audience"] as const) {
+    const value = transactionData[field];
+    if (
+      value === undefined ||
+      new TextEncoder().encode(value).length <= MAX_TRANSACTION_FIELD_BYTES
+    ) {
+      continue;
+    }
+    if (!clampWarnedFields.has(field)) {
+      clampWarnedFields.add(field);
+      console.warn(
+        `[auth0] ${field} value exceeds ${MAX_TRANSACTION_FIELD_BYTES} bytes; clamping to undefined to keep the transaction cookie under the header size limit. Shorten the ${field} value in your application.`
+      );
+    }
+    clamped = { ...clamped, [field]: undefined };
   }
-  if (!audienceClampWarned) {
-    audienceClampWarned = true;
-    console.warn(
-      `[auth0] audience value exceeds ${MAX_AUDIENCE_BYTES} bytes; clamping to undefined to keep the transaction cookie under the header size limit. Shorten the audience value in your application.`
-    );
-  }
-  return { ...transactionData, audience: undefined };
+  return clamped;
 }
 
 export interface NextTransactionStoreOptions {
   secret: string;
   cookieHandler: NextCookieHandler;
   /**
-   * Today's `transactionCookie` options, resolved by the caller (`secure` from the base URL, `path`
+   * The `transactionCookie` options, resolved by the caller (`secure` from the base URL, `path`
    * from the base path, `domain` from `AUTH0_COOKIE_DOMAIN`).
    */
   cookieOptions?: TransactionCookieOptions;
+  /**
+   * Throws for a missing or empty secret, run before a transaction cookie is encrypted or
+   * decrypted.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -64,30 +77,35 @@ export interface NextTransactionStoreOptions {
  * the name the engine passes (`__txn_{state}`, or `__txn_` with parallel transactions off).
  *
  * Adds what the engine's own cookie store lacks:
- * - today's cookie options on write and delete (`secure`, `sameSite`, `path`, `domain`, `maxAge`)
+ * - the configured cookie options on write and delete (`secure`, `sameSite`, `path`, `domain`,
+ *   `maxAge`)
  * - a `{ts}:` value prefix and FIFO eviction, keeping all transaction cookies under
  *   {@link MAX_TRANSACTION_COOKIE_BYTES}
  * - `deleteAll`, used by logout
  *
- * Expired, tampered and old v4 transaction cookies give no transaction. A login started on v4
- * cannot finish on the engine anyway: v4 sends a `nonce`, which the engine rejects.
+ * Expired, tampered and legacy transaction cookies give no transaction. A login started by an
+ * earlier SDK version cannot finish on the engine anyway: it sends a `nonce`, which the engine
+ * rejects.
  */
 export class NextTransactionStore extends AbstractTransactionStore<CookieContext> {
   readonly #cookieHandler: NextCookieHandler;
   readonly #prefix: string;
   readonly #maxAge: number;
   readonly #deleteOptions: CookieSerializeOptions;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     secret,
     cookieHandler,
-    cookieOptions
+    cookieOptions,
+    requireSecret
   }: NextTransactionStoreOptions) {
     super({ secret });
 
+    this.#requireSecret = requireSecret;
     this.#cookieHandler = cookieHandler;
     this.#prefix = cookieOptions?.prefix ?? TRANSACTION_COOKIE_PREFIX;
-    // `||`, as on nextjs: a `maxAge` of 0 gives the default.
+    // `||`: a `maxAge` of 0 gives the default.
     this.#maxAge = cookieOptions?.maxAge || DEFAULT_TRANSACTION_MAX_AGE;
     this.#deleteOptions = {
       httpOnly: true,
@@ -110,12 +128,13 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
       return;
     }
 
+    this.#requireSecret();
     const now = Math.floor(Date.now() / 1000);
     // The key is tied to the prefix, not to the full name, so a cookie reads under any
-    // `__txn_*` name as on nextjs; the callback then compares its `state` with the URL's.
+    // `__txn_*` name; the callback then compares its `state` with the URL's.
     const jwe = await this.encrypt(
       this.#prefix,
-      clampAudience(transactionData),
+      clampOversizedFields(transactionData),
       now + this.#maxAge
     );
     const value = `${now}:${jwe}`;
@@ -139,22 +158,15 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
       return undefined;
     }
 
+    this.#requireSecret();
     // Strip the `{ts}:` prefix; a bare value (no colon) is used as is.
     const colonIdx = cookieValue.indexOf(":");
     const jwe = colonIdx !== -1 ? cookieValue.slice(colonIdx + 1) : cookieValue;
 
     // The engine throws for a JWE without `kid` and for an expired one; both are no transaction.
-    if (isLegacyJwe(jwe)) {
-      return undefined;
-    }
-    try {
-      return await this.decrypt<TransactionData>(this.#prefix, jwe);
-    } catch (e: any) {
-      if (e?.code === "ERR_JWT_EXPIRED") {
-        return undefined;
-      }
-      throw e;
-    }
+    return decryptCurrent(jwe, (value) =>
+      this.decrypt<TransactionData>(this.#prefix, value)
+    );
   }
 
   async delete(identifier: string, ctx?: CookieContext): Promise<void> {
@@ -173,7 +185,7 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
   /**
    * Evicts the oldest transaction cookies so that all of them, including the one about to be
    * written, stay under {@link MAX_TRANSACTION_COOKIE_BYTES}. The cookie about to be (re)written
-   * is never evicted. Same logic and warnings as nextjs.
+   * is never evicted.
    */
   #evictOldest(ctx: CookieContext, newName: string, newValue: string): void {
     const txnCookies = this.#transactionCookies(ctx);
@@ -216,9 +228,10 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
       txnOversizeWarningEmitted = true;
       console.warn(
         `[auth0] Transaction cookie exceeds the ${MAX_TRANSACTION_COOKIE_BYTES} byte limit ` +
-          `on its own (projected size ${projectedBytes} bytes). This is usually caused by a very ` +
-          `long returnTo, scope, or audience value on /auth/login. Check the field clamps in ` +
-          `handleLogin; the cookie was still written but may be rejected by the browser or a proxy.`
+          `on its own (projected size ${projectedBytes} bytes). returnTo, scope and audience values ` +
+          `over ${MAX_TRANSACTION_FIELD_BYTES} bytes are already left out of the cookie, so look at the ` +
+          `other values stored with the login. The cookie was still written but may be rejected by the ` +
+          `browser or a proxy.`
       );
     }
   }

@@ -154,7 +154,11 @@ function toAuthenticatorBody(auth: AuthenticatorResponse) {
     active: auth.active,
     name: auth.name,
     oob_channels: auth.oobChannels,
-    type: auth.type
+    oob_channel: auth.oobChannel,
+    type: auth.type,
+    phone_number: auth.phoneNumber,
+    created_at: auth.createdAt,
+    last_auth: auth.lastAuthenticatedAt
   };
 }
 

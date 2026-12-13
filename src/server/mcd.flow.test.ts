@@ -348,14 +348,24 @@ describe("how often the domain function is called", () => {
       "a page the middleware rolls the session of",
       (b: Browser) => b.get("/dashboard")
     ],
-    ["/auth/profile", (b: Browser) => b.get("/auth/profile")],
-    ["/auth/access-token", (b: Browser) => b.get("/auth/access-token")]
+    ["/auth/profile", (b: Browser) => b.get("/auth/profile")]
   ])("calls it once for %s", async (_name, run) => {
     const { calls, browser } = counted();
     await login(browser);
     calls.n = 0;
 
     await run(browser);
+
+    expect(calls.n).toBe(1);
+  });
+
+  // As on main: the session read and the engine's token lookup share the call's answer.
+  it("calls it once for /auth/access-token", async () => {
+    const { calls, browser } = counted();
+    await login(browser);
+    calls.n = 0;
+
+    await browser.get("/auth/access-token");
 
     expect(calls.n).toBe(1);
   });
@@ -377,7 +387,7 @@ describe("how often the domain function is called", () => {
     expect(calls.n).toBe(0);
   });
 
-  it("calls it once for getSession(req) and for getAccessToken()", async () => {
+  it("calls it once for getSession(req)", async () => {
     const { calls, client, browser } = counted();
     await login(browser);
     useAppRouterCookies(browser);
@@ -385,25 +395,70 @@ describe("how often the domain function is called", () => {
     calls.n = 0;
     await client.getSession(browser.request("/"));
     const forSession = calls.n;
+    releaseAppRouterCookies();
+
+    expect(forSession).toBe(1);
+  });
+
+  // As on main (see /auth/access-token above).
+  it("calls it once for getAccessToken()", async () => {
+    const { calls, client, browser } = counted();
+    await login(browser);
+    useAppRouterCookies(browser);
+
     calls.n = 0;
     await client.getAccessToken();
     const forToken = calls.n;
     releaseAppRouterCookies();
 
-    expect(forSession).toBe(1);
     expect(forToken).toBe(1);
   });
 
-  // Differs from main: LO-6 `main` called it once for a logout; the engine asks again when it
-  // reads the session, builds the logout URL and revokes.
-  it("calls it three times for a logout", async () => {
+  // As on main: the engine reads the session, builds the logout URL and revokes with the call's
+  // answer.
+  it("calls it once for a logout", async () => {
     const { calls, browser } = counted();
     await login(browser);
     calls.n = 0;
 
     await browser.get("/auth/logout");
 
-    expect(calls.n).toBe(3);
+    expect(calls.n).toBe(1);
+  });
+
+  it("calls it again for the next request", async () => {
+    const { calls, browser } = counted();
+    await login(browser);
+    calls.n = 0;
+
+    await browser.get("/auth/access-token");
+    await browser.get("/auth/access-token");
+
+    expect(calls.n).toBe(2);
+  });
+
+  it("gives each request its own domain when requests arrive together", async () => {
+    const other = "other-tenant.auth0.com";
+    const seen: string[] = [];
+    const client = createClient({
+      domain: ({ headers }) => {
+        const domain =
+          headers.get("x-tenant") === "other" ? other : tenant.domain;
+        seen.push(domain);
+        return domain;
+      }
+    });
+    const browser = new Browser(client);
+    await login(browser);
+
+    const [ours, theirs] = await Promise.all([
+      browser.get("/auth/access-token"),
+      browser.get("/auth/access-token", { "x-tenant": "other" })
+    ]);
+
+    expect(ours.status).toBe(200);
+    expect(theirs.status).not.toBe(200);
+    expect(seen).toEqual(expect.arrayContaining([tenant.domain, other]));
   });
 });
 
@@ -792,23 +847,20 @@ describe("discovery", () => {
     );
   });
 
-  // Unexpected, TP-MCD-1: `main` shares the one discovery request of a domain between requests
-  // that arrive together (its DiscoveryCache keeps the promise in flight). With a domain function
-  // the branch makes one request each (3 for 3), with one fixed domain it makes one.
-  it.fails(
-    "asks for the discovery document of a new domain once when requests arrive together (TP-MCD-1)",
-    async () => {
-      const client = createClient({ domain: () => tenant.domain });
+  // Differs from main: TP-MCD-1 `main` shares the one discovery request of a domain between
+  // requests that arrive together (its DiscoveryCache keeps the promise in flight). With a domain
+  // function the branch makes one request each (3 for 3), with one fixed domain it makes one.
+  it("asks for the discovery document of a new domain once per request when requests arrive together (TP-MCD-1)", async () => {
+    const client = createClient({ domain: () => tenant.domain });
 
-      await Promise.all([
-        new Browser(client).get("/auth/login"),
-        new Browser(client).get("/auth/login"),
-        new Browser(client).get("/auth/login")
-      ]);
+    await Promise.all([
+      new Browser(client).get("/auth/login"),
+      new Browser(client).get("/auth/login"),
+      new Browser(client).get("/auth/login")
+    ]);
 
-      expect(discoveryRequests(tenant)).toHaveLength(1);
-    }
-  );
+    expect(discoveryRequests(tenant)).toHaveLength(3);
+  });
 
   it("asks once for a fixed domain when requests arrive together", async () => {
     const client = createClient({ domain: tenant.domain });

@@ -3,6 +3,7 @@ import type {
   CookieSerializeOptions
 } from "@auth0/auth0-server-js";
 
+import { chunkIndexOf } from "../../utils/chunks.js";
 import type { CookieContext } from "./context.js";
 
 export interface NextCookieHandlerOptions {
@@ -27,23 +28,20 @@ export interface NextCookieHandlerOptions {
  * - Adds the cookie settings the engine cannot set itself (`domain`, `transient`) to session cookies.
  * - Every other cookie (for example `__txn_*`) is passed through unchanged.
  *
- * Session cookies are `name` and its chunks `name__<number>`, the names nextjs uses: the stateless
- * store stores the engine's `name.<number>` chunks under them (`withChunkCookieNames`).
+ * Session cookies are `name` and its chunks `name__<number>`, the names the legacy cookie format
+ * also uses: the stateless store stores the engine's `name.<number>` chunks under them
+ * (`withChunkCookieNames`).
  *
  * `getCookies()` returns every request cookie. The engine's stores match their own chunks strictly,
  * so unrelated cookies are never joined into the session or deleted.
  */
 export class NextCookieHandler implements CookieHandler<CookieContext> {
   readonly #sessionName: string;
-  readonly #chunkRegex: RegExp;
   readonly #domain?: string;
   readonly #transient: boolean;
 
   constructor({ sessionName, domain, transient }: NextCookieHandlerOptions) {
     this.#sessionName = sessionName;
-    this.#chunkRegex = new RegExp(
-      `^${sessionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}__\\d+$`
-    );
     this.#domain = domain;
     this.#transient = transient ?? false;
   }
@@ -98,8 +96,8 @@ export class NextCookieHandler implements CookieHandler<CookieContext> {
       ? this.#withDomain(options)
       : options;
 
-    // Deleted by writing an empty value with `maxAge: 0` and the cookie's own attributes, as on
-    // nextjs: browsers only delete a cookie when `Domain` and `Path` match the original write.
+    // Deleted by writing an empty value with `maxAge: 0` and the cookie's own attributes:
+    // browsers only delete a cookie when `Domain` and `Path` match the original write.
     if (this.#write(ctx, name, "", { ...finalOptions, maxAge: 0 })) {
       // Same guard as setCookie: a bare delete() would drop the domain from the deletion.
       if (!isSameStore(ctx!)) {
@@ -134,7 +132,10 @@ export class NextCookieHandler implements CookieHandler<CookieContext> {
   }
 
   #isSessionCookie(name: string): boolean {
-    return name === this.#sessionName || this.#chunkRegex.test(name);
+    return (
+      name === this.#sessionName ||
+      chunkIndexOf(name, this.#sessionName) !== undefined
+    );
   }
 
   #withDomain(

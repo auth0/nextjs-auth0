@@ -327,7 +327,7 @@ describe("POST /auth/passkey/register", () => {
       expect(api.register.calls).toHaveLength(0);
     });
 
-    // Differs from main: PK-11 a non-JSON error body gives "HTTP <status> <text>".
+    // As on main: a non-JSON error body gets the SDK's default text (677c4416 and later).
     it("gives a non-JSON error body a generic code", async () => {
       const { browser, api } = setup();
       api.register.respond = () => textAnswer(500, "oops");
@@ -337,20 +337,20 @@ describe("POST /auth/passkey/register", () => {
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({
         error: "unknown_error",
-        error_description: "HTTP 500 Internal Server Error"
+        error_description: "Failed to get passkey signup challenge"
       });
     });
 
-    // Differs from main: PK-16 main answers a 429 as too_many_requests with status 429.
-    it("answers a plain-text 429 as unknown_error with status 400", async () => {
+    // As on main: a plain-text 429 is too_many_requests with status 429 (677c4416).
+    it("answers a plain-text 429 as too_many_requests with status 429", async () => {
       const { browser, api } = setup();
       api.register.respond = () => textAnswer(429);
 
       const res = await browser.post(REGISTER, {});
 
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(429);
       expect(await res.json()).toEqual({
-        error: "unknown_error",
+        error: "too_many_requests",
         error_description: "Too many requests. Please try again later."
       });
     });
@@ -469,16 +469,16 @@ describe("POST /auth/passkey/challenge", () => {
     expect((await res.json()).error).toBe("server_error");
   });
 
-  // Differs from main: PK-16 main answers a 429 as too_many_requests with status 429.
-  it("answers a plain-text 429 as unknown_error with status 400", async () => {
+  // As on main: a plain-text 429 is too_many_requests with status 429 (677c4416).
+  it("answers a plain-text 429 as too_many_requests with status 429", async () => {
     const { browser, api } = setup();
     api.challenge.respond = () => textAnswer(429);
 
     const res = await browser.post(CHALLENGE, {});
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(429);
     expect(await res.json()).toEqual({
-      error: "unknown_error",
+      error: "too_many_requests",
       error_description: "Too many requests. Please try again later."
     });
   });
@@ -813,8 +813,7 @@ describe("POST /auth/passkey/get-token", () => {
       expect(hasSessionCookie(browser)).toBe(false);
     });
 
-    // Differs from main: PK-7 main answers invalid_issuer; the engine reports
-    // unknown_error "unexpected JWT claim value encountered". Status 403 on both.
+    // As on main: invalid_issuer, 403 (677c4416).
     it("answers 403 when the ID token's issuer is wrong", async () => {
       const { browser, api } = setup();
       api.token.respond = async () => ({
@@ -830,11 +829,11 @@ describe("POST /auth/passkey/get-token", () => {
       const res = await postGetToken(browser);
 
       expect(res.status).toBe(403);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect((await res.json()).error).toBe("invalid_issuer");
       expect(hasSessionCookie(browser)).toBe(false);
     });
 
-    // Differs from main: PK-7 main answers invalid_audience.
+    // As on main: invalid_audience, 403.
     it("answers 403 when the ID token's audience is wrong", async () => {
       const { browser, api } = setup();
       api.token.respond = async () => ({
@@ -847,12 +846,11 @@ describe("POST /auth/passkey/get-token", () => {
       const res = await postGetToken(browser);
 
       expect(res.status).toBe(403);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect((await res.json()).error).toBe("invalid_audience");
     });
 
-    // Differs from main: PK-8 main answers 500 server_error for a failed discovery;
-    // the engine's failure is reported as unknown_error, 403.
-    it("answers 403 when discovery fails", async () => {
+    // As on main: a failed discovery answers 500 server_error.
+    it("answers 500 when discovery fails", async () => {
       const { browser, api } = setup();
       tenant.server.use(
         http.get(
@@ -863,8 +861,8 @@ describe("POST /auth/passkey/get-token", () => {
 
       const res = await postGetToken(browser);
 
-      expect(res.status).toBe(403);
-      expect((await res.json()).error).toBe("unknown_error");
+      expect(res.status).toBe(500);
+      expect((await res.json()).error).toBe("server_error");
       expect(api.token.calls).toHaveLength(0);
     });
 
@@ -878,15 +876,15 @@ describe("POST /auth/passkey/get-token", () => {
       expect(hasSessionCookie(browser)).toBe(false);
     });
 
-    // Differs from main: PK-16 main answers a 429 as too_many_requests with status 429.
-    it("answers a plain-text 429 with status 403", async () => {
+    // As on main: a plain-text 429 answers status 429 (677c4416).
+    it("answers a plain-text 429 with status 429", async () => {
       const { browser, api } = setup();
       api.token.respond = () => textAnswer(429);
 
       const res = await postGetToken(browser);
 
-      expect(res.status).toBe(403);
-      expect((await res.json()).is_retryable).toBe(false);
+      expect(res.status).toBe(429);
+      expect((await res.json()).error).toBe("too_many_requests");
     });
 
     it("keeps too_many_attempts on a JSON 429", async () => {
@@ -1197,8 +1195,7 @@ describe("POST /auth/passkey/get-token", () => {
       expect(body).not.toHaveProperty("verification_required");
     });
 
-    // Differs from main: EM-1 the engine reads Auth0's JSON error only from a 4xx, so a 5xx gives
-    // unknown_error; main keeps server_error.
+    // As on main: Auth0's `server_error` is kept.
     it("answers a 500 from Auth0 as a terminal error: 403, no retry fields", async () => {
       const { browser, api } = setup();
       api.token.respond = () =>
@@ -1213,7 +1210,7 @@ describe("POST /auth/passkey/get-token", () => {
 
       expect(res.status).toBe(403);
       const body = await res.json();
-      expect(body.error).toBe("unknown_error");
+      expect(body.error).toBe("server_error");
       expect(body.is_retryable).toBe(false);
       expect(body).not.toHaveProperty("auth_session");
       expect(body).not.toHaveProperty("verification_required");
@@ -1815,19 +1812,16 @@ describe("client.passkey (server API)", () => {
       });
     });
 
-    // Differs from main, not recorded: TP-PASSKEY-1 a plain-text 429 has no cause on main; the
-    // branch's error carries { error: "unknown_error", error_description } as its cause.
-    it("register() carries the generic error as the cause of a plain-text 429", async () => {
+    // As on main: a plain-text 429 has no cause (677c4416).
+    it("register() has no cause for a plain-text 429", async () => {
       const { client, api } = setup();
       api.register.respond = () => textAnswer(429);
 
       const error = await client.passkey.register().catch((e) => e);
 
       expect(error.name).toBe("PasskeyRegisterError");
-      expect(error.cause).toEqual({
-        error: "unknown_error",
-        error_description: "Too many requests. Please try again later."
-      });
+      expect(error.error).toBe("too_many_requests");
+      expect(error.cause).toBeUndefined();
     });
 
     it("register() keeps Auth0's JSON body of a 429 as the cause", async () => {

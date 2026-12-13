@@ -148,29 +148,29 @@ describe("client.getAnonymousSession", () => {
     expect(error.code).toBe("domain_resolution_error");
   });
 
-  // Differs from main: AN-13 main serves the token of a per-call audience until it expires; the branch
-  // mints one for the configured audience at once (the GET route here).
-  it("shows the token of the configured audience, not the first one stored", async () => {
+  // AN-13 the token of a per-call audience is served until it expires, as on main (the GET route
+  // here returns the session's own token).
+  it("shows the token of a per-call audience, not one for the configured audience", async () => {
     const browser = new Browser(
       enabledClient({ audience: "https://api.example.com" })
     );
     const { session: created } = await createAnonymous(browser, {
       audience: "https://other.example.com"
     });
-    // The route asks for the configured audience: the session now holds a second token.
     const res = await browser.get(ROUTE);
     expect(res.status).toBe(200);
-    const renewed = await res.json();
-    expect(renewed.accessToken).not.toBe(created.accessToken);
+    const served = await res.json();
+    expect(served.accessToken).toBe(created.accessToken);
+    expect(anon.callsOf("renew")).toHaveLength(0);
 
     const read = await browser.client.getAnonymousSession(browser.request("/"));
 
-    expect(read?.accessToken).toBe(renewed.accessToken);
+    expect(read?.accessToken).toBe(created.accessToken);
     expect(read?.id).toBe(created.id);
   });
 
-  // Differs from main: AN-13 (as above).
-  it("shows the token of the audience of the login configuration when anonymousSession has none", async () => {
+  // AN-13 (as above).
+  it("shows the token of a per-call audience when only the login configuration has an audience", async () => {
     const browser = new Browser(
       enabledClient(
         {},
@@ -181,12 +181,13 @@ describe("client.getAnonymousSession", () => {
       audience: "https://other.example.com"
     });
     const res = await browser.get(ROUTE);
-    const renewed = await res.json();
-    expect(renewed.accessToken).not.toBe(created.accessToken);
+    const served = await res.json();
+    expect(served.accessToken).toBe(created.accessToken);
+    expect(anon.callsOf("renew")).toHaveLength(0);
 
     const read = await browser.client.getAnonymousSession(browser.request("/"));
 
-    expect(read?.accessToken).toBe(renewed.accessToken);
+    expect(read?.accessToken).toBe(created.accessToken);
   });
 });
 

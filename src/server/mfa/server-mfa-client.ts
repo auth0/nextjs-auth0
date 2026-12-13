@@ -27,7 +27,7 @@ import {
 
 /**
  * Server-side MFA API.
- * Delegates all operations to AuthClient business logic.
+ * Delegates all operations to the functions in `mfa-operations.ts`.
  * Provides overload support for App Router and Pages Router.
  *
  * @example App Router
@@ -226,7 +226,7 @@ export class ServerMfaClient implements MfaClient {
 
   /**
    * Implementation with overload resolution.
-   * Resolves cookies and delegates to AuthClient for business logic + session management.
+   * Resolves cookies and delegates to `mfa-operations.ts` for business logic + session management.
    */
   async verify(
     arg1: VerifyMfaOptions | NextRequest,
@@ -254,7 +254,7 @@ export class ServerMfaClient implements MfaClient {
       options = arg1;
     }
 
-    // A write Next refuses (a Server Component) throws, as on nextjs: the code is already spent.
+    // A write Next.js refuses (a Server Component) throws: the code is already spent.
     const result = await withCallContext(
       req,
       res,
@@ -267,23 +267,25 @@ export class ServerMfaClient implements MfaClient {
 }
 
 /**
- * nextjs's authenticator shape from the engine's fields. Auth0's docs name the channel
- * `oob_channels` and type it as a string; the engine types it as a list, so both are read.
+ * The `Authenticator` shape from the engine's fields. The engine fills `oobChannel` from Auth0's
+ * `oob_channel`, else the first of `oob_channels`.
  */
 function toAuthenticator(auth: AuthenticatorResponse): Authenticator {
-  const channels = auth.oobChannels as string[] | string | undefined;
   return {
     id: auth.id,
     authenticatorType: auth.authenticatorType,
     type: auth.type,
     active: auth.active,
     name: auth.name,
-    oobChannel: Array.isArray(channels) ? channels[0] : channels
+    phoneNumber: auth.phoneNumber,
+    oobChannel: auth.oobChannel,
+    createdAt: auth.createdAt,
+    lastAuthenticatedAt: auth.lastAuthenticatedAt
   };
 }
 
 /**
- * nextjs's enrollment shape from the engine's fields.
+ * The enrollment response shape from the engine's fields.
  */
 function toEnrollmentResponse(
   result: EngineEnrollmentResponse

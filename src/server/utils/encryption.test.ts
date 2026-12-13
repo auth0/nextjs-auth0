@@ -1,8 +1,9 @@
 import * as jose from "jose";
 import { describe, expect, it } from "vitest";
 
+import { sign } from "../../test/sign-cookie.js";
 import { generateSecret } from "../../test/utils.js";
-import { decrypt, encrypt, sign, verifySigned } from "./encryption.js";
+import { decrypt, encrypt, verifySigned } from "./encryption.js";
 
 describe("encrypt/decrypt", async () => {
   const secret = await generateSecret(32);

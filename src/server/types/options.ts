@@ -14,6 +14,11 @@ import type { RoutesOptions } from "./routes.js";
 import type { SessionConfiguration } from "./session.js";
 import type { TransactionCookieOptions } from "./transaction.js";
 
+/**
+ * Options to configure the Auth0 client. Many of them can also be set with environment variables, see each option.
+ *
+ * @category Configuration
+ */
 export interface Auth0ClientOptions {
   // authorization server configuration
   /**
@@ -179,16 +184,14 @@ export interface Auth0ClientOptions {
 
   /**
    * Time limit, in milliseconds, for each HTTP request the SDK makes to Auth0 and to the APIs reached
-   * through the Fetcher and the proxy. It applies to every individual request, not to a whole
-   * operation.
-   *
-   * When not set, the SDK adds no limit and the underlying libraries keep their own: `openid-client`
-   * applies 30 seconds to each request it makes, OIDC discovery and the token endpoint included (from
-   * version 6.8.8; before, only to discovery), and the logout token key fetch has 5 seconds. When set,
-   * it is the only limit.
+   * through the Fetcher and the proxy. It covers every request: OIDC discovery, the token endpoint,
+   * the logout token key fetch, the My Account API and the WebFinger lookup of
+   * `startEnterpriseLogin`. It applies to every individual request, not to a whole operation.
    *
    * Must be a positive integer, otherwise an `InvalidConfigurationError` is thrown. A value above
    * 2147483647 (about 24.8 days) is capped to it, so it means no practical limit.
+   *
+   * @default 30000 (30 seconds)
    */
   httpTimeout?: number;
 
@@ -229,6 +232,14 @@ export interface Auth0ClientOptions {
    */
   noContentProfileResponseWhenUnauthenticated?: boolean;
 
+  /**
+   * Controls whether multiple parallel login transactions are allowed.
+   * When `false`, only one transaction cookie is kept at a time, and the login sends no `state`
+   * parameter (PKCE, which is always used, protects against CSRF).
+   * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
+   *
+   * Defaults to `true`.
+   */
   enableParallelTransactions?: boolean;
 
   /**
@@ -316,6 +327,7 @@ export interface Auth0ClientOptions {
    * ```
    *
    * @see {@link DpopKeyPair} for the key pair interface
+   * @see {@link server!generateDpopKeyPair} for generating new key pairs
    * @see {@link generateDpopKeyPair} for generating new key pairs
    */
   dpopKeyPair?: DpopKeyPair;
@@ -472,7 +484,17 @@ export interface Auth0ClientOptions {
   anonymousSession?: AnonymousSessionConfig;
 }
 
+/**
+ * A request of the Pages Router, which is a Node.js incoming message or a Next.js API request.
+ *
+ * @category Session
+ */
 export type PagesRouterRequest = IncomingMessage | NextApiRequest;
 
+/**
+ * A response of the Pages Router, which is a Node.js server response or a Next.js API response.
+ *
+ * @category Session
+ */
 export type PagesRouterResponse =
   ServerResponse<IncomingMessage> | NextApiResponse;

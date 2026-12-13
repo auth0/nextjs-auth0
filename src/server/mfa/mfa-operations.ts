@@ -14,13 +14,14 @@ import type {
   MfaVerifyResponse,
   VerifyMfaOptions
 } from "../../types/index.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import {
   decryptMfaToken,
   toAuth0ChallengeType
 } from "../../utils/mfa-utils.js";
 import { createLoginHook } from "../auth/hooks.js";
 import { readSession } from "../auth/session.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import type { CookieContext } from "../engine/adapters/context.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 
@@ -35,8 +36,8 @@ type EngineCredential = EngineVerifyOptions extends infer O
 
 /**
  * The authenticators enrolled by the user. The engine sends the request; the list is then
- * filtered by the challenge types of the `mfa_requirements` sealed in the token, as on nextjs
- * (none: all are returned).
+ * filtered by the challenge types of the `mfa_requirements` sealed in the token (none: all are
+ * returned).
  */
 export async function listAuthenticators(
   setup: EngineSetup,
@@ -132,14 +133,16 @@ export async function enrollAuthenticator(
 
 /**
  * Verifies an MFA code. The engine sends the grant and saves the session: on a step-up the new
- * tokens are merged into it, with no session one is started. Around it, nextjs's rules:
- * 1. the audience and scope come from the sealed token; the audience is sent to Auth0
+ * tokens are merged into it, with no session one is started. Around it, these rules:
+ * 1. the audience, scope, `mergeScopes` and origin come from the sealed token and go to the
+ *    engine. The audience is sent to Auth0; the scope and `mergeScopes` only key the saved token,
+ *    so the `getAccessToken()` call that raised `mfa_required` finds it, as after a refresh
  * 2. a credential is `otp`, `oobCode` with `bindingCode`, or `recoveryCode`; otherwise
  *    `invalid_request`
  * 3. `checkSessionDomain` (the server method): a session stored for another domain throws, before
  *    the code is spent
  * 4. our `beforeSessionSaved` runs on the session the engine built
- * 5. chained MFA: `MfaRequiredError`, its token sealed with the same audience and scope
+ * 5. chained MFA: `MfaRequiredError`, its token sealed with the same context
  */
 export async function verifyMfa(
   setup: EngineSetup,
@@ -147,10 +150,8 @@ export async function verifyMfa(
   options: VerifyMfaOptions,
   { checkSessionDomain = false }: { checkSessionDomain?: boolean } = {}
 ): Promise<EngineVerifyResult> {
-  const { mfaToken, audience, scope } = await decryptMfaToken(
-    options.mfaToken,
-    setup.config.secret
-  );
+  const { mfaToken, audience, scope, mergeScopes, origin } =
+    await decryptMfaToken(options.mfaToken, setup.config.secret);
   const credential = toEngineCredential(options);
 
   if (checkSessionDomain) {
@@ -160,15 +161,15 @@ export async function verifyMfa(
     }
   }
 
-  const dpopKeyPair = await getDpopKeyPair(setup.config);
-  // No session before and no ID token: nextjs refuses, after the code is spent. The method says
-  // there is no session; the route says why.
+  const requestOptions = await getDpopRequestOptions(setup.config);
+  // No session before and no ID token: refused, after the code is spent. The method says there is
+  // no session; the route says why.
   const hook = createLoginHook(setup, {
     noIdToken: () =>
       new MfaVerifyError(
         "missing_session",
         checkSessionDomain
-          ? "The user does not have an active session."
+          ? MISSING_SESSION_MESSAGE
           : "MFA verification succeeded but no session could be established. Ensure 'openid' scope is requested."
       )
   });
@@ -178,10 +179,13 @@ export async function verifyMfa(
       {
         ...credential,
         mfaToken,
-        ...(audience && { audience })
+        ...(audience && { audience }),
+        ...(scope && { scope }),
+        ...(mergeScopes !== undefined && { mergeScopes }),
+        ...(origin && { origin })
       } as EngineVerifyOptions,
       ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined,
+      requestOptions,
       { beforeSessionSaved: hook.beforeSessionSaved }
     );
   } catch (e) {
@@ -189,12 +193,17 @@ export async function verifyMfa(
     if (hook.failed) {
       throw e;
     }
-    throw await setup.errors.toSdkError(e, "mfaVerify", { audience, scope });
+    throw await setup.errors.toSdkError(e, "mfaVerify", {
+      audience,
+      scope,
+      mergeScopes,
+      origin
+    });
   }
 }
 
 /**
- * nextjs's verify result: tokens stay in the session; only a new recovery code is returned.
+ * The verify result: tokens stay in the session; only a new recovery code is returned.
  */
 export function toVerifyResponse(
   result: EngineVerifyResult

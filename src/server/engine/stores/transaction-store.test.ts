@@ -2,6 +2,7 @@ import type { TransactionData } from "@auth0/auth0-server-js";
 import * as oauth from "oauth4webapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { InvalidConfigurationError } from "../../../errors/index.js";
 import {
   createCookieContext,
   deletedCookies,
@@ -14,6 +15,7 @@ import {
 import type { TransactionCookieOptions } from "../../types/transaction.js";
 import { encrypt } from "../../utils/encryption.js";
 import { NextCookieHandler } from "../adapters/cookie-handler.js";
+import { createSecretCheck } from "../secret-check.js";
 import { NextTransactionStore } from "./transaction-store.js";
 
 const handler = () => new NextCookieHandler({ sessionName: "__session" });
@@ -35,6 +37,7 @@ describe("NextTransactionStore", () => {
   function createStore(cookieOptions?: TransactionCookieOptions) {
     return new NextTransactionStore({
       secret,
+      requireSecret: createSecretCheck(secret),
       cookieHandler: handler(),
       cookieOptions
     });
@@ -194,7 +197,11 @@ describe("NextTransactionStore", () => {
         vi.resetModules();
         const { NextTransactionStore: Fresh } =
           await import("./transaction-store.js");
-        const store = new Fresh({ secret, cookieHandler: handler() });
+        const store = new Fresh({
+          secret,
+          requireSecret: createSecretCheck(secret),
+          cookieHandler: handler()
+        });
         const audience = "a".repeat(2049);
         const first = createTransaction({ audience });
         const second = createTransaction({ audience });
@@ -296,8 +303,10 @@ describe("NextTransactionStore", () => {
     it("returns undefined for a transaction encrypted with another secret", async () => {
       const txn = createTransaction();
       const cookies = await save(txn, createStore());
+      const otherSecret = await generateSecret(32);
       const other = new NextTransactionStore({
-        secret: await generateSecret(32),
+        secret: otherSecret,
+        requireSecret: createSecretCheck(otherSecret),
         cookieHandler: handler()
       });
 
@@ -482,7 +491,11 @@ describe("NextTransactionStore", () => {
       vi.resetModules();
       const { NextTransactionStore: Fresh } =
         await import("./transaction-store.js");
-      const store = new Fresh({ secret, cookieHandler: handler() });
+      const store = new Fresh({
+        secret,
+        requireSecret: createSecretCheck(secret),
+        cookieHandler: handler()
+      });
       const txn = createTransaction();
       // 3 x ~1,100 bytes: the new cookie (~500 bytes) brings the total over 3,500.
       const { ctx, res } = createCookieContext({
@@ -552,7 +565,11 @@ describe("NextTransactionStore", () => {
       vi.resetModules();
       const { NextTransactionStore: Fresh } =
         await import("./transaction-store.js");
-      const store = new Fresh({ secret, cookieHandler: handler() });
+      const store = new Fresh({
+        secret,
+        requireSecret: createSecretCheck(secret),
+        cookieHandler: handler()
+      });
       const txn = createTransaction({ big: "z".repeat(4000) });
       const { ctx, res } = createCookieContext();
 
@@ -569,7 +586,11 @@ describe("NextTransactionStore", () => {
       vi.resetModules();
       const { NextTransactionStore: Fresh } =
         await import("./transaction-store.js");
-      const store = new Fresh({ secret, cookieHandler: handler() });
+      const store = new Fresh({
+        secret,
+        requireSecret: createSecretCheck(secret),
+        cookieHandler: handler()
+      });
 
       for (let i = 0; i < 3; i++) {
         const txn = createTransaction();
@@ -594,6 +615,50 @@ describe("NextTransactionStore", () => {
       await store.set(`__txn_${txn.state}`, txn, false, ctx);
 
       expect(deletedCookies(res)).toEqual([]);
+    });
+  });
+
+  describe("blank secret", () => {
+    const blank = { secret: "  ", requireSecret: createSecretCheck("  ") };
+    const createBlankStore = () =>
+      new NextTransactionStore({ ...blank, cookieHandler: handler() });
+
+    it("reads no transaction and does not throw when there is no cookie", async () => {
+      const { ctx } = createCookieContext();
+
+      expect(await createBlankStore().get("__txn_abc", ctx)).toBeUndefined();
+    });
+
+    it("throws InvalidConfigurationError when it saves a transaction", async () => {
+      const { ctx } = createCookieContext();
+
+      await expect(
+        createBlankStore().set("__txn_abc", createTransaction(), false, ctx)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("throws InvalidConfigurationError when it reads an existing cookie", async () => {
+      const txn = createTransaction();
+      const { ctx, res } = createCookieContext();
+      await createStore().set(`__txn_${txn.state}`, txn, false, ctx);
+
+      await expect(
+        createBlankStore().get(
+          `__txn_${txn.state}`,
+          createCookieContext(writtenCookies(res)).ctx
+        )
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
+    it("still round-trips with a valid secret", async () => {
+      const txn = createTransaction();
+      const store = createStore();
+      const { ctx, res } = createCookieContext();
+      await store.set(`__txn_${txn.state}`, txn, false, ctx);
+
+      expect(await readBack(store, txn, res)).toEqual(
+        expect.objectContaining(txn)
+      );
     });
   });
 });

@@ -1,8 +1,8 @@
 import type { PagesRouterResponse } from "../types/index.js";
 
 /**
- * Puts the cookies a call wrote onto a Pages Router response. The header is set, not appended, as
- * on nextjs: a `set-cookie` the app already put on that response is replaced.
+ * Puts the cookies a call wrote onto a Pages Router response. The header is set, not appended: a
+ * `set-cookie` the app already put on that response is replaced.
  */
 export function setPagesRouterCookies(
   res: PagesRouterResponse,
@@ -15,8 +15,8 @@ export function setPagesRouterCookies(
 }
 
 /**
- * Like {@link setPagesRouterCookies}, but appended, as nextjs's `getAccessToken` does: a
- * `set-cookie` the app already put on that response is kept.
+ * Like {@link setPagesRouterCookies}, but appended: a `set-cookie` the app already put on that
+ * response is kept.
  */
 export function appendPagesRouterCookies(
   res: PagesRouterResponse,

@@ -2052,8 +2052,9 @@ describe("GET /auth/callback", () => {
     });
 
     // Differs from main: LG-1 / E1 `main` builds a fresh session from the new login; the engine
-    // merges: the first token set stays, the token of the new audience goes to `accessTokens`.
-    it("keeps the first token set and adds the token of another audience to accessTokens", async () => {
+    // merges: the token set of the latest login is the session's own, the token of the first
+    // login stays in `accessTokens`.
+    it("makes the latest login the token set and keeps the token of the first login in accessTokens", async () => {
       numberedTokens();
       const browser = new Browser(createClient());
       await login(browser);
@@ -2061,12 +2062,12 @@ describe("GET /auth/callback", () => {
       await login(browser, { query: { audience: "https://api2.example.com" } });
 
       const session = await sessionOf(browser);
-      expect(session!.tokenSet.accessToken).toBe("access-token-1");
+      expect(session!.tokenSet).toMatchObject({
+        accessToken: "access-token-2",
+        audience: "https://api2.example.com"
+      });
       expect(session!.accessTokens).toEqual([
-        expect.objectContaining({
-          audience: "https://api2.example.com",
-          accessToken: "access-token-2"
-        })
+        expect.objectContaining({ accessToken: "access-token-1" })
       ]);
     });
 
@@ -2138,8 +2139,8 @@ describe("GET /auth/callback", () => {
       expect(session!.tokenSet.accessToken).toBe("access-token-2");
     });
 
-    // Differs from main: LG-1 / E1 the hooks get the merged session (the new token is in
-    // `accessTokens`); on `main` it is the fresh one.
+    // Differs from main: LG-1 / E1 the hooks get the merged session (the first login's token is
+    // in `accessTokens`); on `main` it is the fresh one.
     it("gives beforeSessionSaved the merged session", async () => {
       numberedTokens();
       const seen: SessionData[] = [];
@@ -2156,8 +2157,9 @@ describe("GET /auth/callback", () => {
 
       expect(seen).toHaveLength(2);
       expect(seen[1].user.sub).toBe(FLOW.sub);
+      expect(seen[1].tokenSet.accessToken).toBe("access-token-2");
       expect(seen[1].accessTokens).toEqual([
-        expect.objectContaining({ accessToken: "access-token-2" })
+        expect.objectContaining({ accessToken: "access-token-1" })
       ]);
     });
 
@@ -2787,6 +2789,7 @@ describe("GET /auth/callback", () => {
     // Known: P2-discussion-login-across-custom-domains / P1-login-on-existing-session (#24), point
     // 5. `main` starts a fresh session here; the engine merges into the session of the other
     // domain and relabels it, because the default claim filter keeps `iss` out of the stored user.
+    // The latest login's token is the session's own and the first domain's token is dropped.
     it("merges a login on another domain into the session of the first one and relabels it", async () => {
       numberedTokens();
       const second = tenant.newDomain();
@@ -2805,11 +2808,8 @@ describe("GET /auth/callback", () => {
         domain: second,
         issuer: `https://${second}/`
       });
-      // The login token is still the one of the first domain.
-      expect(session.tokenSet.accessToken).toBe("access-token-1");
-      expect(session.accessTokens).toEqual([
-        expect.objectContaining({ accessToken: "access-token-2" })
-      ]);
+      expect(session.tokenSet.accessToken).toBe("access-token-2");
+      expect(session.accessTokens).toBeUndefined();
     });
   });
 

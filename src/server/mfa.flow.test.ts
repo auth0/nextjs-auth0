@@ -108,18 +108,25 @@ async function caught(promise: Promise<unknown>): Promise<any> {
 
 const list = (browser: Browser, token: string) =>
   browser.fetch(LIST, { headers: bearer(token) });
+// The routes refuse a body that is not `application/json` (f9b44458). The harness sets that header
+// for an object body; a string body is sent as it is, so a string here is a JSON body that is
+// not valid, and it needs the header to reach the parser.
+const jsonHeaders = (token?: string) => ({
+  "content-type": "application/json",
+  ...(token ? bearer(token) : undefined)
+});
 const challenge = (browser: Browser, body: Record<string, unknown> | string) =>
-  browser.post(CHALLENGE, body);
+  browser.post(CHALLENGE, body, jsonHeaders());
 const associate = (
   browser: Browser,
   token: string | undefined,
   body: Record<string, unknown> | string
-) => browser.post(ASSOCIATE, body, token ? bearer(token) : undefined);
+) => browser.post(ASSOCIATE, body, jsonHeaders(token));
 const verify = (
   browser: Browser,
   token: string | undefined,
   body: Record<string, unknown> | string
-) => browser.post(VERIFY, body, token ? bearer(token) : undefined);
+) => browser.post(VERIFY, body, jsonHeaders(token));
 
 describe("the mfa_token an app gets", () => {
   it("is thrown by getAccessToken as an MfaRequiredError with the requirements and the description", async () => {
@@ -186,7 +193,7 @@ describe("the mfa_token an app gets", () => {
     expect(await decryptMfaToken(mfaToken, FLOW.secret)).toMatchObject({
       mfaToken: RAW_MFA_TOKEN,
       audience: API,
-      scope: "openid profile email offline_access read:data",
+      scope: "read:data",
       mfaRequirements: { challenge: [{ type: "otp" }] }
     });
   });
@@ -485,8 +492,9 @@ describe("GET /auth/mfa/authenticators", () => {
     expect(res.status).toBe(200);
   });
 
-  // Differs from main: MFA-4 only these fields come back, `main` passed Auth0's object through.
-  it("answers only the fields of the authenticator the SDK knows, not the others Auth0 sent", async () => {
+  // As on main: Auth0's authenticator object is passed through, with the phone number and the
+  // dates (e9b87265).
+  it("passes Auth0's authenticator object through, with the phone number and the dates", async () => {
     const { browser, mfaToken, endpoints } = await start({
       refresh: () => mfaRequiredResponse({ requirements: undefined })
     });
@@ -515,8 +523,11 @@ describe("GET /auth/mfa/authenticators", () => {
       active: true,
       name: "+1***5678"
     });
-    expect(body[0]).not.toHaveProperty("phone_number");
-    expect(body[0]).not.toHaveProperty("created_at");
+    expect(body[0]).toMatchObject({
+      phone_number: "+1***5678",
+      created_at: "2024-01-01T00:00:00.000Z",
+      last_auth: "2024-01-15T00:00:00.000Z"
+    });
   });
 
   describe("filtered by the challenge types of mfa_requirements", () => {
@@ -1501,7 +1512,7 @@ describe("POST /auth/mfa/verify", () => {
       expect(await decryptMfaToken(body.mfa_token, FLOW.secret)).toMatchObject({
         mfaToken: "new-raw-mfa-token",
         audience: API,
-        scope: "openid profile email offline_access read:data write:data"
+        scope: "read:data write:data"
       });
     });
 
@@ -1631,8 +1642,9 @@ describe("POST /auth/mfa/verify", () => {
     });
   });
 
-  // Differs from main: MFA-7 an ID token whose session_expiry has passed saves nothing (main saved it).
-  it("answers an error and saves nothing when the ID token's session_expiry has passed", async () => {
+  // As on main: a step-up keeps the session (origin "refresh", 9454de79), so an ID token whose
+  // session_expiry has passed is saved and answered 200.
+  it("saves the tokens when the ID token's session_expiry has passed", async () => {
     const { browser, mfaToken } = await start({
       verify: async () =>
         stepUpResponse(tenant, {
@@ -1644,8 +1656,8 @@ describe("POST /auth/mfa/verify", () => {
 
     const res = await verify(browser, mfaToken, { otp: "123456" });
 
-    expect(res.status).not.toBe(200);
-    expect(Object.keys(setCookies(res))).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(Object.keys(setCookies(res)).length).toBeGreaterThan(0);
   });
 
   it("answers only POST", async () => {
@@ -1718,8 +1730,8 @@ describe("client.mfa (the server API)", () => {
       expect(result.map((a) => a.oobChannel)).toEqual(["sms", "email"]);
     });
 
-    // Differs from main: MFA-4 the engine reads oob_channels; main read oob_channel (and phone number and dates).
-    it("does not carry oob_channel, the phone number or the dates of Auth0's answer", async () => {
+    // As on main: oob_channel, the phone number and the dates are carried (e9b87265, 677c4416).
+    it("carries oob_channel, the phone number and the dates of Auth0's answer", async () => {
       const { mfa_, mfaToken, endpoints } = await ready({
         refresh: () => mfaRequiredResponse({ requirements: undefined })
       });
@@ -1740,10 +1752,12 @@ describe("client.mfa (the server API)", () => {
 
       const [authenticator] = await mfa_.getAuthenticators({ mfaToken });
 
-      expect(authenticator.oobChannel).toBeUndefined();
-      expect(authenticator.phoneNumber).toBeUndefined();
-      expect(authenticator.createdAt).toBeUndefined();
-      expect(authenticator.lastAuthenticatedAt).toBeUndefined();
+      expect(authenticator.oobChannel).toBe("sms");
+      expect(authenticator.phoneNumber).toBe("+1***5678");
+      expect(authenticator.createdAt).toBe("2024-01-01T00:00:00.000Z");
+      expect(authenticator.lastAuthenticatedAt).toBe(
+        "2024-01-15T00:00:00.000Z"
+      );
     });
 
     it("rejects a token that is not valid, or expired, with the code of the error", async () => {

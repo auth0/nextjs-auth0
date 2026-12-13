@@ -599,7 +599,7 @@ describe("GET /auth/access-token", () => {
       expect(context).toMatchObject({
         mfaToken: "raw-mfa-token",
         audience: API1,
-        scope: `${LOGIN_SCOPE} read:messages`,
+        scope: "read:messages",
         mfaRequirements: { challenge: [{ type: "otp" }] }
       });
     });
@@ -615,7 +615,7 @@ describe("GET /auth/access-token", () => {
 
       const context = await decryptMfaToken(body.mfa_token, FLOW.secret);
       expect(context.audience).toBe("");
-      expect(context.scope).toBe(LOGIN_SCOPE);
+      expect(context.scope).toBe("");
     });
 
     it("marks the 403 as not cacheable", async () => {
@@ -1033,7 +1033,7 @@ describe("getAccessToken() in the App Router", () => {
         {
           mfaToken: "raw-mfa-token",
           audience: API1,
-          scope: `${LOGIN_SCOPE} read:x`
+          scope: "read:x"
         }
       );
       // The session is saved again as it was.
@@ -1107,13 +1107,17 @@ describe("getAccessToken() in the App Router", () => {
       expect(error.code).toBe("missing_refresh_token");
     });
 
-    it("serves a valid token with no refresh token even when refresh is true", async () => {
+    // Differs from main: D25 main serves the valid token. The branch passes `refresh` to the
+    // engine, which throws missing_refresh_token, and asks Auth0 for nothing.
+    it("throws missing_refresh_token when refresh is true and there is no refresh token", async () => {
       const browser = await signIn({ login: { refresh_token: undefined } });
       useAppRouterCookies(browser);
 
-      const result = await browser.client.getAccessToken({ refresh: true });
+      const error = await caught(
+        browser.client.getAccessToken({ refresh: true })
+      );
 
-      expect(result.token).toBe("access-token-1");
+      expect(error.code).toBe("missing_refresh_token");
       expect(tenant.tokenCalls).toHaveLength(1);
     });
 
@@ -2132,10 +2136,9 @@ describe("the call forms", () => {
 });
 
 describe("how the lookup follows what Auth0 granted", () => {
-  // Differs from main: AT-1 main caches on the scope that was asked, so the same call is served
-  // from the session; the branch caches on the scope Auth0 granted, so a call for a scope Auth0
-  // did not grant asks Auth0 again each time.
-  it("asks Auth0 again for a scope it did not grant", async () => {
+  // AT-1 the same call is served from the session when Auth0 did not grant the scope asked, as on
+  // main.
+  it("serves the same call from the session for a scope Auth0 did not grant", async () => {
     const browser = await signIn({
       refresh: (r) =>
         tokenBody({
@@ -2154,13 +2157,13 @@ describe("how the lookup follows what Auth0 granted", () => {
       scope: "read:messages"
     });
 
-    expect([first.token, second.token]).toEqual(["at-1", "at-2"]);
-    expect(refreshes()).toHaveLength(2);
+    expect([first.token, second.token]).toEqual(["at-1", "at-1"]);
+    expect(refreshes()).toHaveLength(1);
   });
 
-  // Differs from main: AT-2 an answer with no `scope` is stored with no scope, so the same call
-  // asks Auth0 again; main stores the scope that was asked and serves it.
-  it("asks Auth0 again when its answer has no scope", async () => {
+  // AT-2 an answer with no `scope` is stored with the scope that was asked, so the same call is
+  // served from the session, as on main.
+  it("serves the same call from the session when Auth0's answer has no scope", async () => {
     const browser = await signIn({
       refresh: (r) => tokenBody({ accessToken: `at-${r.count}` })
     });
@@ -2169,7 +2172,7 @@ describe("how the lookup follows what Auth0 granted", () => {
     await browser.client.getAccessToken({ audience: API1, scope: "read:x" });
     await browser.client.getAccessToken({ audience: API1, scope: "read:x" });
 
-    expect(refreshes()).toHaveLength(2);
+    expect(refreshes()).toHaveLength(1);
   });
 
   // Differs from main: AT-4 with no audience configured, main cannot find the token it stored
@@ -2185,33 +2188,34 @@ describe("how the lookup follows what Auth0 granted", () => {
     expect(refreshes()).toHaveLength(1);
   });
 
-  // Differs from main: AT-12 the login granted less than the client asks for (no
-  // `offline_access`, so no refresh token): main serves the login token while it is valid; the
-  // branch does not find it (its scope does not cover the configured one) and throws.
-  it("throws for a valid login token whose scope does not cover the configured scope when there is no refresh token", async () => {
+  // AT-12 the login granted less than the client asks for (no `offline_access`, so no refresh
+  // token): the login token is served while it is valid, as on main.
+  it("serves a valid login token whose scope does not cover the configured scope when there is no refresh token", async () => {
     const browser = await signIn({
       login: { scope: "openid profile email", refresh_token: undefined }
     });
     useAppRouterCookies(browser);
 
-    const error = await caught(browser.client.getAccessToken());
+    const result = await browser.client.getAccessToken();
 
-    expect(error.code).toBe("missing_refresh_token");
+    expect(result.token).toBe("access-token-1");
+    expect(refreshes()).toHaveLength(0);
   });
 
-  // Differs from main: AT-3 no audience configured and a login with its own audience
-  // (`/auth/login?audience=`): main serves the login token for `getAccessToken()`; the branch
-  // looks under the engine's own key for "no audience", finds nothing and asks Auth0 (once: the
-  // token it gets is then served).
-  it("asks Auth0 once for a call with no audience when the login token carries its own", async () => {
+  // AT-3 no audience configured and a login with its own audience (`/auth/login?audience=`): the
+  // login token is served for `getAccessToken()`, as on main.
+  it("serves the login token for a call with no audience when the login token carries its own", async () => {
     const browser = await signIn({ loginQuery: { audience: API2 } });
     useAppRouterCookies(browser);
 
     const first = await browser.client.getAccessToken();
     const second = await browser.client.getAccessToken();
 
-    expect([first.token, second.token]).toEqual(["at-1", "at-1"]);
-    expect(refreshes()).toHaveLength(1);
+    expect([first.token, second.token]).toEqual([
+      "access-token-1",
+      "access-token-1"
+    ]);
+    expect(refreshes()).toHaveLength(0);
   });
 
   // Differs from main: AT-7 two stored tokens cover one ask: main serves the one with the
@@ -2249,8 +2253,8 @@ describe("how the lookup follows what Auth0 granted", () => {
 
   // Differs from main: AT-10 a plain refresh when the client's configured audience differs from
   // the audience of the login token: main overwrites the login token (its audience becomes
-  // empty); the branch keeps the login token and adds an entry for the configured audience.
-  it("keeps the login token and adds a token for the configured audience on a plain refresh", async () => {
+  // empty); the branch overwrites it too but keeps the login audience on it.
+  it("overwrites the login token and keeps its audience on a plain refresh", async () => {
     const browser = await signIn({
       options: { authorizationParameters: { audience: API1 } },
       loginQuery: { audience: API2 }
@@ -2262,12 +2266,10 @@ describe("how the lookup follows what Auth0 granted", () => {
     const session = await sessionOf(browser);
     expect(result.token).toBe("at-1");
     expect(session.tokenSet).toMatchObject({
-      accessToken: "access-token-1",
+      accessToken: "at-1",
       audience: API2
     });
-    expect(session.accessTokens).toEqual([
-      expect.objectContaining({ accessToken: "at-1", audience: API1 })
-    ]);
+    expect(session.accessTokens ?? []).toEqual([]);
   });
 
   it("returns the configured audience for a token fetched without one", async () => {

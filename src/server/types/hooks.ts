@@ -4,9 +4,25 @@ import type { SdkError } from "../../errors/index.js";
 import type { CompleteConnectAccountResponse } from "../../types/connected-accounts.js";
 import type { RESPONSE_TYPES, SessionData } from "../../types/index.js";
 
+/**
+ * Called right before the session is persisted.
+ *
+ * `previousSession` is a snapshot of the session as it was stored before this
+ * update. It is provided when an existing session is updated, for example after
+ * a token refresh for another audience or an MFA step-up, and is `undefined`
+ * when a new session is created (login).
+ *
+ * On a refresh, `session.user` already holds the claims of the new ID token,
+ * with the claims it does not carry kept from the stored user. Popup logins
+ * merge the new claims into the existing user. Use `previousSession.user` to
+ * compare with, or to carry over values the new session should keep.
+ *
+ * @category Configuration
+ */
 export type BeforeSessionSavedHook = (
   session: SessionData,
-  idToken: string | null
+  idToken: string | null,
+  previousSession?: SessionData
 ) => Promise<SessionData>;
 
 export type OnCallbackContext = {
