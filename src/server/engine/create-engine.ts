@@ -338,12 +338,29 @@ function staticEngine(
 
 /**
  * Resolver function: one engine, built now. The engine calls our wrapper on every request.
+ *
+ * The resolver runs once per call: the SDK reads the session with the domain and the engine asks
+ * again for the same call, with the same `ctx`, so the answer is kept for that `ctx`. A `ctx` is
+ * built for each call, so a domain never reaches another request. A failure is not kept, and a
+ * call without a `ctx` is not cached.
  */
 function resolverEngine(
   resolver: DomainResolver,
   build: BuildEngine
 ): EngineAccess {
-  const currentDomain: CurrentDomain = (ctx) => resolveDomain(resolver, ctx);
+  const resolved = new WeakMap<CookieContext, Promise<NormalizedDomain>>();
+  const currentDomain: CurrentDomain = (ctx) => {
+    if (!ctx) {
+      return resolveDomain(resolver, ctx);
+    }
+    let pending = resolved.get(ctx);
+    if (!pending) {
+      pending = resolveDomain(resolver, ctx);
+      resolved.set(ctx, pending);
+      pending.catch(() => resolved.delete(ctx));
+    }
+    return pending;
+  };
   const engine = build(async (ctx) => (await currentDomain(ctx)).issuer);
   return { getEngine: async () => engine, currentDomain };
 }
