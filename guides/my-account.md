@@ -2,7 +2,7 @@
 
 Examples for calling the [Auth0 My Account API](https://auth0.com/docs/manage-users/my-account-api) from your Next.js application with the Auth0 Next.js SDK. This covers the built-in `/me` proxy, managing the user's profile, and integration with Auth0 UI Components.
 
-For how the proxy works in general (supported HTTP methods, CORS, token management, and security considerations), see [Proxy Handler for My Account and My Organization APIs](../EXAMPLES.md#proxy-handler-for-my-account-and-my-organization-apis).
+For how the proxy works in general (supported HTTP methods, CORS, token management, and security considerations), see [Proxy Handler for My Account and My Organization APIs](proxy-handler.md).
 
 [← Back to EXAMPLES.md](../EXAMPLES.md)
 

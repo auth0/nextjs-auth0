@@ -25,7 +25,7 @@ src/
 └── test/          # shared test helpers/fixtures (defaults, mocks, utils) — not published
 e2e/               # Playwright specs + e2e/test-app (live tenant)
 examples/          # runnable sample apps, one per feature (with-dpop, with-mfa, ...)
-guides/            # feature guides (mfa, passkeys, my-account, experiment-center)
+guides/            # feature guides linked from EXAMPLES.md and the README, one per optional feature (mfa, passkeys, dpop, mtls, ...)
 skills/            # agent skills shipped in the npm package (hub: skills/SKILL.md)
 docs/              # generated TypeDoc output (tracked)
 dist/              # build output (gitignored)
