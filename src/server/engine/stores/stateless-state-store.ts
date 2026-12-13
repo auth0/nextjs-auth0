@@ -13,6 +13,7 @@ import {
   deleteLegacyCookies,
   readLegacySession
 } from "../legacy/legacy-cookies.js";
+import type { SecretCheck } from "../secret-check.js";
 import { withChunkClearing, withChunkCookieNames } from "./chunk-cookies.js";
 import { decryptCurrent } from "./store-decrypt.js";
 
@@ -39,6 +40,10 @@ export interface NextStatelessStateStoreOptions extends SessionConfiguration {
    * Converts a session read from old-format cookies to the engine shape.
    */
   fromLegacySession: (session: SessionData) => StateData;
+  /**
+   * Throws for a missing or empty secret, run before a cookie is encrypted or decrypted.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -57,12 +62,14 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
   readonly #sessionName: string;
   readonly #deleteOptions: CookieSerializeOptions;
   readonly #fromLegacySession: (session: SessionData) => StateData;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     cookieHandler,
     sessionName,
     deleteOptions,
     fromLegacySession,
+    requireSecret,
     ...options
   }: NextStatelessStateStoreOptions) {
     super(options, withChunkCookieNames(cookieHandler, sessionName));
@@ -72,6 +79,7 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     this.#sessionName = sessionName;
     this.#deleteOptions = deleteOptions;
     this.#fromLegacySession = fromLegacySession;
+    this.#requireSecret = requireSecret;
   }
 
   override async get(
@@ -87,7 +95,8 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
       const legacySession = await readLegacySession(
         ctx.reqCookies,
         this.#sessionName,
-        this.#secret
+        this.#secret,
+        this.#requireSecret
       );
       return legacySession ? this.#fromLegacySession(legacySession) : undefined;
     } catch (e) {
@@ -125,6 +134,7 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     stateData: TData,
     expiration: number
   ) {
+    this.#requireSecret();
     const value = await super.encrypt(identifier, stateData, expiration);
 
     const sessionCookieBytes = new TextEncoder().encode(value).length;
@@ -154,6 +164,7 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
+    this.#requireSecret();
     return decryptCurrent(encryptedStateData, (value) =>
       super.decrypt<TData>(identifier, value)
     );

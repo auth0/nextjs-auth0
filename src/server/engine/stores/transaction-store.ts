@@ -12,6 +12,7 @@ import {
 import type { TransactionCookieOptions } from "../../types/transaction.js";
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
+import type { SecretCheck } from "../secret-check.js";
 import { decryptCurrent } from "./store-decrypt.js";
 
 // Maximum total byte size of all transaction cookies combined. When the projected total meets or
@@ -64,6 +65,11 @@ export interface NextTransactionStoreOptions {
    * from the base path, `domain` from `AUTH0_COOKIE_DOMAIN`).
    */
   cookieOptions?: TransactionCookieOptions;
+  /**
+   * Throws for a missing or empty secret, run before a transaction cookie is encrypted or
+   * decrypted.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -86,14 +92,17 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
   readonly #prefix: string;
   readonly #maxAge: number;
   readonly #deleteOptions: CookieSerializeOptions;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     secret,
     cookieHandler,
-    cookieOptions
+    cookieOptions,
+    requireSecret
   }: NextTransactionStoreOptions) {
     super({ secret });
 
+    this.#requireSecret = requireSecret;
     this.#cookieHandler = cookieHandler;
     this.#prefix = cookieOptions?.prefix ?? TRANSACTION_COOKIE_PREFIX;
     // `||`: a `maxAge` of 0 gives the default.
@@ -119,6 +128,7 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
       return;
     }
 
+    this.#requireSecret();
     const now = Math.floor(Date.now() / 1000);
     // The key is tied to the prefix, not to the full name, so a cookie reads under any
     // `__txn_*` name; the callback then compares its `state` with the URL's.
@@ -148,6 +158,7 @@ export class NextTransactionStore extends AbstractTransactionStore<CookieContext
       return undefined;
     }
 
+    this.#requireSecret();
     // Strip the `{ts}:` prefix; a bare value (no colon) is used as is.
     const colonIdx = cookieValue.indexOf(":");
     const jwe = colonIdx !== -1 ? cookieValue.slice(colonIdx + 1) : cookieValue;

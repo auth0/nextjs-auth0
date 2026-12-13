@@ -147,6 +147,12 @@ export function resolveReturnTo(
     return fallback;
   }
   const path = safe.pathname + safe.search + safe.hash;
+  // `/.//evil.example` normalizes to the path `//evil.example` on the app's origin, which a
+  // redirect built from the path alone (`new URL(returnTo, base)`) sends to another host. A
+  // backslash is read as a slash, so `/\evil.example` is the same case.
+  if (path.startsWith("//")) {
+    return fallback;
+  }
   if (new TextEncoder().encode(path).length <= MAX_TRANSACTION_FIELD_BYTES) {
     return path;
   }
