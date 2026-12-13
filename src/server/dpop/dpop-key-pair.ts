@@ -11,8 +11,8 @@ const loaded = new WeakMap<EngineConfig, Promise<DpopConfig>>();
 
 /**
  * The DPoP key pair for engine calls (`requestOptions.dpopKeyPair`), or `undefined` when DPoP is
- * off or could not be set up (bearer is used then, with the warnings nextjs prints). Loaded on
- * first use, as on nextjs, so the key code is only loaded when DPoP is on.
+ * off or could not be set up (bearer is used then, with a warning). Loaded on first use, so the
+ * key code is only loaded when DPoP is on.
  */
 export async function getDpopKeyPair(
   config: EngineConfig
@@ -21,8 +21,19 @@ export async function getDpopKeyPair(
 }
 
 /**
- * The key pair and nextjs's resolved DPoP options (`retry`, `clockSkew`, `clockTolerance`), from
- * the same single validation as {@link getDpopKeyPair}.
+ * The engine's `requestOptions` for a call: `{ dpopKeyPair }` with the key pair from
+ * {@link getDpopKeyPair}, or `undefined` when there is none.
+ */
+export async function getDpopRequestOptions(
+  config: EngineConfig
+): Promise<{ dpopKeyPair: DpopKeyPair } | undefined> {
+  const dpopKeyPair = await getDpopKeyPair(config);
+  return dpopKeyPair ? { dpopKeyPair } : undefined;
+}
+
+/**
+ * The key pair and the resolved DPoP options (`retry`, `clockSkew`, `clockTolerance`), from the
+ * same single validation as {@link getDpopKeyPair}.
  */
 export function getDpopConfig(config: EngineConfig): Promise<DpopConfig> {
   if (!config.options.useDPoP) {

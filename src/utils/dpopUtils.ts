@@ -99,10 +99,9 @@ export interface DpopConfigurationOptions {
 }
 
 /**
- * `clockSkew` and `clockTolerance` for the OAuth client, as nextjs applied them: the
- * `dpopOptions` values, and with `useDPoP` also the `AUTH0_DPOP_CLOCK_SKEW` and
- * `AUTH0_DPOP_CLOCK_TOLERANCE` environment variables. `undefined` when neither is set, so the
- * defaults (0 and 30 seconds) apply.
+ * `clockSkew` and `clockTolerance` for the OAuth client: the `dpopOptions` values, and with
+ * `useDPoP` also the `AUTH0_DPOP_CLOCK_SKEW` and `AUTH0_DPOP_CLOCK_TOLERANCE` environment
+ * variables. `undefined` when neither is set, so the defaults (0 and 30 seconds) apply.
  */
 export function resolveDpopClockOptions(options: DpopConfigurationOptions): {
   clockSkew?: number;

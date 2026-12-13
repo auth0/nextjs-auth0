@@ -7,7 +7,6 @@ import {
   PasskeyEnrollmentVerifyError,
   PasskeyGetTokenError,
   PasskeyRegisterError,
-  SdkError,
   type PasskeyGetTokenApiErrorResponse
 } from "../../errors/index.js";
 import type {
@@ -31,8 +30,13 @@ import {
   registerPasskey
 } from "../passkey/passkey-operations.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
+import {
+  mfaRequiredResponse,
+  otherErrorResponse,
+  serverError
+} from "../utils/route-responses.js";
 
-// Copied from the body when truthy, as on nextjs.
+// Copied from the body when truthy.
 const REGISTER_FIELDS = [
   "email",
   "username",
@@ -99,7 +103,7 @@ export async function handlePasskeyChallenge(
 }
 
 /**
- * Route: POST /auth/passkey/token, body `{ authSession, authResponse, connection?, organization? }`.
+ * Route: POST /auth/passkey/get-token, body `{ authSession, authResponse, connection?, organization? }`.
  * The engine saves the session; 200 with `{ success: true }`, the session cookie and no-cache
  * headers. MFA required: 403 with the sealed token. Other `PasskeyGetTokenError`s: 403, except
  * `discovery_error` and `unexpected_error` (500) and `too_many_requests` (429).
@@ -138,9 +142,7 @@ export async function handlePasskeyGetToken(
   } catch (e) {
     if (e instanceof MfaRequiredError) {
       // `#createMfaRequiredResponse` with no session: nothing to save.
-      const res = NextResponse.json(e.toJSON(), { status: 403 });
-      addCacheControlHeadersForSession(res);
-      return res;
+      return mfaRequiredResponse(e);
     }
     if (e instanceof PasskeyGetTokenError) {
       if (e.error === "discovery_error" || e.error === "unexpected_error") {
@@ -167,7 +169,7 @@ export async function handlePasskeyGetToken(
 }
 
 /**
- * Route: POST /auth/passkey/enrollment/challenge, body `{ connection?, userIdentityId? }`. Needs a
+ * Route: POST /auth/passkey/enrollment-challenge, body `{ connection?, userIdentityId? }`. Needs a
  * session; 200 with the challenge. A refreshed MyAccount token is saved.
  */
 export async function handlePasskeyEnrollmentChallenge(
@@ -197,7 +199,7 @@ export async function handlePasskeyEnrollmentChallenge(
 }
 
 /**
- * Route: POST /auth/passkey/enrollment/verify, body `{ authenticationMethodId, authSession,
+ * Route: POST /auth/passkey/enrollment-verify, body `{ authenticationMethodId, authSession,
  * authResponse }`. Needs a session; 200 with Auth0's body. A refreshed MyAccount token is saved.
  */
 export async function handlePasskeyEnrollmentVerify(
@@ -266,24 +268,6 @@ function enrollmentErrorResponse(
     return NextResponse.json(e.toJSON(), { status: 400 });
   }
   return otherErrorResponse(e);
-}
-
-// Any other SDK error 400 with its code; anything else (an app hook error included) 500.
-function otherErrorResponse(e: unknown): NextResponse {
-  if (e instanceof SdkError) {
-    return NextResponse.json(
-      { error: e.code, error_description: e.message },
-      { status: 400 }
-    );
-  }
-  return serverError();
-}
-
-function serverError(): NextResponse {
-  return NextResponse.json(
-    { error: "server_error", error_description: "Internal server error" },
-    { status: 500 }
-  );
 }
 
 function authResponseRequired(): NextResponse {

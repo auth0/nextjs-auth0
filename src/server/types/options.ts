@@ -179,16 +179,14 @@ export interface Auth0ClientOptions {
 
   /**
    * Time limit, in milliseconds, for each HTTP request the SDK makes to Auth0 and to the APIs reached
-   * through the Fetcher and the proxy. It applies to every individual request, not to a whole
-   * operation.
-   *
-   * When not set, the SDK adds no limit and the underlying libraries keep their own: `openid-client`
-   * applies 30 seconds to each request it makes, OIDC discovery and the token endpoint included (from
-   * version 6.8.8; before, only to discovery), and the logout token key fetch has 5 seconds. When set,
-   * it is the only limit.
+   * through the Fetcher and the proxy. It covers every request: OIDC discovery, the token endpoint,
+   * the logout token key fetch, the My Account API and the WebFinger lookup of
+   * `startEnterpriseLogin`. It applies to every individual request, not to a whole operation.
    *
    * Must be a positive integer, otherwise an `InvalidConfigurationError` is thrown. A value above
    * 2147483647 (about 24.8 days) is capped to it, so it means no practical limit.
+   *
+   * @default 30000 (30 seconds)
    */
   httpTimeout?: number;
 

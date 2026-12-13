@@ -11,19 +11,14 @@ import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
 import {
   deleteLegacyCookies,
-  isLegacyJwe,
   readLegacySession
 } from "../legacy/legacy-cookies.js";
-import {
-  clearChunks,
-  countWrittenChunks,
-  getClearUpTo,
-  withChunkCookieNames
-} from "./chunk-cookies.js";
+import { withChunkClearing, withChunkCookieNames } from "./chunk-cookies.js";
+import { decryptCurrent } from "./store-decrypt.js";
 
 // Encrypted session size above which we warn. A large session is the main remaining cause of
 // `431 Request Header Fields Too Large`: combined with transaction and application cookies the
-// total `Cookie` header can exceed typical 8 KB proxy limits. Same threshold as nextjs.
+// total `Cookie` header can exceed typical 8 KB proxy limits.
 const SESSION_COOKIE_SIZE_WARN_BYTES = 4096;
 
 // Under rolling sessions set() runs on almost every request, so warn once per process.
@@ -48,9 +43,10 @@ export interface NextStatelessStateStoreOptions extends SessionConfiguration {
 
 /**
  * The engine's stateless store, plus:
- * - writes the chunks under nextjs's names, `name__0`, `name__1`, ... (see `withChunkCookieNames`)
- * - on save and delete, clears the unused chunks and the unchunked `name` the way nextjs did
- * - on read, falls back to old v4 / v3 cookies (and `__FC_*` connection tokens) when the engine
+ * - writes the chunks as `name__0`, `name__1`, ... like the legacy cookie format (see
+ *   `withChunkCookieNames`)
+ * - on save and delete, clears the unused chunks and the unchunked `name`
+ * - on read, falls back to legacy cookies (and `__FC_*` connection tokens) when the engine
  *   finds no session
  * - on save and delete, deletes every other old-format cookie present in the request
  * - warns once per process when the session is large
@@ -108,12 +104,8 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     removeIfExists?: boolean,
     ctx?: CookieContext
   ): Promise<void> {
-    const clearUpTo = getClearUpTo(this.#sessionName, ctx);
-    await super.set(identifier, stateData, removeIfExists, ctx);
-    this.#clearChunks(
-      countWrittenChunks(this.#sessionName, ctx),
-      clearUpTo,
-      ctx
+    await this.#withChunkClearing("set", ctx, () =>
+      super.set(identifier, stateData, removeIfExists, ctx)
     );
     this.#deleteLegacyCookies(ctx);
   }
@@ -122,9 +114,9 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
     identifier: string,
     ctx?: CookieContext
   ): Promise<void> {
-    const clearUpTo = getClearUpTo(this.#sessionName, ctx);
-    await super.delete(identifier, ctx);
-    this.#clearChunks(0, clearUpTo, ctx);
+    await this.#withChunkClearing("delete", ctx, () =>
+      super.delete(identifier, ctx)
+    );
     this.#deleteLegacyCookies(ctx);
   }
 
@@ -154,36 +146,34 @@ export class NextStatelessStateStore extends StatelessStateStore<CookieContext> 
   }
 
   /**
-   * Treated as no session, as on nextjs, where the engine throws:
-   * - an expired cookie (`JWTExpired`): the browser can still send one when the cookie is
-   *   `transient` (no `Max-Age`)
-   * - an old-format JWE (no `kid`): a v4 session in `name__N`, which are also the engine's chunk
-   *   names here; `get` then falls back to the old-cookie reader
+   * An expired cookie or a legacy session JWE (no `kid`) is treated as no session, where the
+   * engine throws (see `decryptCurrent`). For a legacy JWE, `get` then falls back to the
+   * legacy-cookie reader.
    */
-  protected override async decrypt<TData>(
+  protected override decrypt<TData>(
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
-    if (isLegacyJwe(encryptedStateData)) {
-      return undefined;
-    }
-    try {
-      return await super.decrypt<TData>(identifier, encryptedStateData);
-    } catch (e: any) {
-      if (e?.code === "ERR_JWT_EXPIRED") {
-        return undefined;
-      }
-      throw e;
-    }
+    return decryptCurrent(encryptedStateData, (value) =>
+      super.decrypt<TData>(identifier, value)
+    );
   }
 
-  #clearChunks(from: number, clearUpTo: number, ctx?: CookieContext): void {
-    clearChunks(this.#cookieHandler, ctx, {
-      name: this.#sessionName,
-      from,
-      clearUpTo,
-      deleteOptions: this.#deleteOptions
-    });
+  #withChunkClearing(
+    operation: "set" | "delete",
+    ctx: CookieContext | undefined,
+    run: () => Promise<void>
+  ): Promise<void> {
+    return withChunkClearing(
+      this.#cookieHandler,
+      ctx,
+      {
+        name: this.#sessionName,
+        deleteOptions: this.#deleteOptions,
+        operation
+      },
+      run
+    );
   }
 
   #deleteLegacyCookies(ctx?: CookieContext): void {

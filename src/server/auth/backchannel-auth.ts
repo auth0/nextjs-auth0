@@ -12,7 +12,7 @@ import { DEFAULT_SCOPES } from "../../utils/constants.js";
 import { readContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 
-// Parameters of the authorize request that the caller cannot set, as on nextjs.
+// Parameters of the authorize request that the caller cannot set.
 const INTERNAL_AUTHORIZE_PARAMS = [
   "client_id",
   "redirect_uri",
@@ -27,10 +27,10 @@ const INTERNAL_AUTHORIZE_PARAMS = [
 
 /**
  * CIBA: the engine's auth client sends the request to Auth0 and polls until the user approves,
- * then the tokens are returned. Nothing is saved, as on nextjs. nextjs's checks and parameter
- * rules come first: the tenant supports CIBA, and internal or `null` parameters are not sent.
- * With a domain function the domain is resolved for this request (it reads `headers()`, as on
- * nextjs); with a static domain no request is needed.
+ * then the tokens are returned. Nothing is saved. The checks and parameter rules come first: the
+ * tenant supports CIBA, and internal or `null` parameters are not sent. With a domain function the
+ * domain is resolved for this request (it reads `headers()`); with a static domain no request is
+ * needed.
  */
 export async function backchannelAuthentication(
   setup: EngineSetup,
@@ -59,7 +59,7 @@ export async function backchannelAuthentication(
       params.set("scope", DEFAULT_SCOPES);
     }
     // The engine adds the configured parameters underneath; a key set to `undefined` is not sent,
-    // so the request has only what nextjs sent.
+    // so the request has only the parameters built here, not the configured ones.
     const authorizationParams = {
       ...Object.fromEntries(
         Object.keys(config.authorizationParameters).map((key) => [
@@ -70,7 +70,7 @@ export async function backchannelAuthentication(
       ...Object.fromEntries(params)
     };
 
-    // No DPoP, as on nextjs.
+    // No DPoP.
     const response = await authClient.backchannelAuthentication({
       bindingMessage: options.bindingMessage,
       loginHint: options.loginHint,

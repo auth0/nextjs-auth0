@@ -73,14 +73,14 @@ export async function decrypt<T>(
 
 /**
  * Derive a signing key from a given secret.
- * This method is used solely to migrate signed, legacy cookies to the new encrypted cookie format (v4+).
+ * This method is used solely to migrate signed, legacy cookies to the encrypted cookie format.
  */
 const signingSecret = (secret: string): Promise<Uint8Array> =>
   hkdf("sha256", secret, "", "JWS Cookie Signing", BYTE_LENGTH);
 
 /**
  * Verify a signed cookie. If the cookie is valid, the value is returned. Otherwise, undefined is returned.
- * This method is used solely to migrate signed, legacy cookies to the new encrypted cookie format (v4+).
+ * This method is used solely to migrate signed, legacy cookies to the encrypted cookie format.
  */
 export async function verifySigned(
   k: string,
@@ -108,22 +108,4 @@ export async function verifySigned(
   } catch (e) {
     return undefined;
   }
-}
-
-/**
- * Sign a cookie value using a secret.
- * This method is used solely to migrate signed, legacy cookies to the new encrypted cookie format (v4+).
- */
-export async function sign(
-  name: string,
-  value: string,
-  secret: string
-): Promise<string> {
-  const key = await signingSecret(secret);
-  const { signature } = await new jose.FlattenedSign(
-    new TextEncoder().encode(`${name}=${value}`)
-  )
-    .setProtectedHeader({ alg: "HS256", b64: false, crit: ["b64"] })
-    .sign(key);
-  return `${value}.${signature}`;
 }

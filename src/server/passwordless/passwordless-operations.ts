@@ -16,12 +16,11 @@ import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
 import { mergeAuthorizationParamsIntoSearchParams } from "../../utils/authorization-params-helpers.js";
 import { createRouteUrl } from "../../utils/pathUtils.js";
 import { createLoginHook } from "../auth/hooks.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import type { CookieContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 
-// The engine sets these on the magic link itself; the configured ones are dropped, as on
-// nextjs.
+// The engine sets these on the magic link itself; the configured ones and the caller's are dropped.
 const MAGIC_LINK_EXCLUDED_PARAMS = [
   "client_id",
   "redirect_uri",
@@ -31,6 +30,10 @@ const MAGIC_LINK_EXCLUDED_PARAMS = [
   "code_challenge",
   "code_challenge_method"
 ];
+
+// The SDK takes these from the configuration, as the login transaction stores them: a caller's
+// `authParams` cannot change them.
+const MAGIC_LINK_CONFIGURED_ONLY_PARAMS = ["scope", "audience"];
 
 /**
  * Sends a code (email or SMS) or a magic link. The engine sends the request; for a magic link it
@@ -46,7 +49,7 @@ export async function startPasswordless(
 ): Promise<void> {
   const { config } = setup;
   // Checked here, before anything is sent: the engine sends a code for any value that is not
-  // `link`. nextjs passed the value on and Auth0 refused it with `bad.send`.
+  // `link`.
   if (
     options.connection === "email" &&
     options.send !== "code" &&
@@ -86,7 +89,7 @@ export async function startPasswordless(
         authParams: Object.fromEntries(
           mergeAuthorizationParamsIntoSearchParams(
             config.authorizationParameters,
-            undefined,
+            callerAuthParams(options.authParams),
             MAGIC_LINK_EXCLUDED_PARAMS
           )
         ),
@@ -97,7 +100,24 @@ export async function startPasswordless(
   });
 }
 
-// `main` refuses every passwordless login whose response has no ID token, with this error.
+/**
+ * The caller's `authParams` for a magic link, without the parameters the SDK takes from the
+ * configuration. The reserved ones (`client_id`, `state`, ...) are dropped when merging.
+ */
+function callerAuthParams(
+  authParams: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  if (!authParams) {
+    return undefined;
+  }
+  return Object.fromEntries(
+    Object.entries(authParams).filter(
+      ([key]) => !MAGIC_LINK_CONFIGURED_ONLY_PARAMS.includes(key)
+    )
+  );
+}
+
+// A passwordless login whose response has no ID token is refused with this error.
 const noIdTokenError = () =>
   new PasswordlessVerifyError(
     "missing_id_token",
@@ -115,7 +135,7 @@ export async function verifyPasswordless(
   options: PasswordlessVerifyOptions
 ): Promise<void> {
   const { config } = setup;
-  const dpopKeyPair = await getDpopKeyPair(config);
+  const requestOptions = await getDpopRequestOptions(config);
   const hook = createLoginHook(setup, { missingIdToken: noIdTokenError });
   try {
     const engine = await setup.getEngine();
@@ -132,7 +152,7 @@ export async function verifyPasswordless(
             verificationCode: options.verificationCode
           },
       ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined,
+      requestOptions,
       { beforeSessionSaved: hook.beforeSessionSaved }
     );
   } catch (e) {
@@ -178,7 +198,7 @@ export async function loginWithDbOtp(
 ): Promise<void> {
   const { config } = setup;
   const audience = config.authorizationParameters.audience ?? undefined;
-  const dpopKeyPair = await getDpopKeyPair(config);
+  const requestOptions = await getDpopRequestOptions(config);
   const hook = createLoginHook(setup, { missingIdToken: noIdTokenError });
   try {
     const engine = await setup.getEngine();
@@ -190,7 +210,7 @@ export async function loginWithDbOtp(
         ...(audience && { audience })
       },
       ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined,
+      requestOptions,
       { beforeSessionSaved: hook.beforeSessionSaved }
     );
   } catch (e) {

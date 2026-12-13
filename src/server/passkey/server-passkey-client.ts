@@ -25,8 +25,8 @@ import {
 
 /**
  * Server-side passkey authentication API.
- * The engine sends the signup, login and token requests and saves the session; enrollment is
- * nextjs's MyAccount code.
+ * The engine sends the signup, login and token requests and saves the session; enrollment uses
+ * the MyAccount API directly.
  * Provides overload support for App Router and Pages Router.
  *
  * Authentication flow (signup / login):
@@ -155,7 +155,7 @@ export class ServerPasskeyClient implements PasskeyClient {
       options = arg1;
     }
 
-    // A write Next refuses (a Server Component) throws, as on nextjs: the credential is spent.
+    // A write Next.js refuses (a Server Component) throws: the credential is spent.
     await withCallContext(
       req,
       res,

@@ -1,6 +1,6 @@
 import { cookies, headers } from "next/headers.js";
 import { NextResponse, type NextRequest } from "next/server.js";
-import { RequestCookies, type ResponseCookies } from "@edge-runtime/cookies";
+import { RequestCookies, ResponseCookies } from "@edge-runtime/cookies";
 
 import type { ReadonlyRequestCookies } from "../../types/cookies.js";
 import type { PagesRouterRequest } from "../../types/index.js";
@@ -32,8 +32,8 @@ export interface CookieContext {
   writeFailed?: boolean;
   /**
    * When `true`, a session that cannot be read (a store that throws, a cookie the engine cannot
-   * decrypt) counts as no session. Set for the login callback, which nextjs never read the old
-   * session in: the login replaces it.
+   * decrypt) counts as no session. Set for the login callback, which does not read the old
+   * session: the login replaces it.
    */
   ignoreReadErrors?: boolean;
   /**
@@ -93,18 +93,39 @@ export async function readContext(
   }
 
   if (input) {
-    const headers = toHeadersFromIncomingMessage(input);
-    return {
-      ctx: {
-        reqCookies: new RequestCookies(headers),
-        headers,
-        url: toUrlFromPagesRouter(input)
-      }
-    };
+    return { ctx: pagesRouterReadContext(input) };
   }
 
   return {
     ctx: { reqCookies: await cookies(), headers: await headers() }
+  };
+}
+
+/**
+ * The context for a Pages Router call that writes: reads from the request, writes to `written`,
+ * whose `set-cookie` values the caller puts on the response (`setPagesRouterCookies` or
+ * `appendPagesRouterCookies`).
+ */
+export function pagesRouterContext(req: PagesRouterRequest): {
+  ctx: CookieContext;
+  written: Headers;
+} {
+  const written = new Headers();
+  return {
+    ctx: {
+      ...pagesRouterReadContext(req),
+      resCookies: new ResponseCookies(written)
+    },
+    written
+  };
+}
+
+function pagesRouterReadContext(req: PagesRouterRequest): CookieContext {
+  const headers = toHeadersFromIncomingMessage(req);
+  return {
+    reqCookies: new RequestCookies(headers),
+    headers,
+    url: toUrlFromPagesRouter(req)
   };
 }
 
@@ -128,9 +149,9 @@ export async function requestContext(
     ctx: {
       ...ctx,
       // With no request, the request cookies are the framework's live `cookies()` store. The engine
-      // also writes each cookie it sets to the request side, so later reads see it. As on nextjs,
-      // that must not reach the live store: a Server Component refuses the write and a Server
-      // Action would send a bare copy. A private copy takes it instead.
+      // also writes each cookie it sets to the request side, so later reads see it. That must not
+      // reach the live store: a Server Component refuses the write and a Server Action would send
+      // a bare copy. A private copy takes it instead.
       reqCookies: input ? ctx.reqCookies : copyOf(ctx.reqCookies),
       resCookies: scratch.cookies
     },
@@ -150,26 +171,39 @@ function copyOf(
 }
 
 /**
+ * Dev warning when a refreshed token set could not be saved to the cookies.
+ */
+export const TOKEN_SET_NOT_SAVED_WARNING =
+  "Failed to persist the updated token set. `getAccessToken()` was likely called from a Server Component which cannot set cookies.";
+
+/**
  * Copies the cookies written to `scratch` onto the framework's live `cookies()` store, for a call
  * with no request object. In a Server Action the `NextResponse` a function returns is not what
  * the browser gets (the app usually reads its `location` and calls `redirect()`), so a cookie that
- * is only on it is lost; the live store is sent. A Server Component refuses the write and the
- * rest is skipped: the response it returns carries the cookies, as on nextjs.
+ * is only on it is lost; the live store is sent. When Next.js refuses the write (middleware, a
+ * Server Component) the rest is skipped: the response returned carries the cookies.
+ *
+ * With `warnOnFailure`, a skipped write logs {@link TOKEN_SET_NOT_SAVED_WARNING} in development.
  */
-export async function copyToCookieStore(scratch: NextResponse): Promise<void> {
-  const store = (await cookies()) as unknown as ResponseCookies;
-  for (const cookie of scratch.cookies.getAll()) {
-    try {
+export async function copyToCookieStore(
+  scratch: NextResponse,
+  { warnOnFailure = false }: { warnOnFailure?: boolean } = {}
+): Promise<void> {
+  try {
+    const store = (await cookies()) as unknown as ResponseCookies;
+    for (const cookie of scratch.cookies.getAll()) {
       store.set(cookie);
-    } catch {
-      return;
+    }
+  } catch {
+    if (warnOnFailure && process.env.NODE_ENV === "development") {
+      console.warn(TOKEN_SET_NOT_SAVED_WARNING);
     }
   }
 }
 
 /**
  * The context for a call with no response object (Server Actions, Route Handlers): reads and
- * writes go to the same `cookies()` store. A write Next refuses (a Server Component) throws,
+ * writes go to the same `cookies()` store. A write Next.js refuses (a Server Component) throws,
  * unless `ignoreWriteErrors` is set.
  */
 export async function sharedJarContext({

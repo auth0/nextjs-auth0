@@ -3,34 +3,43 @@ import type { RequestCookie, RequestCookies } from "@edge-runtime/cookies";
 /** Read access shared by `RequestCookies` and the `cookies()` store from `next/headers`. */
 type ChunkSource = Pick<RequestCookies, "get" | "getAll">;
 
-const CHUNK_PREFIX = "__";
-const CHUNK_INDEX_REGEX = new RegExp(`${CHUNK_PREFIX}(\\d+)$`);
-const LEGACY_CHUNK_INDEX_REGEX = /\.(\d+)$/;
+// Current format `{name}__{index}`, legacy (v3) format `{name}.{index}`.
+export const CHUNK_SEPARATOR = "__";
+const LEGACY_CHUNK_SEPARATOR = ".";
 
 /**
- * Retrieves the index of a cookie based on its name.
- * Supports current format `{name}__{index}` and legacy format `{name}.{index}`.
- *
- * @param name - The name of the cookie.
- * @returns The index of the cookie. Returns undefined if no index is found.
+ * The cookie name of chunk `index` of `name`: `<name>__<index>`.
  */
-const getChunkedCookieIndex = (
+export function chunkCookieName(name: string, index: number): string {
+  return `${name}${CHUNK_SEPARATOR}${index}`;
+}
+
+/**
+ * The chunk index in a cookie named `<name><separator><index>`, or `undefined` when the cookie is
+ * not a chunk of `name`. The name is compared as plain text, so characters such as `.` in it match
+ * only themselves.
+ *
+ * - default: any digits, as the legacy cookie format matched its chunks (`name__01` is chunk 1)
+ * - `strict`: no leading zeros, as the engine matches its chunks (`getChunkIndex`)
+ */
+export function chunkIndexOf(
+  cookieName: string,
   name: string,
-  isLegacyCookie?: boolean
-): number | undefined => {
-  const match = isLegacyCookie
-    ? LEGACY_CHUNK_INDEX_REGEX.exec(name)
-    : CHUNK_INDEX_REGEX.exec(name);
-  if (!match) {
+  separator: string = CHUNK_SEPARATOR,
+  { strict = false }: { strict?: boolean } = {}
+): number | undefined {
+  const prefix = `${name}${separator}`;
+  if (!cookieName.startsWith(prefix)) {
     return undefined;
   }
-  return parseInt(match[1], 10);
-};
+  const index = cookieName.slice(prefix.length);
+  const pattern = strict ? /^(0|[1-9]\d*)$/ : /^\d+$/;
+  return pattern.test(index) ? Number(index) : undefined;
+}
 
 /**
- * Retrieves all cookies from the request that have names matching the exact
- * `{name}{CHUNK_PREFIX}{digits}` shape (or `{name}.{digits}` for the legacy
- * format). The regex is built once per name and cached.
+ * Retrieves all cookies from the request that are chunks of `name`: `{name}__{digits}`, or
+ * `{name}.{digits}` for the legacy format.
  *
  * @param reqCookies - The cookies from the request.
  * @param name - The base name of the cookies to retrieve.
@@ -41,32 +50,12 @@ export const getAllChunkedCookies = (
   name: string,
   isLegacyCookie?: boolean
 ): RequestCookie[] => {
-  const regex = isLegacyCookie
-    ? getLegacyChunkedCookieRegex(name)
-    : getChunkedCookieRegex(name);
-  return reqCookies.getAll().filter((cookie) => regex.test(cookie.name));
-};
-
-// Per-name regex caches, populated on first use. Prevents rebuilding the same
-// RegExp on every hot-path call. Names are bounded (session, legacy session,
-// __FC cookies), so unbounded growth is not a concern.
-const chunkedCookieRegexCache = new Map<string, RegExp>();
-const legacyChunkedCookieRegexCache = new Map<string, RegExp>();
-
-const getChunkedCookieRegex = (name: string): RegExp => {
-  const cached = chunkedCookieRegexCache.get(name);
-  if (cached) return cached;
-  const regex = new RegExp(`^${name}${CHUNK_PREFIX}\\d+$`);
-  chunkedCookieRegexCache.set(name, regex);
-  return regex;
-};
-
-const getLegacyChunkedCookieRegex = (name: string): RegExp => {
-  const cached = legacyChunkedCookieRegexCache.get(name);
-  if (cached) return cached;
-  const regex = new RegExp(`^${name}${LEGACY_CHUNK_INDEX_REGEX.source}$`);
-  legacyChunkedCookieRegexCache.set(name, regex);
-  return regex;
+  const separator = separatorOf(isLegacyCookie);
+  return reqCookies
+    .getAll()
+    .filter(
+      (cookie) => chunkIndexOf(cookie.name, name, separator) !== undefined
+    );
 };
 
 /**
@@ -90,14 +79,12 @@ export function getChunkedCookie(
     return cookie.value;
   }
 
+  const separator = separatorOf(isLegacyCookie);
+  const indexOf = (cookieName: string) =>
+    chunkIndexOf(cookieName, name, separator)!;
   const chunks = getAllChunkedCookies(reqCookies, name, isLegacyCookie).sort(
-    // Extract index from cookie name and sort numerically
-    (first, second) => {
-      return (
-        getChunkedCookieIndex(first.name, isLegacyCookie)! -
-        getChunkedCookieIndex(second.name, isLegacyCookie)!
-      );
-    }
+    // Sort numerically by the index in the cookie name
+    (first, second) => indexOf(first.name) - indexOf(second.name)
   );
 
   if (chunks.length === 0) {
@@ -105,10 +92,7 @@ export function getChunkedCookie(
   }
 
   // Validate sequence integrity - check for missing chunks
-  const highestIndex = getChunkedCookieIndex(
-    chunks[chunks.length - 1].name,
-    isLegacyCookie
-  )!;
+  const highestIndex = indexOf(chunks[chunks.length - 1].name);
   if (chunks.length !== highestIndex + 1) {
     console.warn(
       `Incomplete chunked cookie '${name}': Found ${chunks.length} chunks, expected ${highestIndex + 1}`
@@ -118,4 +102,8 @@ export function getChunkedCookie(
 
   // Combine all chunks
   return chunks.map((c) => c.value).join("");
+}
+
+function separatorOf(isLegacyCookie?: boolean): string {
+  return isLegacyCookie ? LEGACY_CHUNK_SEPARATOR : CHUNK_SEPARATOR;
 }

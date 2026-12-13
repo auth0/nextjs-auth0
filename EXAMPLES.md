@@ -308,7 +308,7 @@ The `returnTo` parameter can be appended to the login to specify where you would
 For example: `/auth/login?returnTo=/dashboard` would redirect the user to the `/dashboard` route after they have authenticated.
 
 > [!NOTE]  
-> The URL specified as `returnTo` parameters must be registered in your client's **Allowed Callback URLs**.
+> The `returnTo` value must be a path or a URL on your application's origin. Any other value is ignored and the user is redirected to `signInReturnToPath` (`/` by default).
 
 > [!IMPORTANT]  
 > `returnTo`, `scope`, and `audience` query parameters on `/auth/login` are stored inside the encrypted transaction cookie. Any single field longer than 2 KB is silently clamped back to its default value and a one-time warning is logged, to keep the transaction cookie under the browser and proxy header limits (~4 KB per cookie). Keep these values short. For `returnTo` specifically, the fallback is `signInReturnToPath` (the SDK-configured default post-login path).
@@ -597,7 +597,7 @@ export default auth0.withPageAuthRequired(
   { returnTo: "/profile" }
 );
 // returnTo is required for App Router — Server Components don't know their own URL.
-// For dynamic routes, pass a function: returnTo({ params }) { return `/profile/${params.id}`; }
+// For dynamic routes, pass a function: async returnTo({ params }) { return `/profile/${(await params)?.id}`; }
 ```
 
 ## Protecting a Client-Side Rendered (CSR) Page
@@ -660,12 +660,12 @@ Requests to `/api/protected` without a valid session cookie will fail with `401`
 
 ```js
 // app/api/protected/route.js
+import { NextResponse } from "next/server";
 import { auth0 } from "@/lib/auth0";
 
 export const GET = auth0.withApiAuthRequired(async function myApiRoute(req) {
-  const res = new NextResponse();
   const { user } = await auth0.getSession(req);
-  return NextResponse.json({ protected: "My Secret", id: user.sub }, res);
+  return NextResponse.json({ protected: "My Secret", id: user.sub });
 });
 ```
 
@@ -1260,15 +1260,15 @@ When calling `getAccessToken` with request and response objects (from `getServer
 ```typescript
 // pages/api/my-pages-api.ts
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getAccessToken, withApiAuthRequired } from "@auth0/nextjs-auth0";
+import { auth0 } from "@/lib/auth0";
 
-export default withApiAuthRequired(async function handler(
+export default auth0.withApiAuthRequired(async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
   try {
     // Force a refresh of the access token
-    const { token, expiresAt, scope } = await getAccessToken(req, res, {
+    const { token, expiresAt, scope } = await auth0.getAccessToken(req, res, {
       refresh: true
     });
 
@@ -1281,8 +1281,8 @@ export default withApiAuthRequired(async function handler(
 });
 ```
 
-By setting `{ refresh: true }`, you instruct the SDK to bypass the standard expiration check and request a new access token from the identity provider using the refresh token (if available and valid). The new token set (including the potentially updated access token, refresh token, and expiration time) will be saved back into the session automatically.
-This will in turn, update the `access_token`, `id_token` and `expires_at` fields of `tokenset` in the session.
+By setting `{ refresh: true }`, you instruct the SDK to bypass the standard expiration check and request a new access token from the identity provider using the refresh token. If the session has no refresh token, `getAccessToken()` throws `AccessTokenError` with code `missing_refresh_token`. The new token set (including the potentially updated access token, refresh token, and expiration time) will be saved back into the session automatically.
+This will in turn, update the `accessToken`, `idToken` and `expiresAt` fields of `tokenSet` in the session.
 
 > [!TIP]  
 > To refresh access tokens slightly before they expire across all `getAccessToken()` calls, set `tokenRefreshBuffer` on the `Auth0Client`:
@@ -1353,7 +1353,8 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Apply to protected routes only
+    // The SDK's routes, and the protected routes
+    "/auth/:path*",
     "/dashboard/:path*",
     "/api/:path*"
   ]
@@ -1417,10 +1418,10 @@ export const auth0 = new Auth0Client({
 
 - Each key in the `scope` object is an `audience` identifier
 - The corresponding value is the scope string for that audience
-- When calling `getAccessToken({ audience: "..." })`, the SDK automatically uses the configured scopes for that audience. When scopes are also passed in the method call, they are be merged with the default scopes for that audience.
+- When calling `getAccessToken({ audience: "..." })`, the SDK automatically uses the configured scopes for that audience. When scopes are also passed in the method call, they are merged with the default scopes for that audience.
 
 > [!NOTE]
-> When using scope as an object, and no entry for the default audience is provided, the SDK defaults to `DEFAULT_SCOPE` (only for the default audience). This is the default audience used during authentication and determines which scope from the map is used for the initial login.
+> When using scope as an object, and no entry for the default audience is provided, the SDK defaults to `openid profile email offline_access` (only for the default audience). This is the default audience used during authentication and determines which scope from the map is used for the initial login.
 
 #### Usage Example
 
@@ -1581,7 +1582,7 @@ This ensures that the token you send is guaranteed to be valid for at least the 
 > [!NOTE]
 > Logging out revokes the session's refresh token automatically — `auth0.middleware` / the `/auth/logout` route revokes before clearing the session. `revokeRefreshToken()` is for explicit revocation outside the logout flow, for example revoking a user's access without redirecting them.
 
-`revokeRefreshToken()` reads the refresh token from the current session and revokes it. The local session cookie is not cleared — call `handleLogout` for a full logout that also clears the session.
+`revokeRefreshToken()` reads the refresh token from the current session and revokes it. The local session cookie is not cleared. Redirect the user to the `/auth/logout` route for a full logout that also clears the session.
 
 **App Router (Server Actions, Route Handlers):**
 
@@ -2104,16 +2105,30 @@ export async function verifyOtp(authSession: string, otp: string) {
 }
 ```
 
-**Pages Router** — pass `req` and `res` to write the session cookie:
+**Pages Router**: wrap the request in a `NextRequest` and copy the session cookie from a `NextResponse`, as in the Pages Router sample of Passwordless Authentication:
 
 ```typescript
 // pages/api/passwordless-db-login.ts
 import type { NextApiRequest, NextApiResponse } from "next";
+import { NextRequest, NextResponse } from "next/server";
 import { auth0 } from "@/lib/auth0";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { authSession, otp } = req.body;
-  await auth0.passwordless.loginWithOtp(req, res, { authSession, otp });
+
+  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
+  const nextReq = new NextRequest(new URL(req.url!, `https://${host ?? "localhost"}`), {
+    method: req.method,
+    headers: req.headers as HeadersInit
+  });
+  const nextRes = new NextResponse();
+
+  await auth0.passwordless.loginWithOtp(nextReq, nextRes, { authSession, otp });
+
+  const cookies = nextRes.headers.getSetCookie();
+  if (cookies.length > 0) {
+    res.setHeader("Set-Cookie", cookies);
+  }
   res.status(200).json({ ok: true });
 }
 ```
@@ -2526,17 +2541,30 @@ export const GET = async (req: NextRequest) => {
 
 **Error handling:**
 
-Auth0 returns `login_required` when no active session exists. Handle gracefully:
+Auth0 returns `login_required` when no active session exists. The error comes back to `/auth/callback`, not from `startInteractiveLogin()`, which only builds the redirect to Auth0. Handle it in the [`onCallback`](#oncallback) hook, where the error is an `AuthorizationError` whose `cause.code` is `login_required`:
 
 ```typescript
-try {
-  return await auth0.startInteractiveLogin({
-    authorizationParameters: { prompt: 'none' }
-  });
-} catch (error) {
-  // Redirect to interactive login
-  return NextResponse.redirect('/auth/login');
-}
+import { NextResponse } from "next/server";
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+import type { AuthorizationError } from "@auth0/nextjs-auth0/errors";
+
+export const auth0 = new Auth0Client({
+  async onCallback(error, ctx, session) {
+    const appBaseUrl = ctx.appBaseUrl ?? process.env.APP_BASE_URL;
+
+    if (
+      error?.code === "authorization_error" &&
+      (error as AuthorizationError).cause?.code === "login_required"
+    ) {
+      // No active Auth0 session: start an interactive login
+      return NextResponse.redirect(new URL("/auth/login", appBaseUrl));
+    }
+    if (error) {
+      return NextResponse.redirect(new URL("/error", appBaseUrl));
+    }
+    return NextResponse.redirect(new URL(ctx.returnTo || "/", appBaseUrl));
+  }
+});
 ```
 
 ## DPoP (Demonstrating Proof-of-Possession)
@@ -2600,14 +2628,13 @@ export const auth0 = new Auth0Client({
 
 #### 3. Generate DPoP Keys Using the SDK
 
-For generating keys and exporting them to environment variables:
+For generating keys and exporting them to environment variables, create an extractable key pair (the key pair from `generateDpopKeyPair()` cannot be exported):
 
 ```typescript
-import { generateDpopKeyPair } from "@auth0/nextjs-auth0/server";
-import { exportPKCS8, exportSPKI } from "jose";
+import { exportPKCS8, exportSPKI, generateKeyPair } from "jose";
 
 // Generate new key pair and export for environment variables
-const keyPair = await generateDpopKeyPair();
+const keyPair = await generateKeyPair("ES256", { extractable: true });
 const publicKeyPem = await exportSPKI(keyPair.publicKey);
 const privateKeyPem = await exportPKCS8(keyPair.privateKey);
 
@@ -2642,15 +2669,9 @@ const fetcher = await auth0.createFetcher(req, {
 
 **Per-Fetcher Override**
 
-You can override the global DPoP setting for specific fetchers when needed:
+You can turn DPoP off for specific fetchers when it is enabled globally. A fetcher cannot turn DPoP on when the global setting is off: `useDPoP: true` on the fetcher is then ignored.
 
 ```typescript
-// Explicitly enable DPoP (when global setting is false)
-const dpopFetcher = await auth0.createFetcher(req, {
-  baseUrl: "https://secure-api.example.com",
-  useDPoP: true // Override global setting
-});
-
 // Explicitly disable DPoP (when global setting is true)
 const legacyFetcher = await auth0.createFetcher(req, {
   baseUrl: "https://legacy-api.example.com",
@@ -2660,11 +2681,10 @@ const legacyFetcher = await auth0.createFetcher(req, {
 
 **Fallback Behavior**
 
-The DPoP configuration follows this precedence order:
+A fetcher uses DPoP only when both of these hold:
 
-1. **Explicit fetcher option**: `options.useDPoP` (when specified)
-2. **Global Auth0Client setting**: `auth0.useDPoP` (when fetcher option not specified)
-3. **Default**: `false` (when neither is configured)
+1. **Global Auth0Client setting**: `useDPoP: true` on the `Auth0Client` (default `false`)
+2. **Fetcher option**: `options.useDPoP` is not `false` (when it is not specified, the global setting applies)
 
 This inheritance pattern aligns with auth0-spa-js behavior, providing consistent developer experience across Auth0 SDKs.
 
@@ -2736,7 +2756,8 @@ export const auth0 = new Auth0Client({
     // Clock skew: Adjust if your server clock is consistently ahead/behind (rare)
     clockSkew: 0,
 
-    // Retry configuration: Control behavior when DPoP nonce errors occur
+    // Retry configuration (deprecated, see the note below): the delay before the retry of a
+    // DPoP nonce error, used only by `createFetcher` and the proxy
     retry: {
       delay: 200, // Wait 200ms before retry (prevents server overload)
       jitter: true // Add randomness to prevent thundering herd effect
@@ -2759,10 +2780,13 @@ AUTH0_DPOP_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----..."
 AUTH0_DPOP_CLOCK_SKEW=0           # Default: 0 (no adjustment)
 AUTH0_DPOP_CLOCK_TOLERANCE=30     # Default: 30 seconds
 
-# === Optional: Retry Configuration ===
+# === Optional: Retry Configuration (deprecated, see the note below) ===
 AUTH0_RETRY_DELAY=100             # Default: 100ms delay before retry
 AUTH0_RETRY_JITTER=true           # Default: true (add randomness)
 ```
+
+> [!NOTE]
+> `dpopOptions.retry`, `AUTH0_RETRY_DELAY` and `AUTH0_RETRY_JITTER` are deprecated. Login, token refresh and the other requests the SDK makes to Auth0 retry a DPoP nonce error once, at once, without a delay. The delay applies only to `createFetcher` and the proxy, and will be removed in a future major version.
 
 ### Error Handling
 
@@ -2896,11 +2920,11 @@ const fetcher = await auth0.createFetcher(req, {
   baseUrl: "https://api.example.com",
   useDPoP: true,
   // Custom fetch implementation with logging and metrics
-  fetch: async (request) => {
-    console.log(`DPoP request to: ${request.url}`);
+  fetch: async (input, init) => {
+    console.log(`DPoP request to: ${String(input)}`);
 
     const startTime = Date.now();
-    const response = await fetch(request);
+    const response = await fetch(input, init);
     const duration = Date.now() - startTime;
 
     // Log response metrics
@@ -3022,7 +3046,7 @@ WARNING: Private and public keys do not form a valid key pair
 **Clock tolerance warnings:**
 
 ```
-WARNING: clockTolerance of 300s exceeds recommended maximum of 30s
+WARNING: clockTolerance of 600s exceeds recommended maximum of 300s
 ```
 
 **Solution**: Synchronize server clocks using NTP instead of increasing tolerance. High tolerance values weaken DPoP security.
@@ -3043,14 +3067,14 @@ Enable detailed logging to diagnose DPoP request issues:
 const fetcher = await auth0.createFetcher(req, {
   baseUrl: "https://api.example.com",
   useDPoP: true,
-  fetch: async (request) => {
+  fetch: async (input, init) => {
     // Log outgoing request details
     console.log(
       "DPoP Request Headers:",
-      Object.fromEntries(request.headers.entries())
+      Object.fromEntries(new Headers(init?.headers).entries())
     );
 
-    const response = await fetch(request);
+    const response = await fetch(input, init);
 
     // Log response details, especially for failures
     if (!response.ok) {
@@ -3273,19 +3297,10 @@ See [examples/with-mtls](https://github.com/auth0/nextjs-auth0/tree/main/example
 
 - Full Next.js App Router setup
 - Self-signed certificate generation
-- Local testing scripts
-- Comprehensive testing guide
 
 ### Testing
 
-The example includes a local test script to verify the mTLS setup works before connecting to Auth0:
-
-```bash
-cd examples/with-mtls
-node test-mtls.mjs
-```
-
-This spins up a local HTTPS server that requests a client certificate and validates that `undici` correctly attaches it during the TLS handshake.
+The example's README shows how to generate a self-signed client certificate with `openssl` and register it with Auth0 before running the app.
 
 ### Important Notes
 
@@ -3656,7 +3671,7 @@ The proxy handler supports all standard HTTP methods:
 - `PUT` - Replace resources
 - `PATCH` - Update resources
 - `DELETE` - Remove resources
-- `OPTIONS` - CORS preflight requests (handled without authentication)
+- `OPTIONS` - CORS preflight requests (forwarded without an access token; a session is still required)
 - `HEAD` - Retrieve headers only
 
 ### CORS Handling
@@ -3669,7 +3684,7 @@ CORS headers from the upstream API are forwarded to the client transparently.
 
 The proxy handler returns appropriate HTTP status codes:
 
-- `401 Unauthorized` - No active session, or the access token could not be obtained. For a missing, expired or revoked refresh token, the user must re-authenticate. The same status is also returned when the token refresh fails temporarily (for example if Auth0 discovery or the token endpoint is unreachable), in which case the session may still be valid and retrying the request later can succeed
+- `401 Unauthorized` - No active session, or the access token could not be obtained. For a missing, expired or revoked refresh token, the user must re-authenticate. The same status is also returned when the token refresh fails temporarily (for example if the token endpoint is unreachable), in which case the session may still be valid and retrying the request later can succeed. A failure of Auth0 discovery is not turned into a status: the `DiscoveryError` is thrown from the middleware
 - `4xx Client Error` - Forwarded from upstream API
 - `5xx Server Error` - Forwarded from upstream API or proxy internal error
 
@@ -3698,22 +3713,19 @@ The proxy handler implements secure forwarding:
 
 ### Debugging
 
-Enable debug logging to troubleshoot proxy requests:
+The SDK has no debug logging option. To see the requests the proxy sends upstream, pass a `customFetch` that logs them (it is also used for the SDK's requests to Auth0):
 
 ```ts
 export const auth0 = new Auth0Client({
   // ... other config
-  enableDebugLogs: true
+  customFetch: async (input, init) => {
+    console.log("Request:", init?.method ?? "GET", String(input));
+    const response = await fetch(input, init);
+    console.log("Response:", response.status);
+    return response;
+  }
 });
 ```
-
-This will log:
-
-- Request proxying flow
-- Token retrieval and refresh operations
-- DPoP proof generation
-- Session updates
-- Errors and warnings
 
 ## `<Auth0Provider />`
 
@@ -3868,7 +3880,7 @@ Rolling sessions **require** the authentication middleware to run on all request
 ```ts
 // ✅ CORRECT: Broad matcher enables rolling sessions
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)]
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"]
 };
 
 // ❌ INCORRECT: Narrow matcher breaks rolling sessions
@@ -3903,7 +3915,7 @@ AUTH0_COOKIE_DOMAIN='.example.com' # Set cookie for subdomains
 AUTH0_COOKIE_PATH='/app'          # Limit cookie to /app path
 AUTH0_COOKIE_TRANSIENT=true       # Make cookie transient (session-only)
 AUTH0_COOKIE_SECURE=true          # Recommended for production; enforced when appBaseUrl is omitted
-AUTH0_COOKIE_SAME_SITE='Lax'
+AUTH0_COOKIE_SAME_SITE='lax'
 ```
 
 The SDK will automatically pick up these values. Note that `httpOnly` is always set to `true` for security reasons and cannot be configured.
@@ -3923,7 +3935,7 @@ export const auth0 = new Auth0Client({
       transient: true,
       // httpOnly is always true and cannot be configured
       secure: process.env.NODE_ENV === "production",
-      sameSite: "Lax"
+      sameSite: "lax"
       // name: 'appSession', // Optional: custom cookie name, defaults to '__session'
     }
     // ... other session options like absoluteDuration ...
@@ -3937,9 +3949,9 @@ export const auth0 = new Auth0Client({
 - `domain` (String): Specifies the `Domain` attribute.
 - `path` (String): Specifies the `Path` attribute. Defaults to `/`.
 - `transient` (Boolean): If `true`, the `maxAge` attribute is omitted, making it a session cookie. Defaults to `false`.
-- `secure` (Boolean): Specifies the `Secure` attribute. Defaults to `false` (or `true` if `AUTH0_COOKIE_SECURE=true` is set, or when `appBaseUrl` is omitted in production).
-- `sameSite` ('Lax' | 'Strict' | 'None'): Specifies the `SameSite` attribute. Defaults to `Lax` (or the value of `AUTH0_COOKIE_SAME_SITE`).
-- `name` (String): The name of the session cookie. Defaults to `__session`.
+- `secure` (Boolean): Specifies the `Secure` attribute. Defaults to `false` (or `true` if `AUTH0_COOKIE_SECURE=true` is set, or when `appBaseUrl` is omitted in production). Always `true` when every configured `appBaseUrl` uses `https:`.
+- `sameSite` ('lax' | 'strict' | 'none'): Specifies the `SameSite` attribute. Defaults to `lax` (or the value of `AUTH0_COOKIE_SAME_SITE`).
+- `name` (String): The name of the session cookie. Defaults to `__session`. A stateless session is written to the cookies `<name>__0`, `<name>__1`, ... for a large session, so `__session__0` by default (code that checks for the cookie by name must use that); a stateful session is one cookie named `<name>` that holds the session ID.
 
 > [!INFO]
 > Options provided directly in `Auth0ClientOptions` take precedence over environment variables. The `httpOnly` attribute is always `true` regardless of configuration.
@@ -3959,7 +3971,7 @@ export const auth0 = new Auth0Client({
     maxAge: 1800, // 30 minutes (in seconds)
     // ... other options
   },
-}
+});
 ```
 
 Transaction cookies are used to maintain state during authentication flows. The SDK provides several configuration options to manage transaction cookie behavior and prevent cookie accumulation issues.
@@ -4081,7 +4093,7 @@ export const auth0 = new Auth0Client({
 
 By default, the user's sessions are stored in encrypted cookies. You may choose to persist the sessions in your data store of choice.
 
-To do this, you can provide a `SessionStore` implementation as an option when configuring the Auth0 client, like so:
+To do this, you can provide a `SessionDataStore` implementation (the type is exported from `@auth0/nextjs-auth0/types`) as an option when configuring the Auth0 client, like so:
 
 ```ts
 export const auth0 = new Auth0Client({
@@ -4177,7 +4189,7 @@ The connect endpoint (`/auth/connect` or your custom path) accepts the following
 
 - `connection`: (required) the name of the connection to use for linking the account
 - `returnTo`: (optional) the URL to redirect the user to after they have completed the connection flow.
-- `scopes`: (optional) defines the permissions that the client requests from the Identity Provider.. Can be specified as multiple values (e.g., `?scopes=openid&scopes=profile&scopes=email`) or using bracket notation (e.g., `?scopes[]=openid&scopes[]=profile&scopes[]=email`).
+- `scopes`: (optional) defines the permissions that the client requests from the Identity Provider. Can be specified as multiple values (e.g., `?scopes=openid&scopes=profile&scopes=email`).
 - Any additional parameters will be passed as the `authorizationParams` in the call to `/me/v1/connected-accounts/connect`.
 
 > [!IMPORTANT]  
@@ -4197,7 +4209,7 @@ export const auth0 = new Auth0Client({
 
     // `ctx` will contain the following properties when handling a connected account callback:
     // - `connectedAccount`: the connected account object (`CompleteConnectAccountResponse`) if the connection was successful
-    // - `responseType`: will be set to `connect_code` when handling a connected accounts callback (`RESPONSE_TYPES.ConnectCode`)
+    // - `responseType`: will be set to `connect_code` when handling a connected accounts callback (`RESPONSE_TYPES.CONNECT_CODE`)
     // - `returnTo`: the returnTo URL specified when calling the connect endpoint (if any)
 
     return NextResponse.redirect(
@@ -4387,10 +4399,10 @@ A `LogoutToken` object will be passed as the parameter to `deleteByLogoutToken` 
 
 For enterprise connections, the upstream identity provider can cap how long a user's session lives. When the connection is configured to honor it, Auth0 includes a `session_expiry` claim in the ID token, and the SDK enforces this ceiling automatically. Once it is reached, `getSession()` returns `null` and `useUser()` reflects the logged-out state.
 
-The error surfaced by `getAccessToken()` depends on the call path:
+The error surfaced by `getAccessToken()` is the same on both call paths:
 
-- **Browser client** (`getAccessToken()` from `@auth0/nextjs-auth0/client`) — calls `/auth/access-token` which hits `getTokenSet` directly. Throws `AccessTokenError` with code `session_expired`.
-- **Server / App Router** (`auth0.getAccessToken()`) — calls `getSession()` first. Since the ceiling clears the session, it throws `AccessTokenError` with code `missing_session`, identical to a logged-out user.
+- **Browser client** (`getAccessToken()` from `@auth0/nextjs-auth0/client`): calls `/auth/access-token`, which finds no session once the ceiling is reached and answers `401`. Throws `AccessTokenError` with code `missing_session`.
+- **Server / App Router** (`auth0.getAccessToken()`): reads the session first. Since the ceiling clears the session, it throws `AccessTokenError` with code `missing_session`, identical to a logged-out user.
 
 To enable this, add a Post-Login Action on your Auth0 tenant that sets the `session_expiry` claim (see [Auth0 Actions documentation](https://auth0.com/docs/customize/actions)). The value must be a **Unix timestamp in seconds** — a common mistake is using `Date.now()` (milliseconds) instead of `Math.floor(Date.now() / 1000)`.
 
@@ -4401,7 +4413,7 @@ To enable this, add a Post-Login Action on your Auth0 tenant that sets the `sess
 >
 > The ceiling is stamped at login and survives access-token refreshes. Refreshing a token does not extend the upstream session; the original `session_expiry` value is preserved unchanged across all token grants.
 
-On the **browser client path**, catch `session_expired` and redirect to re-authenticate:
+On the **browser client path**, catch `missing_session` and redirect to re-authenticate:
 
 ```ts
 import { getAccessToken } from "@auth0/nextjs-auth0/client";
@@ -4411,8 +4423,8 @@ try {
   const token = await getAccessToken();
   // use token...
 } catch (err: any) {
-  if (err?.code === AccessTokenErrorCode.SESSION_EXPIRED) {
-    // IdP session ceiling reached — the user must log in again
+  if (err?.code === AccessTokenErrorCode.MISSING_SESSION) {
+    // No active session: logged out or IdP session ceiling reached
     window.location.href = "/auth/login";
   }
   throw err;
@@ -4489,6 +4501,7 @@ By default, the following properties claims from the ID token are added to the `
 - `email`
 - `email_verified`
 - `org_id`
+- `act`
 - `urn:auth0:my_org_current_user_permissions` — effective `my_org:*` permissions for the authenticated user in their current organization. Present when Auth0's My Organization API is enabled. Useful for permission-based UI gating (see [Reading Organization Permissions](#reading-organization-permissions)).
 
 If you'd like to customize the `user` object to include additional custom claims from the ID token, you can use the `beforeSessionSaved` hook (see [beforeSessionSaved hook](#beforesessionsaved))
@@ -4650,7 +4663,7 @@ Auth0 itself still enforces origin validation through the **Allowed Callback URL
 Prefer the allow-list approach unless the full set of valid origins cannot be known in advance.
 
 > [!NOTE]
-> When relying on dynamic base URLs in production, the SDK enforces secure cookies. If you explicitly set `AUTH0_COOKIE_SECURE=false`, `session.cookie.secure=false`, or `transactionCookie.secure=false`, the SDK throws `InvalidConfigurationError`.
+> When `APP_BASE_URL` is omitted in production, the SDK enforces secure cookies: if you explicitly set `AUTH0_COOKIE_SECURE=false`, `session.cookie.secure=false`, `transactionCookie.secure=false` or `anonymousSession.cookie.secure=false`, the SDK throws `InvalidConfigurationError`. With an allow-list in which every URL uses `https:`, the cookies are always marked secure.
 
 ## Testing helpers
 
@@ -4743,7 +4756,7 @@ export const GET = async (req: NextRequest) => {
 ```
 
 > [!NOTE]  
-> The URLs specified as `returnTo` parameters must be registered in your client's **Allowed Callback URLs**.
+> The `returnTo` value must be a path or a URL on your application's origin. Any other value is ignored and the user is redirected to `signInReturnToPath` (`/` by default).
 
 ## Getting access tokens for connections
 
@@ -4772,7 +4785,7 @@ const token = await auth0.getAccessTokenForConnection({
 ```
 
 > [!NOTE]
-> If the underlying refresh-token exchange fails (for example, the upstream refresh token was revoked), the stale cached connection token for that account is cleared from the session before the error is thrown, so it is not left behind on subsequent requests.
+> If the underlying refresh-token exchange fails (for example, the upstream refresh token was revoked), the cached connection token for that account is cleared from the session before the error is thrown when it has already expired, so it is not left behind on subsequent requests.
 
 ### On the server (App Router)
 
@@ -4797,7 +4810,7 @@ export async function GET() {
     });
     // call external API with token...
   } catch (err) {
-    // err will be an instance of AccessTokenError if an access token could not be obtained
+    // err will be an instance of AccessTokenForConnectionError if an access token could not be obtained
   }
 
   return NextResponse.json({
@@ -4828,7 +4841,7 @@ export default async function handler(
       res
     );
   } catch (err) {
-    // err will be an instance of AccessTokenError if an access token could not be obtained
+    // err will be an instance of AccessTokenForConnectionError if an access token could not be obtained
   }
 
   res.status(200).json({ message: "Success!" });
@@ -4941,6 +4954,7 @@ Custom Token Exchange (CTE) allows you to exchange external tokens (from legacy 
 
 ```ts
 import { auth0 } from "@/lib/auth0";
+import { CustomTokenExchangeError } from "@auth0/nextjs-auth0/server";
 
 export async function exchangeExternalToken(legacyToken: string) {
   try {
@@ -5075,9 +5089,8 @@ When DPoP is enabled in your Auth0Client configuration, custom token exchange au
 ```ts
 const auth0 = new Auth0Client({
   // ... other config
-  dPoPOptions: {
-    enabled: true
-  }
+  useDPoP: true,
+  dpopKeyPair // or set AUTH0_DPOP_PUBLIC_KEY and AUTH0_DPOP_PRIVATE_KEY
 });
 
 // DPoP proof will be automatically included
@@ -5243,7 +5256,7 @@ if (actor) {
 
 - **Server-side only**: `requestSessionTransferToken` requires `client_secret` and can only be called server-side (confidential-client RWAs; SPAs/native are out of scope). Supported in both the App Router (Server Components, Server Actions, Route Handlers) and the Pages Router (`requestSessionTransferToken(req, res, options)`).
 - **One-shot, ~60 s**: The STT is opaque and must never be decoded, cached, or reused. Redeem it immediately.
-- **Branch on `issued_token_type`, not `token_type`**: The response carries `token_type: "N_A"` (informational). The SDK already validates that `issued_token_type === "urn:auth0:params:oauth:token-type:session_transfer_token"` before returning; if it doesn't match the exchange throws `EXCHANGE_FAILED`. Use `TOKEN_TYPES.SESSION_TRANSFER_TOKEN` in any downstream checks — never branch on `token_type`.
+- **Branch on `issued_token_type`, not `token_type`**: The response carries `token_type: "N_A"` (informational); the SDK returns it lowercased as `tokenType: "n_a"`. The SDK already validates that `issued_token_type === "urn:auth0:params:oauth:token-type:session_transfer_token"` before returning; if it doesn't match the exchange throws `EXCHANGE_FAILED`. Use `TOKEN_TYPES.SESSION_TRANSFER_TOKEN` in any downstream checks — never branch on `token_type`.
 - **Actor is mandatory and must be fresh**: The actor token (the agent's session ID token by default) must be an unexpired, asymmetrically-signed (RS256/PS256) JWT. If it is expired and a refresh token is present the SDK automatically refreshes it — the refreshed token set is persisted back to the agent's session, since refresh token rotation invalidates the old refresh token; otherwise it fails with `ACTOR_UNAVAILABLE`. If the refresh itself requires MFA step-up, an `MfaRequiredError` is thrown instead. Pass an explicit `actor` to use a non-session token and skip the refresh path entirely.
 - **Non-localhost callback**: STT redemption rejects `localhost` redirect URIs — use a real domain (or a tunnel) for the target callback.
 - **Same tenant**: Both agent and target app must be on the same Auth0 tenant.
@@ -5578,24 +5591,23 @@ SessionData.internal.mcd = {
 **Behavior:**
 
 - When reading a session (`getSession`, `getAccessToken`, middleware), the SDK resolves the current domain and compares it to `session.internal.mcd.domain`
-- If domains differ, the session is treated as **not found** (returns `null`) and a `SessionDomainMismatchError` is returned internally — the user must re-authenticate
+- If domains differ, `getSession()` and `getAccessToken()` throw `SessionDomainMismatchError` (the middleware's rolling update skips the session); the user must re-authenticate
 - If domain resolution itself fails, `DomainResolutionError` is thrown
 - In static mode, no domain check is performed (backward compatible)
-- **Pre-MCD sessions** (created before MCD support, without `internal.mcd` metadata) are automatically backfilled with the current domain and issuer on first access. This is a fail-open strategy: the session is accepted and tagged with the current domain. If the user later accesses the app on a different MCD domain, the backfilled session will be rejected due to domain mismatch
+- **Pre-MCD sessions** (created before MCD support, without `internal.mcd` metadata) take their domain from the `iss` claim of the session's ID token on first access, or the current domain when the session has no usable ID token. The session is accepted when that domain matches the current request and rejected with a domain mismatch otherwise
 
 This prevents a session created via `auth.brand1.com` from being used when the request resolves to `auth.brand2.com`, even if cookies are shared across subdomains.
 
 ### Error Handling
 
-MCD introduces three new error classes, all extending `SdkError`:
+MCD introduces four new error classes, all extending `SdkError`:
 
 ```ts
 import {
   DomainResolutionError,
   DomainValidationError,
   IssuerValidationError,
-  SessionDomainMismatchError,
-  McdBackchannelLogoutError
+  SessionDomainMismatchError
 } from "@auth0/nextjs-auth0/server";
 ```
 
@@ -5603,9 +5615,8 @@ import {
 |-------|------|-------------|
 | `DomainResolutionError` | `domain_resolution_error` | Resolver throws or returns empty string |
 | `DomainValidationError` | `domain_validation_error` | Resolved domain is not a valid hostname (IP, localhost, IPv6, has path/port) |
-| `IssuerValidationError` | `issuer_validation_error` | ID token `iss` claim doesn't match the expected issuer during callback |
+| `IssuerValidationError` | `issuer_validation_error` | Exported but not thrown. A callback whose issuer does not match the login's domain fails with `AuthorizationError` or `AuthorizationCodeGrantError` (see below) |
 | `SessionDomainMismatchError` | `session_domain_mismatch` | Session was created for a different MCD domain than the current request resolves to |
-| `McdBackchannelLogoutError` | `backchannel_logout_error` | Backchannel logout request fails in MCD context (e.g., domain resolution fails during logout) |
 
 **Handling resolver errors:**
 
@@ -5657,24 +5668,9 @@ export default async function Page() {
 | **`beforeSessionSaved` idempotency** | The `beforeSessionSaved` hook runs again when the popup token is merged into the existing session. Ensure your hook is idempotent when using popup flows. |
 | **Session cookie size** | Each cached MRRT token increases session cookie size. For applications with many audiences, consider using a [database session store](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#database-sessions). |
 
-**Handling issuer validation errors:**
+**Handling issuer errors at the callback:**
 
-`IssuerValidationError` is thrown during the authentication callback when the ID token's issuer doesn't match the transaction's expected issuer. This indicates a potential cross-domain token confusion attack or misconfiguration.
-
-```ts
-export const auth0 = new Auth0Client({
-  domain: myResolver,
-  onCallback: async (error, context, session) => {
-    if (error instanceof IssuerValidationError) {
-      console.error(
-        `Issuer mismatch: expected ${error.expectedIssuer}, got ${error.actualIssuer}`
-      );
-      return new NextResponse("Authentication failed", { status: 403 });
-    }
-    // Handle other errors...
-  }
-});
-```
+A callback whose issuer does not match the domain the login was started on fails before a session is created, and the error reaches `onCallback`: a wrong `iss` parameter in the callback URL gives `AuthorizationError` (code `authorization_error`), and an ID token whose `iss` claim does not match gives `AuthorizationCodeGrantError` (code `authorization_code_grant_error`). This indicates a potential cross-domain token confusion attack or misconfiguration.
 
 ### Security Considerations
 
@@ -5789,9 +5785,9 @@ The SDK rejects domains that are:
 
 #### Issuer Validation
 
-During the authentication callback, the SDK performs dual-layer issuer validation:
-1. Uses the transaction's `originDomain` for OIDC discovery (not the currently resolved domain)
-2. Explicitly compares the ID token `iss` claim against the stored `originIssuer`
+During the authentication callback, the SDK validates the issuer against the domain the login was started on:
+1. Uses the domain stored in the transaction cookie at login for OIDC discovery and the code exchange (not the currently resolved domain)
+2. Compares the `iss` parameter of the callback, when present, with that domain, and validates the ID token `iss` claim against that domain's issuer
 
 This prevents cross-domain token confusion where an attacker redirects the callback to a different domain.
 
@@ -5800,7 +5796,7 @@ This prevents cross-domain token confusion where an attacker redirects the callb
 MCD is fully backward compatible:
 
 - **Existing apps**: No changes required. `domain: "string"` and `AUTH0_DOMAIN` env var work as before
-- **Pre-MCD sessions**: Sessions without `internal.mcd` metadata continue to work in static mode. In resolver mode, pre-MCD sessions are rejected (fail-closed) to prevent domain confusion
+- **Pre-MCD sessions**: Sessions without `internal.mcd` metadata continue to work in static mode. In resolver mode, a pre-MCD session is accepted only when the issuer of its ID token matches the domain of the request (see [Session Domain Isolation](#session-domain-isolation))
 - **In-flight transactions**: Transaction cookies without `originDomain`/`originIssuer` are handled gracefully during SDK upgrades. The extra issuer validation is skipped for legacy transactions
 - **Type safety**: `domain` accepts `string | DomainResolver` — existing string configurations are unchanged
 
@@ -5811,10 +5807,10 @@ MCD is fully backward compatible:
 | Symptom | Cause | Solution |
 |---------|-------|----------|
 | `DomainResolutionError` on every request | Resolver throws or returns empty | Check resolver logic and available headers |
-| Session returns `null` unexpectedly | Domain mismatch between login and current request | Verify resolver returns the same domain for login and subsequent requests |
-| `IssuerValidationError` during callback | Token issued by different domain than expected | Ensure the resolver is deterministic for the same user/session |
+| `SessionDomainMismatchError` from `getSession()` | Domain mismatch between login and current request | Verify resolver returns the same domain for login and subsequent requests |
+| `AuthorizationError` or `AuthorizationCodeGrantError` in `onCallback` | Callback `iss` or ID token issued by a different domain than the one the login started on | Ensure the resolver is deterministic for the same user/session |
 | `DomainValidationError` | Resolver returned an IP, localhost, or invalid hostname | Return a valid FQDN from the resolver |
-| Pre-MCD sessions rejected | Upgrading to resolver mode with existing sessions | Users need to re-authenticate. Sessions created in static mode lack domain metadata |
+| Pre-MCD sessions rejected | Upgrading to resolver mode with existing sessions whose ID token was issued by another domain than the one the resolver returns | Users need to re-authenticate on that domain |
 
 **Inspecting session domain metadata:**
 
@@ -5838,7 +5834,7 @@ Set `enterpriseConnect: true` to put the SDK into this mode.
 
 1. The user enters their email on your login page.
 2. Your app calls `startEnterpriseLogin({ email })`. It runs domain discovery internally.
-3. If the domain is federated, the SDK redirects to `/auth/login` with the email as `login_hint`. Auth0's Home Realm Discovery resolves the connection and organization from the domain — no database lookup needed.
+3. If the domain is federated, the SDK returns a redirect to Auth0 with the email as `login_hint`. Auth0's Home Realm Discovery resolves the connection and organization from the domain — no database lookup needed.
 4. Auth0 federates to the enterprise IdP, validates the assertion, and redirects back to `/auth/callback`.
 5. `onCallback` fires with the ID token claims — your app writes its own session and returns a `NextResponse`.
 6. Auth0 never writes a session cookie. `getSession()` is unavailable in this mode.
@@ -5928,7 +5924,7 @@ The access token issued in EC mode expires (Auth0 default: 24 hours) and cannot 
 
 `startEnterpriseLogin` is the single login entry point. It runs domain discovery and, for a federated domain, redirects to Auth0 with the email as `login_hint`. For a non-federated domain it hands control back so you route to your own login.
 
-Call `startEnterpriseLogin` from a **Route Handler**, not a Server Action. The redirect it returns carries the transaction (`__txn_*`) cookie that must survive to `/auth/callback`, and only a Route Handler returns that `NextResponse` to the browser. A Server Action does not, so the transaction cookie would be lost.
+Call `startEnterpriseLogin` from a **Route Handler** or a Server Action. The transaction (`__txn_*`) cookie must survive to `/auth/callback`. In a Route Handler it travels on the `NextResponse` that `startEnterpriseLogin` returns, so copy its cookies onto the response you send, as below. In a Server Action the SDK also sets it through `cookies()` from `next/headers`, so call `redirect(res.headers.get("location")!)` from `next/navigation`.
 
 ```ts
 // app/api/login/route.ts
@@ -6033,7 +6029,7 @@ For SAML IdPs, ensure the IdP application has `logout.callback` configured in th
 
 The following throw `EnterpriseConnectError` (a subclass of `InvalidConfigurationError`, code `enterprise_connect_not_supported`) in EC mode because they require an Auth0-managed session or refresh token that EC does not create:
 
-`getSession`, `getAccessToken`, `getAccessTokenForConnection`, `revokeRefreshToken`, `requestSessionTransferToken`, `updateSession`, `connectAccount`, `createFetcher`, `buildSessionTransferRedirect`, `getTokenByBackchannelAuth`, `withPageAuthRequired`, `withApiAuthRequired`, `passwordless`, `passkey`, `mfa`
+`getSession`, `getAnonymousSession`, `createAnonymousSession`, `getAccessToken`, `getAccessTokenForConnection`, `revokeRefreshToken`, `requestSessionTransferToken`, `updateSession`, `connectAccount`, `getConnectedAccounts`, `disconnectAccount`, `createFetcher`, `buildSessionTransferRedirect`, `getTokenByBackchannelAuth`, `withPageAuthRequired`, `withApiAuthRequired`, `passwordless`, `passkey`, `mfa`
 
 Use your own session guard (e.g. `getAppSession()` from your app's session store) in place of `withPageAuthRequired` and `withApiAuthRequired`.
 

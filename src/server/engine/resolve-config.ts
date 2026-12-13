@@ -11,8 +11,11 @@ import type {
 } from "../../types/index.js";
 import type { DomainResolver } from "../../types/mcd.js";
 import {
+  DEFAULT_HTTP_TIMEOUT_MS,
   DEFAULT_MFA_CONTEXT_TTL_SECONDS,
-  DEFAULT_SCOPES
+  DEFAULT_SCOPES,
+  DEFAULT_TRANSACTION_MAX_AGE,
+  TRANSACTION_COOKIE_PREFIX
 } from "../../utils/constants.js";
 import {
   ensureDefaultScope,
@@ -32,11 +35,16 @@ const VALID_LOGOUT_STRATEGIES: readonly LogoutStrategy[] = [
 ];
 
 /**
- * Options resolved once at construction, as nextjs does. Later steps read these instead of the raw
- * options, so env var fallbacks and defaults live in one place.
+ * Options resolved once at construction. Later steps read these instead of the raw options, so
+ * env var fallbacks and defaults live in one place.
  */
 export interface EngineConfig {
   options: Auth0ClientOptions;
+  /**
+   * The time limit for each HTTP request, in milliseconds: `options.httpTimeout`, else
+   * `DEFAULT_HTTP_TIMEOUT_MS`.
+   */
+  httpTimeout: number;
   domain?: string | DomainResolver;
   clientId: string;
   clientSecret?: string;
@@ -71,13 +79,12 @@ export interface EngineConfig {
 }
 
 /**
- * Reads options and env vars exactly as nextjs does (`client.ts`, `auth-client.ts` constructors),
- * in the same order, with the same warnings and errors.
+ * Reads options and env vars in a fixed order, with their warnings and errors.
  */
 export function resolveConfig(options: Auth0ClientOptions): EngineConfig {
   const domain = options.domain ?? process.env.AUTH0_DOMAIN;
-  // A domain that is neither a string nor a resolver (plain JavaScript callers) is refused as
-  // nextjs does, not left to fail later with a `TypeError`.
+  // A domain that is neither a string nor a resolver (plain JavaScript callers) is refused here,
+  // not left to fail later with a `TypeError`.
   if (domain && typeof domain !== "string" && typeof domain !== "function") {
     throw new InvalidConfigurationError(
       "You must provide either a domain string or a DomainResolver function."
@@ -128,6 +135,7 @@ export function resolveConfig(options: Auth0ClientOptions): EngineConfig {
     sessionCookie: cookies.session,
     transactionCookie: cookies.transaction,
     anonymousSession: cookies.anonymousSession,
+    httpTimeout: options.httpTimeout ?? DEFAULT_HTTP_TIMEOUT_MS,
     enableParallelTransactions: options.enableParallelTransactions ?? true,
     useMtls,
     mfaTokenTtl,
@@ -186,8 +194,8 @@ function warnMissingRequiredOptions(
 }
 
 /**
- * The key pair itself is loaded lazily on first use, as on nextjs, so the crypto code is only
- * bundled when DPoP is on.
+ * The key pair itself is loaded lazily on first use, so the crypto code is only bundled when DPoP
+ * is on.
  */
 function warnDpopWithoutKeyPair(options: Auth0ClientOptions) {
   if (!options.useDPoP || options.dpopKeyPair) {
@@ -219,7 +227,7 @@ function warnDpopRetryDeprecated(options: Auth0ClientOptions) {
     return;
   }
   console.warn(
-    "[auth0-nextjs] dpopOptions.retry (AUTH0_RETRY_DELAY, AUTH0_RETRY_JITTER) is deprecated. " +
+    "[nextjs-auth0] dpopOptions.retry (AUTH0_RETRY_DELAY, AUTH0_RETRY_JITTER) is deprecated. " +
       "Login, token refresh and the other requests to Auth0 retry a DPoP nonce error at once, " +
       "without the delay. It still applies to createFetcher and the proxy, and will be removed " +
       "in a future major version."
@@ -272,7 +280,7 @@ function assertTokenRefreshBuffer(value: unknown) {
  * engine's `isValidHttpTimeout`) and its message, raised as our error. Checked here as well because
  * the engine is built lazily when there is no domain at construction, and the SDK's own requests
  * (Fetcher, proxy, My Account) never reach the engine's check. `null` from an untyped caller counts
- * as not set, as `??` did on nextjs.
+ * as not set.
  */
 function assertHttpTimeout(value: unknown) {
   if (value != null && !isValidHttpTimeout(value)) {
@@ -341,11 +349,11 @@ function resolveCookies(options: Auth0ClientOptions): ResolvedCookies {
       domain: sessionOptions?.domain ?? process.env.AUTH0_COOKIE_DOMAIN
     },
     transaction: {
-      prefix: transactionOptions?.prefix || "__txn_",
+      prefix: transactionOptions?.prefix || TRANSACTION_COOKIE_PREFIX,
       secure: transactionSecure ?? false,
       sameSite: transactionOptions?.sameSite ?? "lax",
       path: transactionOptions?.path ?? basePath ?? "/",
-      maxAge: transactionOptions?.maxAge ?? 3600,
+      maxAge: transactionOptions?.maxAge ?? DEFAULT_TRANSACTION_MAX_AGE,
       domain: transactionOptions?.domain ?? process.env.AUTH0_COOKIE_DOMAIN
     },
     anonymousSession,
@@ -358,7 +366,7 @@ function resolveCookies(options: Auth0ClientOptions): ResolvedCookies {
 }
 
 /**
- * When cookies are forced to `secure`, as on nextjs:
+ * When cookies are forced to `secure`:
  * - every `appBaseUrl` is https: forced on;
  * - no `appBaseUrl` in production (the request host is used at runtime): forced on, and a cookie
  *   explicitly marked insecure throws;
@@ -426,7 +434,7 @@ function warnInsecureRequestsInProduction(options: Auth0ClientOptions) {
 }
 
 /**
- * The resolved scope is written back into the caller's `authorizationParameters`, as on nextjs.
+ * The resolved scope is written back into the caller's `authorizationParameters`.
  * `loginScope` is the scope for the configured audience, which must include `openid`.
  */
 function resolveScope(options: Auth0ClientOptions) {
@@ -466,12 +474,12 @@ function assertAppBaseUrls(appBaseUrl: string | string[] | undefined) {
 }
 
 /**
- * Defaults, then the `NEXT_PUBLIC_*_ROUTE` env vars, then `options.routes` spread last, as on nextjs
- * (an explicit `undefined` in `options.routes` overrides a default).
+ * Defaults, then the `NEXT_PUBLIC_*_ROUTE` env vars, then `options.routes` spread last (an explicit
+ * `undefined` in `options.routes` overrides a default).
  */
 function resolveRoutes(options: Auth0ClientOptions): Routes {
   // Each read must stay a literal `process.env.NEXT_PUBLIC_X`: Next.js replaces `NEXT_PUBLIC_*` values at
-  // build time only in that form, as nextjs relies on. Do not read them through an alias.
+  // build time only in that form. Do not read them through an alias.
   return {
     login: process.env.NEXT_PUBLIC_LOGIN_ROUTE || "/auth/login",
     logout: "/auth/logout",
@@ -546,7 +554,7 @@ function resolveLogoutStrategy(
 }
 
 /**
- * Today's mTLS checks. The engine's own check never fires, because it always gets our `fetch`.
+ * The mTLS checks. The engine's own check never fires, because it always gets our `fetch`.
  */
 function assertMtls(
   options: Auth0ClientOptions,
@@ -568,10 +576,9 @@ function assertMtls(
   if (!options.customFetch) {
     throw new MtlsError(
       MtlsErrorCode.MTLS_REQUIRES_CUSTOM_FETCH,
-      "useMtls requires the customFetch option (Auth0Client) or the fetch option (AuthClient) " +
-        "to be set with a TLS-aware implementation (e.g. Node.js undici with a client certificate). " +
+      "useMtls requires the customFetch option to be set with a TLS-aware implementation (e.g. Node.js undici with a client certificate). " +
         "The standard fetch global has no client certificate API. " +
-        "See https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#mtls for setup instructions."
+        "See https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#mtls-mutual-tls-client-authentication for setup instructions."
     );
   }
   if (clientSecret || clientAssertionSigningKey) {

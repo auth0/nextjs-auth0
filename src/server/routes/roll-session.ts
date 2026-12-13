@@ -39,15 +39,15 @@ export async function rollSession(
 
 /**
  * Rolling on (default `true`) and `beforeSessionRolled` allowing it. A hook that throws rolls the
- * session, as on nextjs.
+ * session.
  */
 async function shouldRollSession(
   req: NextRequest,
   setup: EngineSetup
 ): Promise<boolean> {
   const session = setup.config.options.session;
-  // Default only when the option is `undefined`, as nextjs and the engine's store do: a `null` from
-  // an untyped caller turns rolling off.
+  // Default only when the option is `undefined`, as the engine's store does: a `null` from an
+  // untyped caller turns rolling off.
   const rolling =
     session?.rolling === undefined ? true : Boolean(session.rolling);
   if (!rolling) {

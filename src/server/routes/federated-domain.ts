@@ -38,7 +38,8 @@ export async function handleFederatedDomain(
     middlewareContext(req, NextResponse.next())
   );
   const isFederated = await isFederatedDomain(domain, emailDomain, {
-    customFetch: setup.fetch
+    customFetch: setup.fetch,
+    timeoutMs: setup.config.httpTimeout
   });
 
   return NextResponse.json({ isFederated });

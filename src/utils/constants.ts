@@ -105,3 +105,31 @@ export const AUTO_CLOSE_DELAY = 2000;
  * Interval for polling `popup.closed` state (milliseconds).
  */
 export const POLL_INTERVAL = 500;
+
+/**
+ * Default time limit for each HTTP request the SDK makes, in milliseconds (30 seconds).
+ * Used when `httpTimeout` is not set.
+ */
+export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+
+/**
+ * The message of the errors for a call that needs a signed-in user when there is no session.
+ */
+export const MISSING_SESSION_MESSAGE =
+  "The user does not have an active session.";
+
+/**
+ * Default name prefix of the transaction cookie (`__txn_{state}`).
+ */
+export const TRANSACTION_COOKIE_PREFIX = "__txn_";
+
+/**
+ * Default lifetime of the transaction cookie, in seconds (1 hour).
+ */
+export const DEFAULT_TRANSACTION_MAX_AGE = 60 * 60;
+
+/**
+ * Largest value of a field the transaction stores that comes from the login request (`returnTo`,
+ * `audience`), in bytes. A longer value is clamped to keep the cookie small.
+ */
+export const MAX_TRANSACTION_FIELD_BYTES = 2048;

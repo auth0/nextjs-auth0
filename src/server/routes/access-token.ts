@@ -6,10 +6,11 @@ import { retrieveAccessToken } from "../auth/access-token.js";
 import { middlewareContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
+import { mfaRequiredResponse } from "../utils/route-responses.js";
 
 /**
  * Route: GET /auth/access-token?audience=&scope=&mergeScopes=. `getAccessToken` for the browser,
- * with nextjs's responses: 200 with the token, 403 with the MFA body, 401 with
+ * with these responses: 200 with the token, 403 with the MFA body, 401 with
  * `{ error: { message, code } }` for any other token error. The cookies the engine wrote (a
  * refresh, a session expired) are put on the response.
  */
@@ -34,8 +35,7 @@ export async function handleAccessToken(
   let res: NextResponse;
   if (result.error instanceof MfaRequiredError) {
     // The session saved again by `retrieveAccessToken`.
-    res = NextResponse.json(result.error.toJSON(), { status: 403 });
-    addCacheControlHeadersForSession(res);
+    res = mfaRequiredResponse(result.error);
   } else if (result.error) {
     // On `session_expired` the engine deleted the stored session; the delete goes out here.
     res = NextResponse.json(
@@ -55,7 +55,7 @@ export async function handleAccessToken(
       expires_in: expiresIn,
       ...(accessToken.token_type && { token_type: accessToken.token_type })
     });
-    // As on nextjs: no-cache only when the session cookie changed.
+    // No-cache only when the session cookie changed.
     if (refreshed) {
       addCacheControlHeadersForSession(res);
     }

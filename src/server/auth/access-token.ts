@@ -10,9 +10,10 @@ import {
   TokenRevocationErrorCode
 } from "../../errors/index.js";
 import type { GetAccessTokenOptions } from "../../types/index.js";
+import { MISSING_SESSION_MESSAGE } from "../../utils/constants.js";
 import { getScopeForAudience } from "../../utils/scope-helpers.js";
 import { mergeScopes } from "../../utils/token-set-helpers.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import { withCallContext } from "../engine/adapters/call-context.js";
 import { readContext, type CookieContext } from "../engine/adapters/context.js";
 import { ENGINE_DEFAULT_AUDIENCE } from "../engine/adapters/session-mapper.js";
@@ -33,8 +34,8 @@ export interface AccessToken {
 }
 
 /**
- * The outcome of {@link retrieveAccessToken}. A token error is returned, not thrown, as nextjs's
- * `getTokenSet` does, so the route can answer it while anything else (a hook error) propagates.
+ * The outcome of {@link retrieveAccessToken}. A token error is returned, not thrown, so the
+ * route can answer it while anything else (a hook error) propagates.
  */
 export type AccessTokenResult =
   | { accessToken: AccessToken; refreshed: boolean; error?: undefined }
@@ -58,10 +59,10 @@ export async function getAccessToken(
 
 /**
  * The `scope` and `mergeScopes` for the engine. The engine merges the call's scope with the one
- * configured scope string it has, for any audience. With a scope map, nextjs merged it with the
- * map's entry for the requested audience instead (or the configured audience, without one), so that
- * merge is done here and sent with `mergeScopes: false`. Without a call scope nothing is merged,
- * as both send no scope then.
+ * configured scope string it has, for any audience. With a scope map, the call's scope is merged
+ * with the map's entry for the requested audience instead (or the configured audience, without
+ * one), so that merge is done here and sent with `mergeScopes: false`. Without a call scope
+ * nothing is merged.
  */
 function scopeForEngine(
   config: EngineSetup["config"],
@@ -88,7 +89,7 @@ function scopeForEngine(
 /**
  * The access token for the signed-in user. The engine computes the scope (the call's merged with
  * the configured one, or the call's alone with `mergeScopes: false`), looks the token up, refreshes
- * it when needed and saves the session; around it, nextjs's rules (`executeGetAccessToken`):
+ * it when needed and saves the session; around it, these rules:
  * 1. no session (or a ceiling reached): `missing_session`; resolver mode, stored for another
  *    domain: the `SessionDomainMismatchError`
  * 2. the caller's `audience`, `scope`, `mergeScopes` and `refresh` go to the engine as given
@@ -113,7 +114,7 @@ export async function retrieveAccessToken(
     return {
       error: new AccessTokenError(
         AccessTokenErrorCode.MISSING_SESSION,
-        "The user does not have an active session."
+        MISSING_SESSION_MESSAGE
       )
     };
   }
@@ -122,7 +123,7 @@ export async function retrieveAccessToken(
   const scope = options.scope ?? undefined;
   const sent = scopeForEngine(config, audience, scope, options.mergeScopes);
   const engine = await setup.getEngine();
-  const dpopKeyPair = await getDpopKeyPair(config);
+  const requestOptions = await getDpopRequestOptions(config);
   const hook = createRefreshHook(setup);
   let tokenSet: EngineTokenSet;
   try {
@@ -134,11 +135,11 @@ export async function retrieveAccessToken(
         refresh: options.refresh ?? undefined
       },
       ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined,
+      requestOptions,
       { beforeSessionSaved: hook.beforeSessionSaved }
     );
   } catch (e) {
-    // `beforeSessionSaved` errors reach the app as thrown, as on nextjs; nothing was saved.
+    // `beforeSessionSaved` errors reach the app as thrown; nothing is saved.
     if (hook.failed) {
       throw e;
     }
@@ -187,7 +188,7 @@ function toAccessToken(
     expiresAt: tokenSet.expiresAt,
     token_type: tokenSet.tokenType,
     // Only the engine's own placeholder is hidden; a configured or per-login audience is returned
-    // as stored, as nextjs does.
+    // as stored.
     audience:
       tokenSet.audience === ENGINE_DEFAULT_AUDIENCE
         ? audience
@@ -196,9 +197,9 @@ function toAccessToken(
 }
 
 /**
- * Revokes the session's refresh token at Auth0, with nextjs's errors: no session, in resolver mode a
- * session stored for another domain (`SessionDomainMismatchError`), no refresh token. The session is not changed
- * and no cookie is written.
+ * Revokes the session's refresh token at Auth0. Errors: no session, in resolver mode a session
+ * stored for another domain (`SessionDomainMismatchError`), no refresh token. The session is not
+ * changed and no cookie is written.
  */
 export async function revokeRefreshToken(
   setup: EngineSetup,
@@ -212,7 +213,7 @@ export async function revokeRefreshToken(
   if (!state) {
     throw new TokenRevocationError(
       TokenRevocationErrorCode.MISSING_SESSION,
-      "The user does not have an active session."
+      MISSING_SESSION_MESSAGE
     );
   }
   if (!state.refreshToken?.trim()) {

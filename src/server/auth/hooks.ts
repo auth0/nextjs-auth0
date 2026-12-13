@@ -12,7 +12,7 @@ import { filterDefaultIdTokenClaims } from "../user.js";
  *
  * `previousSession` is the session as it was stored before this update, given only when an
  * existing session is updated (a refresh, a popup login over a session, an MFA step-up). The hook
- * then gets it as its third argument; otherwise it is called with two, as on nextjs.
+ * then gets it as its third argument; otherwise it is called with two.
  */
 export async function finalizeSession(
   config: EngineConfig,

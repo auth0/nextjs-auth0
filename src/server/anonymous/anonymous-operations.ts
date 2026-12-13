@@ -26,8 +26,8 @@ export function isAnonymousSessionEnabled({ config }: EngineSetup): boolean {
 
 /**
  * The stored anonymous session, or `null`. Read-only: an expired access token is returned as
- * stored, as on nextjs. A cookie the engine cannot read, or a token whose `sub` is not
- * anonymous, gives `null`; only a domain resolver failure is thrown (nextjs's request context).
+ * stored. A cookie the engine cannot read, or a token whose `sub` is not anonymous, gives
+ * `null`; only a domain resolver failure is thrown.
  */
 export async function readAnonymousSession(
   setup: EngineSetup,
@@ -92,15 +92,15 @@ export async function fetchAnonymousSession(
   try {
     return toAnonymousSession(found.tokenSet, found.metadata);
   } catch {
-    // nextjs's read path: an unusable token is no session.
+    // An unusable token is no session.
     return null;
   }
 }
 
 /**
- * Creates an anonymous session; the engine sends the request and writes the cookie. nextjs's
- * checks come first, before any request: the feature is on, and the metadata is a plain object
- * of at most 1KB. Audience and scope: the call's, else the configured ones.
+ * Creates an anonymous session; the engine sends the request and writes the cookie. The checks
+ * come first, before any request: the feature is on, and the metadata is a plain object of at
+ * most 1KB. Audience and scope: the call's, else the configured ones.
  */
 export async function createAnonymousSession(
   setup: EngineSetup,
@@ -125,7 +125,7 @@ export async function createAnonymousSession(
       {
         audience: options?.audience || audience,
         scope: options?.scope || scope,
-        // The engine types metadata as strings; nextjs accepts any JSON value and sends it as is.
+        // The engine types metadata as strings; any JSON value is accepted and sent as is.
         ...(metadata && { metadata: metadata as Record<string, string> })
       },
       ctx
@@ -176,7 +176,7 @@ function tokenRequest(
 }
 
 /**
- * nextjs's public session: the `id` is the access token's `sub`, which must be anonymous.
+ * The public session: the `id` is the access token's `sub`, which must be anonymous.
  */
 function toAnonymousSession(
   tokenSet: TokenSet,

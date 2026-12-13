@@ -96,8 +96,8 @@ export class Auth0Client {
       applyEnterpriseConnectRestrictions(this);
     }
 
-    // `export default auth0.middleware;` hands the method to Next.js without its client, as in
-    // nextjs. Binding keeps `this` (and the private fields) available.
+    // `export default auth0.middleware;` hands the method to Next.js without its client. Binding
+    // keeps `this` (and the private fields) available.
     this.middleware = this.middleware.bind(this);
   }
 
@@ -233,7 +233,7 @@ export class Auth0Client {
       createAnonymous(this.#setup, ctx, opts);
 
     if (!request) {
-      // Server Action: reads and writes go to `cookies()`; a refused write throws, as on nextjs.
+      // Server Action: reads and writes go to `cookies()`; a refused write throws.
       return withCallContext(undefined, undefined, create, {
         ignoreWriteErrors: false
       });
@@ -315,7 +315,7 @@ export class Auth0Client {
     let res: PagesRouterResponse | NextResponse | undefined;
     let options: GetAccessTokenOptions;
 
-    // The call form and its errors are nextjs's.
+    // Call forms: `()`, `(options)` and `(req, res, options)`; anything else throws a `TypeError`.
     if (
       arg1 &&
       (arg1 instanceof Request || typeof (arg1 as any).headers === "object")
@@ -525,7 +525,7 @@ export class Auth0Client {
     let res: PagesRouterResponse | NextResponse | undefined;
     let options: SessionTransferTokenOptions;
 
-    // The call form is nextjs's (as `getAccessToken`, without its argument errors).
+    // Call forms: `(options)` and `(req, res, options)`.
     if (
       arg1 &&
       (arg1 instanceof Request || typeof (arg1 as any).headers === "object")
@@ -561,7 +561,7 @@ export class Auth0Client {
     result: SessionTransferTokenResult,
     opts?: { organization?: string }
   ): NextResponse {
-    // nextjs's builder: its errors, and an empty `organization` left out.
+    // The URL builder: its errors, and an empty `organization` left out.
     return NextResponse.redirect(
       buildSessionTransferRedirectUrl(
         targetLoginUrl,
@@ -692,8 +692,9 @@ export class Auth0Client {
    * redirect (with `login_hint` set) when the domain is federated, or `null`
    * when it is not — allowing the caller to fall back to its own login.
    *
-   * Must be called from a Route Handler (not a Server Action) so the transaction
-   * cookie is returned to the browser.
+   * Can be called from a Route Handler or a Server Action. The transaction cookie is set
+   * on the returned redirect and also written to the cookie store, so it reaches the browser
+   * from a Server Action too.
    *
    * @param options - `email` is required; `authorizationParameters`, `returnTo`,
    *   and `challengeMode` are forwarded to the underlying login.
@@ -728,7 +729,10 @@ export class Auth0Client {
     const federated = await isFederatedDomain(
       (await this.#setup.currentDomain(ctx)).domain,
       emailDomain,
-      { customFetch: this.#setup.fetch }
+      {
+        customFetch: this.#setup.fetch,
+        timeoutMs: this.#setup.config.httpTimeout
+      }
     );
     if (!federated) {
       return null;

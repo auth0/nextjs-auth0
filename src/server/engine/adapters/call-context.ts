@@ -1,31 +1,30 @@
 import { cookies } from "next/headers.js";
 import { NextResponse, type NextRequest } from "next/server.js";
-import { RequestCookies, ResponseCookies } from "@edge-runtime/cookies";
+import { ResponseCookies } from "@edge-runtime/cookies";
 
 import { isRequest } from "../../../utils/request.js";
 import type {
   PagesRouterRequest,
   PagesRouterResponse
 } from "../../types/index.js";
-import {
-  toHeadersFromIncomingMessage,
-  toNextRequest,
-  toUrlFromPagesRouter
-} from "../../utils/next-compat.js";
+import { toNextRequest } from "../../utils/next-compat.js";
 import { appendPagesRouterCookies } from "../../utils/pages-router.js";
 import {
   middlewareContext,
+  pagesRouterContext,
   readContext,
   sharedJarContext,
+  TOKEN_SET_NOT_SAVED_WARNING,
   type CookieContext
 } from "./context.js";
 
 /**
- * Runs `run` with the cookies of nextjs's call forms (`saveToSession`):
- * - no `res`: the App Router form; writes go to `cookies()`, and a write Next refuses (a Server
- *   Component) is skipped with nextjs's dev warning, so the result is still returned. With a
+ * Runs `run` with the cookies of each call form of the public methods that take an optional
+ * `(req, res)`:
+ * - no `res`: the App Router form; writes go to `cookies()`, and a write Next.js refuses (a Server
+ *   Component) is skipped with a dev warning, so the result is still returned. With a
  *   `req` (`requestSessionTransferToken(req, undefined, options)`), the session is read from it.
- *   With `ignoreWriteErrors: false` that write throws instead (`mfa.verify`, as on nextjs).
+ *   With `ignoreWriteErrors: false` that write throws instead (`mfa.verify`).
  * - `NextRequest` / `Request` and a `NextResponse`: middleware; writes go to the response.
  * - otherwise the Pages Router: writes are appended to `res` as `Set-Cookie`.
  */
@@ -37,8 +36,7 @@ export async function withCallContext<T>(
 ): Promise<T> {
   if (!req || !res) {
     let ctx: CookieContext;
-    // Writes to here only when `cookies()` is not available (the Pages Router); they are lost,
-    // as on nextjs.
+    // Writes to here only when `cookies()` is not available (the Pages Router); they are lost.
     const dropped = new Headers();
     if (req) {
       const { ctx: read } = await readContext(req);
@@ -63,9 +61,7 @@ export async function withCallContext<T>(
         (ctx.writeFailed || dropped.has("set-cookie")) &&
         process.env.NODE_ENV === "development"
       ) {
-        console.warn(
-          "Failed to persist the updated token set. `getAccessToken()` was likely called from a Server Component which cannot set cookies."
-        );
+        console.warn(TOKEN_SET_NOT_SAVED_WARNING);
       }
     }
   }
@@ -76,14 +72,7 @@ export async function withCallContext<T>(
   }
 
   // Pages Router: the cookies are written to a holder, then appended to the response.
-  const written = new Headers();
-  const headers = toHeadersFromIncomingMessage(req as PagesRouterRequest);
-  const ctx: CookieContext = {
-    reqCookies: new RequestCookies(headers),
-    resCookies: new ResponseCookies(written),
-    headers,
-    url: toUrlFromPagesRouter(req as PagesRouterRequest)
-  };
+  const { ctx, written } = pagesRouterContext(req as PagesRouterRequest);
   try {
     return await run(ctx);
   } finally {

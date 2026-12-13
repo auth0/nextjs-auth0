@@ -36,7 +36,10 @@ import {
   type MfaRequirements
 } from "../../../errors/index.js";
 import type { PasskeyVerificationIdentifier } from "../../../types/index.js";
-import { DEFAULT_MFA_CONTEXT_TTL_SECONDS } from "../../../utils/constants.js";
+import {
+  DEFAULT_MFA_CONTEXT_TTL_SECONDS,
+  MISSING_SESSION_MESSAGE
+} from "../../../utils/constants.js";
 import { encryptMfaToken } from "../../../utils/mfa-utils.js";
 import { mapSttServerError } from "../../../utils/session-transfer-helpers.js";
 
@@ -105,7 +108,7 @@ export interface ErrorMapperOptions {
 
 export interface ErrorMapper {
   /**
-   * Runs an engine call; on failure, throws today's error for it (sync throws included).
+   * Runs an engine call; on failure, throws the SDK's error for it (sync throws included).
    */
   callEngine<T>(
     operation: EngineOperation,
@@ -113,7 +116,7 @@ export interface ErrorMapper {
     ctx?: EngineErrorContext
   ): Promise<T>;
   /**
-   * Today's error for an engine error. Errors it does not recognize are returned unchanged.
+   * The SDK's error for an engine error. Errors it does not recognize are returned unchanged.
    */
   toSdkError(
     error: unknown,
@@ -221,9 +224,9 @@ function isDiscoveryShaped(e: unknown): boolean {
 }
 
 // `useMtls` and a discovery document without `mtls_endpoint_aliases.token_endpoint`: the engine
-// throws its own `NotSupportedError` before any request. nextjs's discovery returned an `MtlsError`,
-// which the calls that wrap discovery failures (MFA, passkey, passwordless, token exchange) then
-// reported as a discovery failure and the others reported as it was.
+// throws its own `NotSupportedError` before any request. It is reported as an `MtlsError`: the calls
+// that wrap discovery failures (MFA, passkey, passwordless, token exchange) report that as a
+// discovery failure, and the others report it as it is.
 function isMtlsAliasMissing(e: unknown): boolean {
   return codeOf(e) === "mtls_endpoint_aliases_missing";
 }
@@ -285,7 +288,7 @@ interface FeatureMapping {
   // Passwordless calls: a 2xx reply whose body is not JSON is `unexpected_error`.
   unansweredIsUnexpected?: boolean;
   // Calls with a phone number: the code for a number the engine refuses before the request (not
-  // E.164), the one Auth0 gave nextjs for a malformed number.
+  // E.164), the code Auth0 gives for a malformed number.
   badPhoneCode?: string;
 }
 
@@ -384,9 +387,6 @@ function organizationErrorFrom(e: unknown) {
   );
 }
 
-const ACCESS_TOKEN_MISSING_SESSION =
-  "The user does not have an active session.";
-
 // Rows that apply to every operation.
 function fromAnyOperation(e: unknown, code: string | undefined) {
   switch (code) {
@@ -397,10 +397,9 @@ function fromAnyOperation(e: unknown, code: string | undefined) {
     case "mtls_without_custom_fetch_not_supported":
       return new MtlsError(
         MtlsErrorCode.MTLS_REQUIRES_CUSTOM_FETCH,
-        "useMtls requires the customFetch option (Auth0Client) or the fetch option (AuthClient) " +
-          "to be set with a TLS-aware implementation (e.g. Node.js undici with a client certificate). " +
+        "useMtls requires the customFetch option to be set with a TLS-aware implementation (e.g. Node.js undici with a client certificate). " +
           "The standard fetch global has no client certificate API. " +
-          "See https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#mtls for setup instructions."
+          "See https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#mtls-mutual-tls-client-authentication for setup instructions."
       );
     case "enterprise_connect_not_supported":
       return new EnterpriseConnectError();
@@ -410,8 +409,8 @@ function fromAnyOperation(e: unknown, code: string | undefined) {
 }
 
 /**
- * Today's error for an error thrown while building the engine. Synchronous, so it can be used in
- * the `Auth0Client` constructor. Errors it does not recognize are returned unchanged.
+ * The SDK's error for an error thrown while building the engine. Synchronous, so it can be used
+ * in the `Auth0Client` constructor. Errors it does not recognize are returned unchanged.
  */
 export function toSetupError(e: unknown): unknown {
   if (typeof e !== "object" || e === null || e instanceof SdkError) return e;
@@ -419,7 +418,7 @@ export function toSetupError(e: unknown): unknown {
 }
 
 /**
- * Turns engine errors into today's error classes, codes and messages (nextjs's text), so
+ * Turns engine errors into the SDK's error classes, codes and messages, so
  * `error.code` checks and `instanceof` checks on our classes keep working.
  *
  * - Engine errors are matched on `code`, and Auth0's error is read from `cause`.
@@ -472,7 +471,7 @@ export function createErrorMapper({
   ): Promise<unknown> {
     const { ErrorClass } = mapping;
     // A login whose ID token `session_expiry` has already passed: the engine saves nothing.
-    // Today's error for it, as on the callback.
+    // The same error as on the callback.
     if (mapping.tokenEndpoint && code === "session_expired") {
       return new AccessTokenError(
         AccessTokenErrorCode.SESSION_EXPIRED,
@@ -513,8 +512,8 @@ export function createErrorMapper({
     }
     if (code === mapping.engineCode) {
       // A phone number the engine refuses before the request: its message says the expected
-      // format, so it is kept, with the code Auth0 gave nextjs. The engine marks this error only by
-      // its message (no reply, status or network reason).
+      // format, so it is kept, with the code Auth0 gives for a malformed number. The engine marks
+      // this error only by its message (no reply, status or network reason).
       if (
         mapping.badPhoneCode &&
         !causeOf(e) &&
@@ -535,7 +534,7 @@ export function createErrorMapper({
         return mfaRequiredFrom(e, ctx, { chained: chainedMfa });
       }
       // The engine's classification of a failure that is not an error reply from Auth0, with
-      // nextjs's codes and texts for it.
+      // the SDK's codes and texts for it.
       if (mapping.tokenEndpoint && failure?.reason === "discovery") {
         return new ErrorClass(
           "discovery_error",
@@ -561,7 +560,7 @@ export function createErrorMapper({
       const cause = causeOf(e);
       const auth0Error = cause?.error !== mapping.engineCode;
       // A plain HTTP call answered with a body that is not JSON: the engine's text for it
-      // ("HTTP 502 Bad Gateway") is replaced by nextjs's default text, in the cause too.
+      // ("HTTP 502 Bad Gateway") is replaced by the SDK's default text, in the cause too.
       if (!mapping.tokenEndpoint && isNotJson((e as EngineError).body)) {
         return new ErrorClass(
           cause?.error || "unknown_error",
@@ -590,7 +589,7 @@ export function createErrorMapper({
     }
     // Plain HTTP calls: any other failure of the request (network, a body that is not JSON). An
     // error from elsewhere, such as a cookie Next.js does not let this context write or a failing
-    // store, is thrown as it is, as on nextjs.
+    // store, is thrown as it is.
     if (
       code !== undefined ||
       fetchErrors.has(e as object) ||
@@ -612,8 +611,8 @@ export function createErrorMapper({
     const anyMapped = fromAnyOperation(e, code);
     if (anyMapped) return anyMapped;
 
-    // A blank `organization`, or an ID token whose organization differs (the engine checks both;
-    // nextjs did neither): our passkey class with the engine's message.
+    // A blank `organization`, or an ID token whose organization differs (the engine checks both):
+    // our passkey class with the engine's message.
     if (
       operation === "passkeyGetToken" &&
       code === "organization_validation_error"
@@ -634,7 +633,7 @@ export function createErrorMapper({
         if (code === "token_by_refresh_token_error") {
           if (!causeOf(e)) {
             // Thrown before any request: no refresh token.
-            // The engine's lookup decides the text, as nextjs's did: "No access token found and a
+            // The engine's lookup decides the text: "No access token found and a
             // refresh token was not provided..." or "The access token has expired and a refresh
             // token was not provided...".
             return new AccessTokenError(
@@ -658,7 +657,7 @@ export function createErrorMapper({
         if (code === "missing_session_error") {
           return new AccessTokenError(
             AccessTokenErrorCode.MISSING_SESSION,
-            ACCESS_TOKEN_MISSING_SESSION
+            MISSING_SESSION_MESSAGE
           );
         }
         break;
@@ -666,8 +665,7 @@ export function createErrorMapper({
       case "callback": {
         if (code === "missing_transaction_error")
           return new InvalidStateError();
-        // A magic link whose `state` does not match its transaction: nextjs's
-        // `validateAuthResponse` result.
+        // A magic link whose `state` does not match its transaction.
         if (code === "passwordless_verify_error") {
           return new AuthorizationError({
             cause: new OAuth2Error({ code: "unknown_error" })
@@ -729,7 +727,7 @@ export function createErrorMapper({
         if (code === "missing_session_error") {
           return new AccessTokenForConnectionError(
             AccessTokenForConnectionErrorCode.MISSING_SESSION,
-            ACCESS_TOKEN_MISSING_SESSION
+            MISSING_SESSION_MESSAGE
           );
         }
         break;
@@ -787,7 +785,7 @@ export function createErrorMapper({
             (e as EngineError).message ?? ""
           );
         }
-        // Auth0 answered with a token that is not a session transfer token (nextjs's text).
+        // Auth0 answered with a token that is not a session transfer token.
         if (code === "unexpected_issued_token_type") {
           return new CustomTokenExchangeError(
             CustomTokenExchangeErrorCode.EXCHANGE_FAILED,
@@ -838,8 +836,8 @@ export function createErrorMapper({
 
       case "backchannelLogout":
         // A problem with the token's claims. A signature, expiry or audience error from jose
-        // (`ERR_J*`) is left unchanged: nextjs throws it, and in resolver mode the route answers
-        // with its fixed text.
+        // (`ERR_J*`) is left unchanged, so it is thrown as it is, and in resolver mode the route
+        // answers with its fixed text.
         if (
           code === "backchannel_logout_error" ||
           code === "verify_logout_token_error"
@@ -847,7 +845,7 @@ export function createErrorMapper({
           return new BackchannelLogoutError((e as EngineError).message);
         }
         // The key list could not be fetched (network): not a discovery failure, so it is left
-        // unchanged, as nextjs does (the route answers it with its fixed text in resolver mode).
+        // unchanged (the route answers it with its fixed text in resolver mode).
         if (fetchErrors.has(e) && !discoveryFetchErrors.has(e)) {
           return e;
         }

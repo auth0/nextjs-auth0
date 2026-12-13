@@ -117,60 +117,6 @@ export async function decryptMfaToken(
 }
 
 /**
- * Detect if an OAuth error response indicates MFA is required.
- * Works with oauth4webapi's ResponseBodyError which has `error` property directly.
- *
- * @param error - Error object from oauth4webapi
- * @returns True if error indicates mfa_required
- */
-export function isMfaRequiredError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const err = error as Record<string, unknown>;
-  return err.error === "mfa_required" || err.code === "mfa_required";
-}
-
-/**
- * Extract mfa_token and error details from Auth0's mfa_required response.
- * oauth4webapi's ResponseBodyError puts custom fields (mfa_token, mfa_requirements)
- * in the `cause` property, while `error` and `error_description` are directly on the error.
- *
- * @param error - Error object from oauth4webapi containing Auth0 response
- * @returns Object with mfa_token, error_description, and mfa_requirements if present
- */
-export function extractMfaErrorDetails(error: unknown): {
-  mfa_token: string | undefined;
-  error_description: string | undefined;
-  mfa_requirements: MfaRequirements | undefined;
-} {
-  if (!error || typeof error !== "object") {
-    return {
-      mfa_token: undefined,
-      error_description: undefined,
-      mfa_requirements: undefined
-    };
-  }
-  const err = error as Record<string, unknown>;
-
-  // oauth4webapi's ResponseBodyError has:
-  // - error, error_description: directly on the error object
-  // - cause: contains the full response body with mfa_token, mfa_requirements
-  const cause = err.cause as Record<string, unknown> | undefined;
-
-  return {
-    // mfa_token and mfa_requirements are in the cause (response body)
-    mfa_token:
-      (cause?.mfa_token as string | undefined) ??
-      (err.mfa_token as string | undefined),
-    // error_description is directly on the error
-    error_description: err.error_description as string | undefined,
-    // mfa_requirements is in the cause (response body)
-    mfa_requirements:
-      (cause?.mfa_requirements as MfaRequirements | undefined) ??
-      (err.mfa_requirements as MfaRequirements | undefined)
-  };
-}
-
-/**
  * Get HTTP status code for MFA error.
  *
  * Centralized mapping: 401 (auth), 400 (validation), 500 (unexpected)

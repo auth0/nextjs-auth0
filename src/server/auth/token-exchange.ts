@@ -13,7 +13,7 @@ import type {
 } from "../../types/index.js";
 import { DEFAULT_SCOPES, DEFAULT_STT_SCOPES } from "../../utils/constants.js";
 import { mergeScopes } from "../../utils/token-set-helpers.js";
-import { getDpopKeyPair } from "../dpop/dpop-key-pair.js";
+import { getDpopRequestOptions } from "../dpop/dpop-key-pair.js";
 import { withCallContext } from "../engine/adapters/call-context.js";
 import { readContext, type CookieContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
@@ -26,9 +26,9 @@ import { readSession } from "./session.js";
 
 /**
  * Custom Token Exchange (RFC 8693), nothing saved. The engine sends the request (DPoP when on);
- * around it, nextjs's rules:
- * 1. nextjs's checks first, for nextjs's codes and texts
- * 2. the scope is nextjs's defaults merged with the caller's; `audience` and `organization` only
+ * around it, these rules:
+ * 1. the SDK's checks first, with their codes and texts
+ * 2. the scope is the default scope merged with the caller's; `audience` and `organization` only
  *    when given, also from `additionalParameters` (deprecated, with a warning)
  * 3. `act` from the ID token whenever there is one, `tokenType` defaults to `Bearer`
  */
@@ -41,9 +41,9 @@ export async function customTokenExchange(
     throw error;
   }
 
-  // Domain from the request headers (resolver mode), as nextjs's `forRequest(headers())`.
+  // Domain from the request headers (resolver mode).
   const { ctx } = await readContext();
-  const dpopKeyPair = await getDpopKeyPair(setup.config);
+  const requestOptions = await getDpopRequestOptions(setup.config);
   const params = options.additionalParameters;
   const response = await setup.errors.callEngine(
     "customTokenExchange",
@@ -63,7 +63,7 @@ export async function customTokenExchange(
           extra: toExtra(params)
         },
         ctx,
-        dpopKeyPair ? { dpopKeyPair } : undefined
+        requestOptions
       )
   );
 
@@ -72,11 +72,11 @@ export async function customTokenExchange(
     idToken: response.idToken,
     refreshToken: response.refreshToken,
     tokenType: response.tokenType ?? "Bearer",
-    // nextjs gave `Number(expires_in)`, so `NaN` when Auth0 sent none.
+    // `NaN` when Auth0 sends no `expires_in`.
     expiresIn: response.expiresIn ?? NaN,
     scope: response.scope,
-    // nextjs's rule (the ID token's `act`), and the engine's from the access token when the
-    // request had an actor token and the ID token has none.
+    // The ID token's `act`, and the engine's from the access token when the request had an
+    // actor token and the ID token has none.
     act: (response.claims?.act as ActClaim | undefined) ?? response.act
   };
 }
@@ -97,13 +97,13 @@ export async function requestSessionTransferToken(
  * A session transfer token for the signed-in agent. The engine resolves the actor (the explicit
  * one, else the session ID token, refreshed first when it has expired: our `beforeSessionSaved`
  * runs and the session is saved), sends the exchange and checks the issued token type. Around it,
- * nextjs's rules:
- * 1. the session is read with nextjs's checks; resolver mode, stored for another domain: the
- *    `SessionDomainMismatchError`, even with an explicit actor
- * 2. nextjs's subject checks
- * 3. no session (or a ceiling reached) and no explicit actor: nextjs's `actor_unavailable`, before
- *    the engine, whose own read has no ceiling check
- * 4. the scope is nextjs's defaults merged with the caller's; `organization` and `reason` only
+ * these rules:
+ * 1. the session is read with the checks of `readSession`; resolver mode, stored for another
+ *    domain: the `SessionDomainMismatchError`, even with an explicit actor
+ * 2. the subject checks
+ * 3. no session (or a ceiling reached) and no explicit actor: `actor_unavailable`, before the
+ *    engine, whose own read has no ceiling check
+ * 4. the scope is the default scope merged with the caller's; `organization` and `reason` only
  *    when given
  * 5. MFA asked on the actor refresh: `MfaRequiredError`
  */
@@ -120,8 +120,8 @@ async function transfer(
   if (subjectError) {
     throw subjectError;
   }
-  // An explicit actor needs its type, as nextjs requires for custom token exchange; the engine
-  // would otherwise send the token as an ID token.
+  // An explicit actor needs its type, as for custom token exchange; the engine would otherwise
+  // send the token as an ID token.
   if (options.actor?.token && !options.actor.type) {
     throw new CustomTokenExchangeError(
       CustomTokenExchangeErrorCode.MISSING_ACTOR_TOKEN_TYPE,
@@ -136,7 +136,7 @@ async function transfer(
     );
   }
 
-  const dpopKeyPair = await getDpopKeyPair(setup.config);
+  const requestOptions = await getDpopRequestOptions(setup.config);
   const hook = createRefreshHook(setup);
   let result;
   try {
@@ -153,14 +153,14 @@ async function transfer(
         beforeSessionSaved: hook.beforeSessionSaved
       },
       ctx,
-      dpopKeyPair ? { dpopKeyPair } : undefined
+      requestOptions
     );
   } catch (e) {
-    // `beforeSessionSaved` errors reach the app as thrown, as on nextjs; nothing was saved.
+    // `beforeSessionSaved` errors reach the app as thrown; nothing is saved.
     if (hook.failed) {
       throw e;
     }
-    // nextjs encrypts the MFA token of the actor refresh with no audience and the login scope.
+    // The MFA token of the actor refresh is encrypted with no audience and the login scope.
     throw await setup.errors.toSdkError(e, "sessionTransfer", {
       audience: "",
       scope: DEFAULT_SCOPES,
@@ -177,7 +177,7 @@ async function transfer(
 }
 
 /**
- * nextjs's subject token checks (custom token exchange and session transfer), with nextjs's codes
+ * The subject token checks (custom token exchange and session transfer), with their own codes
  * and texts. They run before the engine, whose own checks give `EXCHANGE_FAILED`.
  */
 function checkSubject(options: {
@@ -208,7 +208,7 @@ function checkSubject(options: {
 }
 
 /**
- * nextjs's actor token checks for custom token exchange: a type with an actor token, as a URI.
+ * The actor token checks for custom token exchange: a type with an actor token, as a URI.
  */
 function checkActor(options: {
   actorToken?: string;
@@ -257,8 +257,8 @@ function checkTokenTypeUri(
 const warnedParameters = new Set<string>();
 
 /**
- * `audience` or `organization` given in `additionalParameters` and not as an option: nextjs sent
- * it, the engine would drop it. Used as the option, with a deprecation warning.
+ * `audience` or `organization` given in `additionalParameters` and not as an option: the engine
+ * would drop it, so it is used as the option, with a deprecation warning.
  */
 function fromAdditionalParameters(
   additionalParameters: Record<string, unknown> | undefined,
@@ -271,7 +271,7 @@ function fromAdditionalParameters(
   if (!warnedParameters.has(key)) {
     warnedParameters.add(key);
     console.warn(
-      `[auth0] customTokenExchange: \`additionalParameters.${key}\` is deprecated and will be ignored in the next major version. Pass \`${key}\` as an option instead.`
+      `[nextjs-auth0] customTokenExchange: \`additionalParameters.${key}\` is deprecated and will be ignored in the next major version. Pass \`${key}\` as an option instead.`
     );
   }
   return String(value);
@@ -279,7 +279,7 @@ function fromAdditionalParameters(
 
 /**
  * `additionalParameters` as the engine's `extra`: null and undefined dropped, every other value
- * sent as `String(value)`, as on nextjs. The engine skips the parameters it sets itself.
+ * sent as `String(value)`. The engine skips the parameters it sets itself.
  */
 function toExtra(
   additionalParameters: Record<string, unknown> | undefined
