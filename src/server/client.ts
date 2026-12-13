@@ -74,6 +74,7 @@ import {
 import { ServerMfaClient } from "./mfa/server-mfa-client.js";
 import { ServerPasskeyClient } from "./passkey/server-passkey-client.js";
 import { ServerPasswordlessClient } from "./passwordless/server-passwordless-client.js";
+import { ServerPoppyClient } from "./poppy/server-poppy-client.js";
 import { dispatch } from "./routes/dispatch.js";
 import type {
   Auth0ClientOptions,
@@ -93,6 +94,7 @@ export class Auth0Client {
   #mfa?: ServerMfaClient;
   #passkey?: ServerPasskeyClient;
   #passwordless?: ServerPasswordlessClient;
+  #poppy?: ServerPoppyClient;
 
   /** @category Getting Started */
   constructor(options: Auth0ClientOptions = {}) {
@@ -656,6 +658,22 @@ export class Auth0Client {
       this.#passwordless = new ServerPasswordlessClient(this.#setup);
     }
     return this.#passwordless;
+  }
+
+  /**
+   * Access Poppy (Personal Agent Protocol) operations. Beta and
+   * subject to change.
+   *
+   * `auth0.poppy.getContext()` says who is driving the current request: a
+   * person, or a Personal Agent as a guest or signed in.
+   *
+   * @category Session
+   */
+  get poppy(): ServerPoppyClient {
+    if (!this.#poppy) {
+      this.#poppy = new ServerPoppyClient(this.#setup);
+    }
+    return this.#poppy;
   }
 
   /**

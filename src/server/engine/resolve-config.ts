@@ -17,6 +17,7 @@ import {
   DEFAULT_TRANSACTION_MAX_AGE,
   TRANSACTION_COOKIE_PREFIX
 } from "../../utils/constants.js";
+import { DEFAULT_POPPY_GUEST_SUBJECT_PREFIX } from "../../utils/poppy-constants.js";
 import {
   ensureDefaultScope,
   getScopeForAudience
@@ -118,6 +119,7 @@ export function resolveConfig(options: Auth0ClientOptions): EngineConfig {
   assertAppBaseUrls(appBaseUrl);
   const logoutStrategy = resolveLogoutStrategy(options.logoutStrategy);
   assertMtls(options, useMtls, clientSecret, clientAssertionSigningKey);
+  assertPoppy(options, domain);
 
   return {
     options,
@@ -533,8 +535,53 @@ function resolveRoutes(options: Auth0ClientOptions): Routes {
     anonymousSessionLogout:
       process.env.NEXT_PUBLIC_ANONYMOUS_SESSION_LOGOUT_ROUTE ||
       "/auth/anonymous-session/logout",
+    poppyContext:
+      process.env.NEXT_PUBLIC_POPPY_CONTEXT_ROUTE || "/auth/poppy-context",
     ...options.routes
   };
+}
+
+/**
+ * The Poppy checks that do not need the engine: what Poppy cannot be combined with, and the one
+ * guest subject prefix it recognizes. The engine checks the `config` itself.
+ */
+function assertPoppy(
+  options: Auth0ClientOptions,
+  domain: Auth0ClientOptions["domain"] | undefined
+) {
+  const { poppy } = options;
+  if (!poppy) {
+    return;
+  }
+  // Poppy has one issuer, and the discovery files name it, so it cannot serve a domain that changes
+  // per request.
+  if (typeof domain === "function") {
+    throw new InvalidConfigurationError(
+      "Invalid poppy option: Poppy can't be used with a domain resolver, because it has one issuer. Set domain to a string."
+    );
+  }
+  // Enterprise Connect keeps no session cookie of its own, while a guest lives in this app's
+  // cookie: the two do not fit together.
+  if (options.enterpriseConnect) {
+    throw new InvalidConfigurationError(
+      "Invalid poppy option: Poppy can't be used with enterpriseConnect."
+    );
+  }
+  if (
+    poppy.guestSubjectPrefix !== undefined &&
+    poppy.guestSubjectPrefix !== DEFAULT_POPPY_GUEST_SUBJECT_PREFIX
+  ) {
+    throw new InvalidConfigurationError(
+      `Invalid poppy option: guestSubjectPrefix must be "${DEFAULT_POPPY_GUEST_SUBJECT_PREFIX}", the only prefix Poppy guests use. Leave the option out.`
+    );
+  }
+  // Agents fetch the discovery files at the host root, which an app with a basePath never receives.
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH;
+  if (basePath && basePath !== "/") {
+    console.warn(
+      `[nextjs-auth0] Poppy: with basePath "${basePath}", the discovery files are served at ${basePath}/.well-known/poppy.json, but agents fetch /.well-known/poppy.json at the host root. Serve them at the root, for example with a rewrite or a proxy.`
+    );
+  }
 }
 
 /**

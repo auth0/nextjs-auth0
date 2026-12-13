@@ -1,2137 +1,787 @@
-import { NextRequest, NextResponse } from "next/server.js";
-import * as jose from "jose";
-import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi
-} from "vitest";
+import { NextResponse } from "next/server.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PoppyError, PoppyErrorCode } from "../errors/index.js";
+import { InvalidRequestError, PoppyError } from "../errors/index.js";
+import { onCallbackSpy, sessionOf } from "../test/callback-helpers.js";
 import {
-  createAuthorizationServerMetadata,
-  setupMswLifecycle
-} from "../test/defaults.js";
-import type { AnonymousCookiePayload } from "../types/anonymous-session.js";
+  Browser,
+  createClient,
+  deletedCookies,
+  FLOW,
+  isolateEnvironment,
+  locationOf,
+  login,
+  setCookies,
+  setupFlowServer
+} from "../test/flow-harness.js";
 import type { PoppyConfig } from "../types/poppy.js";
-import { Auth0Client, type Auth0ClientOptions } from "./client.js";
-import { encrypt } from "./cookies.js";
+import type { Auth0ClientOptions } from "./types/options.js";
 
-// Black-box: requests go through auth0.middleware, MSW stands in for Auth0.
+// Black-box: requests go through auth0.middleware, MSW stands in for Auth0. The engine decides
+// what a login is (guest, signed-in agent, person); these tests pin what the SDK does with it:
+// cookies, hooks, responses, routes and the `auth0.poppy` methods.
 
-const domain = "auth.fernway.test";
-const issuer = `https://${domain}/`;
-const appBaseUrl = "https://fernway.test";
-const clientId = "fernway-web";
-const clientSecret = "fernway-web-secret";
-const secret =
-  "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+vi.mock("next/headers.js", () => ({
+  headers: vi.fn().mockResolvedValue(new Headers()),
+  cookies: vi.fn().mockResolvedValue({ getAll: () => [] })
+}));
 
-const poppyConfig: PoppyConfig = {
-  protocol_version: "1.0",
-  organization: { name: "Fernway", domain: "fernway.test" },
-  auth: { issuer },
-  web: {
-    browser_session_endpoint: `${issuer}poppy/${clientId}/browser-session`
-  }
-};
-
-let keyPair: jose.GenerateKeyPairResult;
-let tokenResponse: Record<string, unknown> = {};
-let anonymousTokenRequests = 0;
-let revokedTokens: string[] = [];
-
-const server = setupServer(
-  http.get(`${issuer}.well-known/openid-configuration`, () =>
-    HttpResponse.json(
-      createAuthorizationServerMetadata(domain, {
-        issuer,
-        revocation_endpoint: `${issuer}oauth/revoke`
-      })
-    )
-  ),
-  http.get(`${issuer}.well-known/jwks.json`, async () =>
-    HttpResponse.json({
-      keys: [
-        {
-          ...(await jose.exportJWK(keyPair.publicKey)),
-          kid: "k1",
-          alg: "RS256",
-          use: "sig"
-        }
-      ]
-    })
-  ),
-  http.post(`${issuer}oauth/token`, () => HttpResponse.json(tokenResponse)),
-  http.post(`${issuer}oauth/revoke`, async ({ request }) => {
-    revokedTokens.push(new URLSearchParams(await request.text()).get("token")!);
-    return new HttpResponse(null, { status: 200 });
-  }),
-  http.post(`${issuer}anonymous/token`, () => {
-    anonymousTokenRequests++;
-    return HttpResponse.json({ error: "unexpected" }, { status: 500 });
-  })
-);
-setupMswLifecycle(server);
-
-beforeAll(async () => {
-  keyPair = await jose.generateKeyPair("RS256");
-});
-
-beforeEach(() => {
-  anonymousTokenRequests = 0;
-  revokedTokens = [];
-});
+const tenant = setupFlowServer();
+isolateEnvironment();
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.useRealTimers();
 });
 
-const epoch = () => Math.floor(Date.now() / 1000);
+const GUEST_COOKIE = "__a0_poppy";
 
-// The act Auth0's browser join puts in the web app's tokens (auth0-server
-// poppy-browser-session-spike): the agent's client metadata URL plus the two
-// Poppy IDs, and poppy_agent_id only when the agent sent one.
+function poppyConfig(): PoppyConfig {
+  return {
+    protocol_version: "1.0",
+    organization: { name: "Fernway", domain: "localhost:3000" },
+    auth: { issuer: tenant.issuer },
+    web: {
+      browser_session_endpoint: `${tenant.issuer}poppy/${FLOW.clientId}/browser-session`
+    }
+  };
+}
+
+// The act Auth0's browser join puts in the web app's tokens: the agent's client metadata URL plus
+// the two Poppy IDs.
 const agentClientId = "https://muse.example/agent.json";
 const agentAct = (overrides: Record<string, unknown> = {}) => ({
   sub: agentClientId,
   sub_profile: "ai_agent",
   client_id: agentClientId,
-  iss: issuer,
+  iss: tenant.issuer,
   poppy_sid: "s_8Hq2",
   poppy_user_id: "u_Q7c1",
   ...overrides
 });
 
-// The sub_profile on a guest join's tokens.
-const anonymousSubProfile = "user urn:auth0:anonymous_user";
+const guestClaims = (overrides: Record<string, unknown> = {}) => ({
+  sub: "anon_poppy@guest1",
+  sub_profile: "user urn:auth0:anonymous_user",
+  act: agentAct(),
+  ...overrides
+});
 
-/** A browser: keeps the cookies the app sets and sends them back. */
-class Browser {
-  private jar = new Map<string, string>();
+const signedInClaims = (overrides: Record<string, unknown> = {}) => ({
+  sub: "auth0|customer",
+  act: agentAct(),
+  ...overrides
+});
 
-  absorb(res: NextResponse) {
-    for (const cookie of res.cookies.getAll()) {
-      if (cookie.value === "" || cookie.maxAge === 0) {
-        this.jar.delete(cookie.name);
-      } else {
-        this.jar.set(cookie.name, cookie.value);
-      }
-    }
-  }
-
-  set(name: string, value: string) {
-    this.jar.set(name, value);
-  }
-
-  has(name: string) {
-    return this.jar.has(name);
-  }
-
-  get(name: string) {
-    return this.jar.get(name);
-  }
-
-  request(path: string, init: { method?: string; json?: unknown } = {}) {
-    const headers = new Headers();
-    if (this.jar.size) {
-      headers.set(
-        "cookie",
-        [...this.jar].map(([name, value]) => `${name}=${value}`).join("; ")
-      );
-    }
-    if (init.json !== undefined) {
-      headers.set("content-type", "application/json");
-    }
-    return new NextRequest(new URL(path, appBaseUrl), {
-      headers,
-      method: init.method ?? (init.json !== undefined ? "POST" : "GET"),
-      ...(init.json !== undefined && { body: JSON.stringify(init.json) })
-    });
-  }
+function newBrowser(options: Partial<Auth0ClientOptions> = {}) {
+  const auth0 = createClient({ poppy: { config: poppyConfig() }, ...options });
+  return { auth0, browser: new Browser(auth0) };
 }
 
-function createClient(options: Partial<Auth0ClientOptions> = {}) {
-  return new Auth0Client({
-    domain,
-    clientId,
-    clientSecret,
-    secret,
-    appBaseUrl,
-    poppy: { config: poppyConfig },
-    ...options
-  });
-}
-
-async function signIdToken(claims: Record<string, unknown>, nonce: string) {
-  return (
-    new jose.SignJWT({ sid: "auth0-sid", nonce, ...claims })
-      .setProtectedHeader({ alg: "RS256", kid: "k1" })
-      .setIssuer(issuer)
-      .setAudience(clientId)
-      .setIssuedAt()
-      // Auth0 caps join tokens at 2 hours; a test can pass its own exp.
-      .setExpirationTime(typeof claims.exp === "number" ? claims.exp : "2h")
-      .sign(keyPair.privateKey)
-  );
-}
-
-/** /auth/login, then the authorize URL the browser was sent to. */
-async function startLogin(auth0: Auth0Client, browser: Browser, path: string) {
-  const res = await auth0.middleware(browser.request(path));
-  browser.absorb(res);
-  const authorizeUrl = new URL(res.headers.get("location")!);
-  return {
-    authorizeUrl,
-    state: authorizeUrl.searchParams.get("state")!,
-    nonce: authorizeUrl.searchParams.get("nonce")!
-  };
-}
-
-/** A full login: /auth/login → Auth0 (mocked) → /auth/callback. */
-async function login(
-  auth0: Auth0Client,
+/** Logs in with the claims the tenant puts on the ID token. */
+function loginAs(
   browser: Browser,
-  idTokenClaims: Record<string, unknown>,
-  {
-    path = "/auth/login",
-    scope = "openid profile orders:write",
-    expiresIn = 36000,
-    accessToken = "at_123",
-    refreshToken
-  }: {
-    path?: string;
-    scope?: string;
-    expiresIn?: number;
-    accessToken?: string;
-    refreshToken?: string;
-  } = {}
+  claims: Record<string, unknown>,
+  options: Parameters<typeof login>[1] = {}
 ) {
-  const { state, nonce } = await startLogin(auth0, browser, path);
-  tokenResponse = {
-    access_token: accessToken,
-    ...(refreshToken && { refresh_token: refreshToken }),
-    token_type: "Bearer",
-    expires_in: expiresIn,
-    scope,
-    id_token: await signIdToken(idTokenClaims, nonce)
-  };
-  const res = await auth0.middleware(
-    browser.request(`/auth/callback?code=code_123&state=${state}`)
-  );
-  browser.absorb(res);
-  return res;
+  tenant.idTokenClaims = claims;
+  return login(browser, options);
 }
 
-async function plainAnonymousCookie(): Promise<string> {
-  const payload: AnonymousCookiePayload = {
-    session_token: "st_plain",
-    access_token: "anon.at.123",
-    expires_at: epoch() + 3600
-  };
-  return encrypt(payload, secret, epoch() + 3600);
-}
+const contextOf = (auth0: ReturnType<typeof createClient>, browser: Browser) =>
+  auth0.poppy.getContext(browser.request("/"));
 
-describe("Poppy: third-party-initiated login", () => {
-  it("lands on target_link_uri and forwards neither parameter to /authorize", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const query = new URLSearchParams({
-      iss: issuer,
-      target_link_uri: `${appBaseUrl}/checkout?step=2`
+describe("Poppy: agent guest", () => {
+  it("is a guest, never a user: the guest cookie is set and there is no session", async () => {
+    const { auth0, browser } = newBrowser();
+
+    const { callbackRes } = await loginAs(browser, guestClaims());
+
+    expect(callbackRes.status).toBe(307);
+    expect(locationOf(callbackRes).pathname).toBe("/");
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      true
+    );
+    expect(browser.cookieNames.some((n) => n.startsWith("__session"))).toBe(
+      false
+    );
+    expect(browser.cookieNames.some((n) => n.startsWith("__txn_"))).toBe(false);
+    expect(await sessionOf(browser)).toBeNull();
+    expect(await contextOf(auth0, browser)).toEqual({
+      kind: "agent",
+      state: "guest",
+      sub: "anon_poppy@guest1",
+      sub_profile: "user urn:auth0:anonymous_user",
+      act: expect.objectContaining({
+        sub: agentClientId,
+        poppy_sid: "s_8Hq2",
+        poppy_user_id: "u_Q7c1"
+      }),
+      scopes: [],
+      key: expect.any(String)
     });
-
-    const { authorizeUrl } = await startLogin(
-      auth0,
-      browser,
-      `/auth/login?${query}`
-    );
-    expect(authorizeUrl.searchParams.has("iss")).toBe(false);
-    expect(authorizeUrl.searchParams.has("target_link_uri")).toBe(false);
-
-    const res = await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      {
-        path: `/auth/login?${query}`
-      }
-    );
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/checkout");
-    expect(new URL(res.headers.get("location")!).search).toBe("?step=2");
   });
 
-  it("ignores a cross-origin target_link_uri", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    const query = new URLSearchParams({
-      iss: issuer,
-      target_link_uri: "https://evil.example/phish"
+  it("sets the guest cookie HttpOnly, lax and ending with the guest", async () => {
+    const { browser } = newBrowser();
+
+    const { callbackRes } = await loginAs(browser, guestClaims());
+
+    const cookie = setCookies(callbackRes)[`${GUEST_COOKIE}.0`];
+    expect(cookie).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/"
+    });
+    // The deadline is the ID token's exp (one hour), under the two hour cap.
+    expect(cookie.maxAge).toBeGreaterThan(0);
+    expect(cookie.maxAge).toBeLessThanOrEqual(3600);
+  });
+
+  it("names the cookie with the __Host- prefix when the app is served over https", async () => {
+    const auth0 = createClient({
+      appBaseUrl: "https://localhost:3000",
+      poppy: { config: poppyConfig() }
+    });
+    const browser = new Browser(auth0, "https://localhost:3000");
+
+    await loginAs(browser, guestClaims());
+
+    expect(browser.cookieNames).toContain("__Host-a0_poppy.0");
+    expect(browser.cookieNames.some((n) => n.startsWith("__a0_poppy"))).toBe(
+      false
+    );
+  });
+
+  it("skips the app's onCallback and beforeSessionSaved hooks", async () => {
+    const onCallback = onCallbackSpy();
+    const beforeSessionSaved = vi.fn(async (session) => session);
+    const { browser } = newBrowser({ onCallback, beforeSessionSaved });
+
+    const { callbackRes } = await loginAs(browser, guestClaims());
+
+    expect(onCallback).not.toHaveBeenCalled();
+    expect(beforeSessionSaved).not.toHaveBeenCalled();
+    // The browser goes to returnTo, as the default onCallback sends it.
+    expect(locationOf(callbackRes).pathname).toBe("/");
+  });
+
+  it("sends the browser to the returnTo of the login", async () => {
+    const { browser } = newBrowser();
+
+    const { callbackRes } = await loginAs(browser, guestClaims(), {
+      query: { returnTo: "/cart" }
     });
 
-    const res = await login(
-      auth0,
+    expect(locationOf(callbackRes).pathname).toBe("/cart");
+  });
+
+  it("passes a PoppyError to onCallback for a login that looks like a guest but is not one, and keeps the reason out of the response", async () => {
+    const onCallback = vi.fn(async (error) =>
+      error
+        ? new NextResponse(error.message, { status: 403 })
+        : NextResponse.next()
+    );
+    const { browser } = newBrowser({ onCallback });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { callbackRes } = await loginAs(
       browser,
-      { sub: "auth0|ana" },
-      {
-        path: `/auth/login?${query}`
-      }
+      // The guest sub, but no anonymous sub_profile.
+      guestClaims({ sub_profile: undefined })
     );
 
-    const location = new URL(res.headers.get("location")!);
-    expect(location.origin).toBe(appBaseUrl);
-    expect(location.pathname).toBe("/");
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("not on this app's origin")
+    const error = onCallback.mock.calls[0][0] as PoppyError;
+    expect(error).toBeInstanceOf(PoppyError);
+    expect(error.code).toBe("invalid_poppy_guest");
+    expect(error.reason).toContain("sub_profile");
+    expect(error.message).not.toContain("sub_profile");
+    expect(await callbackRes.text()).not.toContain("sub_profile");
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
     );
   });
 
-  it("refuses a login whose iss is not the configured issuer", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const query = new URLSearchParams({
-      iss: "https://attacker.example/",
-      target_link_uri: `${appBaseUrl}/account/email`
+  it("is not an anonymous session: getAnonymousSession() stays null", async () => {
+    const { auth0, browser } = newBrowser({
+      anonymousSession: { enabled: true }
     });
 
-    const res = await auth0.middleware(browser.request(`/auth/login?${query}`));
+    await loginAs(browser, guestClaims());
 
-    expect(res.status).toBe(400);
-    expect(res.headers.get("location")).toBeNull();
-    const body = await res.text();
-    expect(body).toBe(
-      "Invalid iss query param: it is not the Auth0 issuer this app uses."
-    );
-    // Neither value is echoed back.
-    expect(body).not.toContain("attacker.example");
-    expect(res.cookies.getAll()).toEqual([]);
+    expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
+    expect(await auth0.poppy.getVisitor(browser.request("/"))).toMatchObject({
+      kind: "guest"
+    });
   });
 
-  it("without the poppy option, still forwards both parameters as before", async () => {
-    const auth0 = createClient({ poppy: undefined });
-    const query = new URLSearchParams({
-      iss: issuer,
-      target_link_uri: `${appBaseUrl}/checkout`
-    });
+  it("ends a person's session in this browser, so the agent never acts as them", async () => {
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, {});
+    expect((await sessionOf(browser))?.user.sub).toBe(FLOW.sub);
 
-    const { authorizeUrl } = await startLogin(
-      auth0,
-      new Browser(),
-      `/auth/login?${query}`
+    const { callbackRes } = await loginAs(browser, guestClaims());
+
+    expect(
+      deletedCookies(callbackRes).some((n) => n.startsWith("__session"))
+    ).toBe(true);
+    expect(await sessionOf(browser)).toBeNull();
+    expect((await contextOf(auth0, browser)).kind).toBe("agent");
+  });
+
+  it("revokes the refresh token of the session it ends", async () => {
+    const { browser } = newBrowser();
+    await loginAs(browser, {});
+    tenant.requests.length = 0;
+
+    await loginAs(browser, guestClaims());
+
+    expect(
+      tenant.requests.filter(
+        (r) => r.startsWith("POST ") && r.endsWith("/oauth/revoke")
+      )
+    ).toHaveLength(1);
+  });
+
+  it("refuses a person's login while the guest is in the browser", async () => {
+    const onCallback = onCallbackSpy();
+    const { auth0, browser } = newBrowser({ onCallback });
+    await loginAs(browser, guestClaims());
+
+    await loginAs(browser, {});
+
+    const error = onCallback.mock.calls[0][0] as unknown as PoppyError;
+    expect(error.code).toBe("poppy_sign_in_required");
+    expect((await contextOf(auth0, browser)).kind).toBe("agent");
+    expect(await sessionOf(browser)).toBeNull();
+  });
+
+  it("refuses the same guest coming back, which would otherwise loop", async () => {
+    const onCallback = onCallbackSpy();
+    const { browser } = newBrowser({ onCallback });
+    await loginAs(browser, guestClaims());
+
+    await loginAs(browser, guestClaims());
+
+    expect((onCallback.mock.calls[0][0] as unknown as PoppyError).code).toBe(
+      "poppy_sign_in_required"
     );
-    expect(authorizeUrl.searchParams.get("iss")).toBe(issuer);
-    expect(authorizeUrl.searchParams.get("target_link_uri")).toBe(
-      `${appBaseUrl}/checkout`
+  });
+
+  it("lets a new guest join replace the guest (a new Poppy Session)", async () => {
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+
+    const { callbackRes } = await loginAs(
+      browser,
+      guestClaims({ act: agentAct({ poppy_sid: "s_other" }) })
+    );
+
+    expect(callbackRes.status).toBe(307);
+    const context = await contextOf(auth0, browser);
+    expect(context.kind === "agent" && context.act.poppy_sid).toBe("s_other");
+  });
+
+  it("lets a signed-in agent join replace the guest", async () => {
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+
+    const { callbackRes } = await loginAs(browser, signedInClaims());
+
+    expect(callbackRes.status).toBe(307);
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
+    );
+    expect(await contextOf(auth0, browser)).toMatchObject({
+      kind: "agent",
+      state: "signed_in"
+    });
+  });
+
+  it("keeps the session id of the Poppy Session from guest to signed in", async () => {
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+    const guest = await contextOf(auth0, browser);
+
+    await loginAs(browser, signedInClaims());
+    const signedIn = await contextOf(auth0, browser);
+
+    expect(guest.kind === "agent" && signedIn.kind === "agent").toBe(true);
+    expect(signedIn.kind === "agent" && signedIn.key).toBe(
+      guest.kind === "agent" && guest.key
     );
   });
 });
 
 describe("Poppy: signed-in agent", () => {
-  // A signed-in join's ID token: no top-level sub_profile (only act has one).
-  const agentClaims = () => ({
-    sub: "auth0|ana",
-    name: "Ana García",
-    act: agentAct(),
-    unrelated_claim: "dropped"
-  });
+  it("saves the customer's session and reports a signed-in agent with its scopes", async () => {
+    const { auth0, browser } = newBrowser();
 
-  it("keeps sub_profile and client_profile in session.user if a token carries them", async () => {
-    // Auth0's signed-in joins send neither today; the SDK keeps them if they
-    // come, without a beforeSessionSaved hook.
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      ...agentClaims(),
-      sub_profile: "user",
-      client_profile: "web"
-    });
+    const { callbackRes } = await loginAs(browser, signedInClaims());
 
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user).toMatchObject({
-      sub_profile: "user",
-      client_profile: "web"
-    });
-  });
-
-  it("keeps the agent claims and reports a signed-in agent", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, agentClaims());
-
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user).toEqual({
-      sub: "auth0|ana",
-      name: "Ana García",
-      act: agentAct()
-    });
-
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
+    expect(callbackRes.status).toBe(307);
+    const session = await sessionOf(browser);
+    expect(session?.user.sub).toBe("auth0|customer");
+    expect(await contextOf(auth0, browser)).toMatchObject({
       kind: "agent",
       state: "signed_in",
-      sub: "auth0|ana",
-      act: agentAct(),
-      scopes: ["openid", "profile", "orders:write"]
+      sub: "auth0|customer",
+      act: expect.objectContaining({ poppy_sid: "s_8Hq2" }),
+      scopes: ["openid", "profile", "email", "offline_access"]
     });
   });
 
-  it("caps the session cookie at the ID token's exp", async () => {
-    const auth0 = createClient();
-    const res = await login(auth0, new Browser(), {
-      ...agentClaims(),
-      exp: epoch() + 600
-    });
+  it("skips the app's onCallback and beforeSessionSaved hooks", async () => {
+    const onCallback = onCallbackSpy();
+    const beforeSessionSaved = vi.fn(async (session) => session);
+    const { browser } = newBrowser({ onCallback, beforeSessionSaved });
 
-    const maxAge = res.cookies.get("__session")?.maxAge;
-    expect(maxAge).toBeGreaterThan(590);
-    expect(maxAge).toBeLessThanOrEqual(600);
+    await loginAs(browser, signedInClaims());
+
+    expect(onCallback).not.toHaveBeenCalled();
+    expect(beforeSessionSaved).not.toHaveBeenCalled();
   });
 
-  it("never rolls the session past the cap", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      ...agentClaims(),
-      exp: epoch() + 600
-    });
+  it("caps the session at the join's deadline, not the rolling session lifetime", async () => {
+    const { browser } = newBrowser();
 
-    // Any non-SDK path rolls the session.
-    const res = await auth0.middleware(browser.request("/products"));
-    const maxAge = res.cookies.get("__session")?.maxAge;
-    expect(maxAge).toBeDefined();
-    expect(maxAge).toBeLessThanOrEqual(600);
+    const { callbackRes } = await loginAs(browser, signedInClaims());
+
+    const cookie = Object.values(setCookies(callbackRes)).find(
+      (c) => c.name.startsWith("__session") && c.value
+    );
+    // The ID token lasts one hour; a normal session lasts a day.
+    expect(cookie?.maxAge).toBeLessThanOrEqual(3600);
   });
 
-  it("ends the session once the join's tokens expire", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      ...agentClaims(),
-      exp: epoch() + 120
-    });
-    expect(await auth0.getSession(browser.request("/"))).not.toBeNull();
+  it("starts a new session from the login, keeping nothing of an earlier one", async () => {
+    const { browser } = newBrowser();
+    await loginAs(browser, {});
 
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
+    await loginAs(browser, signedInClaims());
 
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
+    const session = await sessionOf(browser);
+    expect(session?.user.sub).toBe("auth0|customer");
+    // No refresh token: nothing may extend the session past its deadline.
+    expect(session?.tokenSet.refreshToken).toBeUndefined();
   });
 
-  it("rejects a login whose tokens are about to expire", async () => {
-    const auth0 = createClient();
-    const res = await login(auth0, new Browser(), {
-      ...agentClaims(),
-      exp: epoch() + 5
-    });
+  it("keeps the claims of the ID token in session.user as Auth0 sent them: no hook and no claim filter run", async () => {
+    const { browser } = newBrowser();
 
-    expect(res.status).toBe(500);
-    expect(res.cookies.get("__session")).toBeUndefined();
+    await loginAs(browser, signedInClaims());
+
+    const user = (await sessionOf(browser))?.user;
+    expect(user?.act).toEqual(expect.objectContaining({ poppy_sid: "s_8Hq2" }));
+    // `sid` is not one of the default claims, which the filter would have dropped.
+    expect(user?.sid).toBe(FLOW.sid);
   });
 
-  it("still reports the agent when beforeSessionSaved strips act and every claim", async () => {
-    const auth0 = createClient({
-      beforeSessionSaved: async (session) => ({
-        ...session,
-        user: { sub: session.user.sub },
-        // An app may also try to drop internal state; the SDK restores it.
-        internal: { sid: "x", createdAt: 0 }
-      })
-    });
-    const browser = new Browser();
-    await login(auth0, browser, agentClaims());
+  it("refuses a login whose act holds a Poppy Session that is not well formed", async () => {
+    const onCallback = onCallbackSpy();
+    const { browser } = newBrowser({ onCallback });
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user).toEqual({ sub: "auth0|ana" });
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      kind: "agent",
-      state: "signed_in",
-      sub: "auth0|ana",
-      act: agentAct()
-    });
-  });
+    await loginAs(
+      browser,
+      signedInClaims({ act: agentAct({ poppy_sid: "not valid!" }) })
+    );
 
-  it("reads the Poppy IDs only from inside act, under their own names", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct({ poppy_uid: "u_old_name" }),
-      // Top-level copies are not where the join puts them, so they are ignored.
-      poppy_sid: "s_top",
-      poppy_user_id: "u_top"
-    });
-
-    const context = await auth0.poppy.getContext(browser.request("/"));
-    expect(context).toMatchObject({
-      act: { poppy_sid: "s_8Hq2", poppy_user_id: "u_Q7c1" }
-    });
-    // Nothing is copied out of act onto the context.
-    expect(context).not.toHaveProperty("poppy_sid");
-    expect(context).not.toHaveProperty("poppy_user_id");
-  });
-
-  it("exposes poppy_agent_id when the agent sent one", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct({ poppy_agent_id: "travel_agent" })
-    });
-
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      kind: "agent",
-      act: { poppy_agent_id: "travel_agent" }
-    });
+    const error = onCallback.mock.calls[0][0] as unknown as PoppyError;
+    expect(error.code).toBe("invalid_poppy_agent");
+    expect(await sessionOf(browser)).toBeNull();
   });
 });
 
 describe("Poppy: people", () => {
   it("reports a person for an ordinary login", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const res = await login(auth0, browser, { sub: "auth0|ana" });
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, {});
 
-    expect(res.cookies.get("__session")?.maxAge).toBe(86400);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
+    expect(await contextOf(auth0, browser)).toEqual({ kind: "human" });
   });
 
   it("reports a person for an impersonation actor (no Poppy IDs in act)", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: { sub: "auth0|support-rep" }
-    });
+    const { auth0, browser } = newBrowser();
 
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
+    await loginAs(browser, { act: { sub: "support-agent" } });
+
+    expect(await contextOf(auth0, browser)).toEqual({ kind: "human" });
   });
 
   it("reports a person with no session at all", async () => {
-    const auth0 = createClient();
-    expect(await auth0.poppy.getContext(new Browser().request("/"))).toEqual({
-      kind: "human"
-    });
+    const { auth0, browser } = newBrowser();
+
+    expect(await contextOf(auth0, browser)).toEqual({ kind: "human" });
   });
 
-  it("reports a person when act has only some of the Poppy IDs", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: { sub: agentClientId, poppy_sid: "s_8Hq2" }
-    });
+  it("stores a person's login through the hooks, as without poppy", async () => {
+    const onCallback = onCallbackSpy("/after");
+    const { browser } = newBrowser({ onCallback });
 
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
+    const { callbackRes } = await loginAs(browser, {});
+
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect(locationOf(callbackRes).pathname).toBe("/after");
   });
 });
 
 describe("Poppy: without the poppy option", () => {
-  it("treats an agent login exactly as before", async () => {
-    const auth0 = createClient({ poppy: undefined });
-    const browser = new Browser();
-    const res = await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct(),
-      exp: epoch() + 600
-    });
+  it("treats an agent login exactly as before: an ordinary user session through the hooks", async () => {
+    const onCallback = onCallbackSpy();
+    const auth0 = createClient({ onCallback });
+    const browser = new Browser(auth0);
 
-    // No cap, no extra claims, no agent state.
-    expect(res.cookies.get("__session")?.maxAge).toBe(86400);
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user).toEqual({
-      sub: "auth0|ana",
-      act: expect.objectContaining({ sub: agentClientId })
-    });
-    expect(session?.internal.poppy).toBeUndefined();
+    await loginAs(browser, signedInClaims());
+
+    expect(onCallback).toHaveBeenCalledTimes(1);
+    expect((await sessionOf(browser))?.user.sub).toBe("auth0|customer");
     expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
       kind: "human"
     });
   });
 
   it("stores a guest-shaped login as an ordinary user session, as before", async () => {
-    const auth0 = createClient({ poppy: undefined });
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: agentAct()
-    });
-
-    expect(browser.has("__session")).toBe(true);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-});
-
-describe("Poppy: agent guest", () => {
-  const guestClaims = () => ({
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct(),
-    exp: epoch() + 900
-  });
-
-  it("stores the guest as an anonymous session, never a user session", async () => {
     const auth0 = createClient();
-    const browser = new Browser();
-    const res = await login(auth0, browser, guestClaims(), {
-      path: `/auth/login?${new URLSearchParams({ iss: issuer, target_link_uri: `${appBaseUrl}/cart` })}`
-    });
+    const browser = new Browser(auth0);
 
-    expect(res.status).toBe(307);
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/cart");
-    expect(res.cookies.get("__session")).toBeUndefined();
+    await loginAs(browser, guestClaims());
 
-    const guestCookie = res.cookies.get("auth0_anon");
-    expect(guestCookie?.maxAge).toBeGreaterThan(890);
-    expect(guestCookie?.maxAge).toBeLessThanOrEqual(900);
-
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-    // Works without anonymousSession.enabled: the guest comes from the join.
-    expect(await auth0.getAnonymousSession(browser.request("/"))).toEqual({
-      id: "anon_poppy@7c2e5a1d",
-      accessToken: "at_123",
-      expiresAt: expect.any(Number)
-    });
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "agent",
-      state: "guest",
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: agentAct(),
-      scopes: []
-    });
-  });
-
-  it("skips the app's onCallback and beforeSessionSaved hooks for a guest", async () => {
-    const onCallback = vi.fn(async () => NextResponse.redirect(appBaseUrl));
-    const beforeSessionSaved = vi.fn(async (session) => session);
-    const auth0 = createClient({ onCallback, beforeSessionSaved });
-    const browser = new Browser();
-
-    await login(auth0, browser, guestClaims());
-
-    expect(onCallback).not.toHaveBeenCalled();
-    expect(beforeSessionSaved).not.toHaveBeenCalled();
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
-    });
-  });
-
-  it.each([
-    [
-      "an act that is not a Poppy actor",
-      {
-        sub: "anon_poppy@7c2e5a1d",
-        sub_profile: anonymousSubProfile,
-        act: { sub: "auth0|support-rep" }
-      }
-    ],
-    [
-      "an anon_poppy@ subject without the anonymous sub_profile",
-      { sub: "anon_poppy@7c2e5a1d", act: agentAct() }
-    ],
-    [
-      "an anonymous sub_profile without the anon_poppy@ subject",
-      {
-        sub: "auth0|someone",
-        sub_profile: anonymousSubProfile,
-        act: agentAct()
-      }
-    ]
-  ])("refuses %s, storing nothing", async (_case, claims) => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    const res = await login(auth0, browser, claims);
-
-    expect(res.status).toBe(500);
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("passes a PoppyError to onCallback, naming the failing check", async () => {
-    const received: unknown[] = [];
-    const onCallback = vi.fn(async (error: unknown) => {
-      received.push(error);
-      return new NextResponse("refused", { status: 500 });
-    });
-    const auth0 = createClient({ onCallback });
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await login(auth0, new Browser(), {
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: { sub: agentClientId }
-    });
-
-    const reason = 'act.poppy_sid is missing or not a string ("act" has: sub)';
-    expect(received).toHaveLength(1);
-    const error = received[0] as PoppyError;
-    expect(error).toBeInstanceOf(PoppyError);
-    expect(error.code).toBe(PoppyErrorCode.INVALID_GUEST);
-    expect(error.reason).toBe(reason);
-    expect(error.message).not.toContain("Reason");
-    expect(error.message).not.toContain("poppy_sid");
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining(reason));
-  });
-
-  it("keeps the reason out of the default response body", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const auth0 = createClient();
-
-    const res = await login(auth0, new Browser(), {
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: { sub: agentClientId }
-    });
-
-    expect(res.status).toBe(500);
-    const body = await res.text();
-    expect(body).not.toContain("poppy_sid");
-    expect(body).not.toContain("Reason");
-  });
-
-  it("ends the guest when the join's tokens expire", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      ...guestClaims(),
-      exp: epoch() + 120
-    });
-    expect((await auth0.poppy.getContext(browser.request("/"))).kind).toBe(
-      "agent"
+    expect((await sessionOf(browser))?.user.sub).toBe("anon_poppy@guest1");
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
     );
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
-
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-    expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
-  });
-
-  it("ends an agent's earlier sign-in in this browser (signed-out rejoin)", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
-    expect(browser.has("__session")).toBe(true);
-
-    await login(auth0, browser, guestClaims());
-
-    expect(browser.has("__session")).toBe(false);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
-    });
-  });
-
-  it("ends a person's login in this browser, so the agent never acts as them", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana" });
-    expect(browser.has("__session")).toBe(true);
-
-    await login(auth0, browser, guestClaims());
-
-    expect(browser.has("__session")).toBe(false);
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      kind: "agent",
-      state: "guest",
-      act: { poppy_sid: "s_8Hq2" },
-      scopes: []
-    });
-  });
-
-  it("revokes the refresh token of the session it ends", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { refreshToken: "rt_ana" }
-    );
-
-    await login(auth0, browser, guestClaims());
-
-    expect(revokedTokens).toEqual(["rt_ana"]);
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("still ends the session when the revocation fails", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    server.use(
-      http.post(`${issuer}oauth/revoke`, () =>
-        HttpResponse.json({ error: "server_error" }, { status: 500 })
-      )
-    );
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { refreshToken: "rt_ana" }
-    );
-
-    const res = await login(auth0, browser, guestClaims());
-
-    expect(res.status).toBe(307);
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(true);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("Failed to revoke the refresh token"),
-      expect.anything()
-    );
-  });
-
-  it("leaves no session behind once that guest has ended", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana" });
-    await login(auth0, browser, { ...guestClaims(), exp: epoch() + 120 });
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
-
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-  });
-
-  it("refuses a person's login while the guest is in the browser", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-    const guestCookie = browser.get("auth0_anon");
-
-    const res = await login(auth0, browser, { sub: "auth0|ana" });
-
-    // The default onCallback answers like any other callback error.
-    expect(res.status).toBe(500);
-    expect(res.headers.get("location")).toBeNull();
-    expect(await res.text()).toBe(
-      new PoppyError(PoppyErrorCode.SIGN_IN_REQUIRED).message
-    );
-    // Nothing changes: no session, and the same guest.
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.get("auth0_anon")).toBe(guestCookie);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
-    });
-  });
-
-  it("refuses the same guest coming back, which would otherwise loop", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-    const guestCookie = browser.get("auth0_anon");
-
-    // What a guest's own Log in, or a protected page's redirect to login, gets
-    // back from Auth0: the same guest, in the same Poppy Session.
-    const res = await login(auth0, browser, guestClaims(), {
-      path: "/auth/login?returnTo=%2Fprotected"
-    });
-
-    expect(res.status).toBe(500);
-    expect(res.headers.get("location")).toBeNull();
-    expect(browser.get("auth0_anon")).toBe(guestCookie);
-  });
-
-  it("lets a new guest join replace the guest (a new Poppy Session)", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-
-    const res = await login(auth0, browser, {
-      ...guestClaims(),
-      act: agentAct({ poppy_sid: "s_new" })
-    });
-
-    expect(res.status).toBe(307);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest",
-      act: { poppy_sid: "s_new" }
-    });
-  });
-
-  it("lets a signed-in agent join replace the guest", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-
-    const res = await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct()
-    });
-
-    expect(res.status).toBe(307);
-    expect(browser.has("auth0_anon")).toBe(false);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "signed_in"
-    });
-  });
-
-  it("doesn't let an ended guest block a person's login, and clears it", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { ...guestClaims(), exp: epoch() + 120 });
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
-
-    const res = await login(auth0, browser, { sub: "auth0|ana" });
-
-    expect(res.status).toBe(307);
-    expect(browser.has("__session")).toBe(true);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("passes the refusal to the app's onCallback", async () => {
-    const onCallback = vi.fn(
-      async () => new NextResponse("custom", { status: 403 })
-    );
-    const auth0 = createClient({ onCallback });
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-    onCallback.mockClear();
-
-    const res = await login(auth0, browser, { sub: "auth0|ana" });
-
-    expect(await res.text()).toBe("custom");
-    expect(onCallback).toHaveBeenCalledWith(
-      expect.objectContaining({ code: PoppyErrorCode.SIGN_IN_REQUIRED }),
-      expect.anything(),
-      null
-    );
-  });
-
-  it("refuses a guest login in a popup", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const res = await login(auth0, browser, guestClaims(), {
-      path: "/auth/login?challengeMode=popup"
-    });
-
-    expect(await res.text()).toContain("poppy_guest_not_supported");
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("reports an invalid guest in a popup as invalid_poppy_guest, through onCallback", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const onCallback = vi.fn(async () => new NextResponse("unused"));
-    const auth0 = createClient({ onCallback });
-    const browser = new Browser();
-
-    const res = await login(
-      auth0,
-      browser,
-      {
-        sub: "anon_poppy@7c2e5a1d",
-        sub_profile: anonymousSubProfile,
-        act: { sub: agentClientId }
-      },
-      { path: "/auth/login?challengeMode=popup" }
-    );
-
-    const body = await res.text();
-    expect(body).toContain("invalid_poppy_guest");
-    expect(body).not.toContain("poppy_sid");
-    expect(onCallback).toHaveBeenCalledWith(
-      expect.objectContaining({ code: PoppyErrorCode.INVALID_GUEST }),
-      expect.anything(),
-      null
-    );
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("refuses a person's popup login while the guest is in the browser", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-
-    const res = await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { path: "/auth/login?challengeMode=popup" }
-    );
-
-    expect(await res.text()).toContain("poppy_sign_in_required");
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(true);
-  });
-});
-
-describe("Poppy: rejoin as the customer", () => {
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
-
-  it("replaces the guest with the customer's session and keeps the Session ID", async () => {
-    const auth0 = createClient({
-      anonymousSession: { enabled: true, clearAnonymousSessionOnLogin: false }
-    });
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims);
-    expect(browser.has("auth0_anon")).toBe(true);
-
-    // The rejoin's /auth/login must not mint an anonymous transfer ticket from
-    // the guest cookie (no /anonymous/token call, no ticket on /authorize).
-    const { authorizeUrl } = await startLogin(auth0, browser, "/auth/login");
-    expect(authorizeUrl.searchParams.has("anon_transfer_token")).toBe(false);
-    expect(anonymousTokenRequests).toBe(0);
-
-    await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
-
-    // Deleted even though clearAnonymousSessionOnLogin is false.
-    expect(browser.has("auth0_anon")).toBe(false);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      kind: "agent",
-      state: "signed_in",
-      act: { poppy_sid: "s_8Hq2" }
-    });
-  });
-
-  it("leaves an ordinary anonymous session alone when clearAnonymousSessionOnLogin is false", async () => {
-    const auth0 = createClient({
-      anonymousSession: { enabled: true, clearAnonymousSessionOnLogin: false }
-    });
-    const browser = new Browser();
-    browser.set("auth0_anon", await plainAnonymousCookie());
-
-    // A plain anonymous session mints a transfer ticket at login; that is the
-    // existing behaviour and is not under test here, so answer it.
-    server.use(
-      http.post(`${issuer}anonymous/token`, () =>
-        HttpResponse.json({
-          token_type: "N_A",
-          anon_transfer_token: "ticket",
-          expires_in: 60
-        })
-      )
-    );
-
-    await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
-
-    expect(browser.has("auth0_anon")).toBe(true);
-  });
-});
-
-describe("Poppy: logout", () => {
-  const guestClaims = () => ({
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  });
-
-  async function logout(
-    auth0: Auth0Client,
-    browser: Browser,
-    path = "/auth/logout"
-  ) {
-    const res = await auth0.middleware(browser.request(path));
-    browser.absorb(res);
-    return res;
-  }
-
-  it("logs a guest out through Auth0 and deletes the guest cookie", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims());
-    expect(browser.has("auth0_anon")).toBe(true);
-
-    const res = await logout(auth0, browser, "/auth/logout?returnTo=%2Fbye");
-
-    const location = new URL(res.headers.get("location")!);
-    expect(location.host).toBe(domain);
-    expect(location.pathname).toBe("/v2/logout");
-    expect(location.searchParams.get("returnTo")).toBe("/bye");
-    expect(location.searchParams.get("client_id")).toBe(clientId);
-    expect(browser.has("auth0_anon")).toBe(false);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-  });
-
-  it("logs out a guest that has already ended the same way", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { ...guestClaims(), exp: epoch() + 120 });
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
-
-    const res = await logout(auth0, browser);
-    expect(new URL(res.headers.get("location")!).host).toBe(domain);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("still deletes a guest cookie found next to a person's session", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const auth0 = createClient();
-    // A guest join ends a person's session, so put the two together by hand,
-    // as a browser from before that change could have them.
-    const guestBrowser = new Browser();
-    await login(auth0, guestBrowser, guestClaims());
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana" });
-    browser.set("auth0_anon", guestBrowser.get("auth0_anon")!);
-    expect(browser.has("__session")).toBe(true);
-    expect(browser.has("auth0_anon")).toBe(true);
-
-    const res = await logout(auth0, browser);
-
-    // The person's session is Auth0's to end, so this logout still goes there.
-    expect(new URL(res.headers.get("location")!).host).toBe(domain);
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("clears the guest when logout can't reach Auth0", async () => {
-    const browser = new Browser();
-    const auth0 = createClient();
-    await login(auth0, browser, guestClaims());
-
-    // A new client has no cached discovery, so the failure below is hit.
-    server.use(
-      http.get(`${issuer}.well-known/openid-configuration`, () =>
-        HttpResponse.json({ error: "down" }, { status: 500 })
-      )
-    );
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const res = await logout(createClient(), browser);
-
-    expect(res.status).toBe(500);
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("leaves an ordinary anonymous session to Auth0's logout, as before", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    browser.set("auth0_anon", await plainAnonymousCookie());
-
-    const res = await logout(auth0, browser);
-
-    expect(new URL(res.headers.get("location")!).host).toBe(domain);
-    expect(browser.has("auth0_anon")).toBe(true);
-  });
-
-  describe("uses /v2/logout for a guest's logout only", () => {
-    // The tenant advertises RP-initiated logout, which "auto" would choose.
-    function advertiseRpInitiatedLogout() {
-      server.use(
-        http.get(`${issuer}.well-known/openid-configuration`, () =>
-          HttpResponse.json({
-            ...createAuthorizationServerMetadata(domain, { issuer }),
-            end_session_endpoint: `${issuer}oidc/logout`
-          })
-        )
-      );
-    }
-
-    async function logoutPath(auth0: Auth0Client, browser: Browser) {
-      const res = await logout(auth0, browser);
-      return new URL(res.headers.get("location")!).pathname;
-    }
-
-    it("uses it for an agent guest", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient();
-      const browser = new Browser();
-      await login(auth0, browser, guestClaims());
-
-      expect(await logoutPath(auth0, browser)).toBe("/v2/logout");
-    });
-
-    it("uses it for a guest even when logoutStrategy is oidc", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient({ logoutStrategy: "oidc" });
-      const browser = new Browser();
-      await login(auth0, browser, guestClaims());
-
-      expect(await logoutPath(auth0, browser)).toBe("/v2/logout");
-    });
-
-    it("keeps the configured strategy for a signed-in agent", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient();
-      const browser = new Browser();
-      await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
-
-      expect(await logoutPath(auth0, browser)).toBe("/oidc/logout");
-    });
-
-    it("keeps the configured strategy for a person", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient();
-      const browser = new Browser();
-      await login(auth0, browser, { sub: "auth0|ana" });
-
-      expect(await logoutPath(auth0, browser)).toBe("/oidc/logout");
-    });
-
-    it("changes nothing without the poppy option", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient({ poppy: undefined });
-      const browser = new Browser();
-      await login(auth0, browser, { sub: "auth0|ana" });
-
-      expect(await logoutPath(auth0, browser)).toBe("/oidc/logout");
-    });
-
-    it("uses it with no session and no guest cookie, since Auth0 may still hold a guest", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient();
-
-      expect(await logoutPath(auth0, new Browser())).toBe("/v2/logout");
-    });
-
-    it("keeps the configured strategy with no session without the poppy option", async () => {
-      advertiseRpInitiatedLogout();
-      const auth0 = createClient({ poppy: undefined });
-
-      expect(await logoutPath(auth0, new Browser())).toBe("/oidc/logout");
-    });
   });
 });
 
 describe("Poppy: context route", () => {
-  async function getContextRoute(
-    auth0: Auth0Client,
-    browser: Browser,
-    path = "/auth/poppy-context"
-  ) {
-    return auth0.middleware(browser.request(path));
-  }
-
   it("returns a person", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana" });
+    const { browser } = newBrowser();
 
-    const res = await getContextRoute(auth0, browser);
+    const res = await browser.get("/auth/poppy-context");
+
     expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toContain("no-store");
     expect(await res.json()).toEqual({ kind: "human" });
+    expect(res.headers.get("cache-control")).toContain("no-store");
   });
 
   it("returns a guest, the same as the server", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: agentAct()
-    });
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, guestClaims());
 
-    const res = await getContextRoute(auth0, browser);
-    expect(await res.json()).toEqual(
-      await auth0.poppy.getContext(browser.request("/"))
-    );
+    const res = await browser.get("/auth/poppy-context");
+
+    expect(await res.json()).toEqual(await contextOf(auth0, browser));
   });
 
   it("returns a signed-in agent with its scopes, and no tokens", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
+    const { browser } = newBrowser();
+    await loginAs(browser, signedInClaims());
 
-    const res = await getContextRoute(auth0, browser);
-    const body = await res.json();
-    expect(body).toEqual({
+    const body = await (await browser.get("/auth/poppy-context")).json();
+
+    expect(body).toMatchObject({
       kind: "agent",
       state: "signed_in",
-      sub: "auth0|ana",
-      act: agentAct(),
-      scopes: ["openid", "profile", "orders:write"]
+      scopes: ["openid", "profile", "email", "offline_access"]
     });
-    expect(JSON.stringify(body)).not.toContain("at_123");
+    expect(JSON.stringify(body)).not.toContain("access-token-1");
   });
 
   it("answers 404 without the poppy option", async () => {
-    const auth0 = createClient({ poppy: undefined });
-    const res = await getContextRoute(auth0, new Browser());
+    const browser = new Browser(createClient());
+
+    const res = await browser.get("/auth/poppy-context");
+
     expect(res.status).toBe(404);
   });
 
   it("can be mounted on a custom path", async () => {
-    const auth0 = createClient({ routes: { poppyContext: "/api/who" } });
-    const res = await getContextRoute(auth0, new Browser(), "/api/who");
-    expect(await res.json()).toEqual({ kind: "human" });
+    const { browser } = newBrowser({ routes: { poppyContext: "/api/poppy" } });
+
+    const custom = await browser.get("/api/poppy");
+    const standard = await browser.get("/auth/poppy-context");
+
+    expect(await custom.json()).toEqual({ kind: "human" });
+    expect(standard.headers.get("x-middleware-next")).toBe("1");
   });
 });
 
-describe("Poppy: the context mirrors the ID token", () => {
-  // The act on an RFD join token, plus a claim Auth0 may add later.
-  const fullAct = {
-    sub: "agt_gZameUasxQq5wLiFTW7rxF",
-    sub_profile: "ai_agent",
-    client_id: "tpc_ckhGFm35ZX7SVZfnEHKkae",
-    poppy_sid: "g4B43922Ut9eOkjgDb7xFA",
-    poppy_user_id: "n9YYwSTyEXoeF1tr3Yr_-A",
-    poppy_agent_id: "muse-12q1312",
-    iss: issuer,
-    future_claim: { nested: true }
-  };
+describe("Poppy: third-party-initiated login", () => {
+  const issuerParam = () => tenant.issuer;
 
-  it("keeps the token's sub and sub_profile and the whole act for an agent guest", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: fullAct
-    });
+  it("lands on target_link_uri and forwards neither parameter to /authorize", async () => {
+    const { browser } = newBrowser();
+    const query = {
+      iss: issuerParam(),
+      target_link_uri: `${FLOW.appBaseUrl}/cart`,
+      screen_hint: "signup"
+    };
 
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "agent",
-      state: "guest",
-      sub: "anon_poppy@7c2e5a1d",
-      sub_profile: anonymousSubProfile,
-      act: fullAct,
-      scopes: []
-    });
+    const { authorizeUrl, callbackRes } = await loginAs(
+      browser,
+      guestClaims(),
+      { query }
+    );
+
+    expect(authorizeUrl.searchParams.has("iss")).toBe(false);
+    expect(authorizeUrl.searchParams.has("target_link_uri")).toBe(false);
+    expect(authorizeUrl.searchParams.get("screen_hint")).toBe("signup");
+    expect(locationOf(callbackRes).pathname).toBe("/cart");
   });
 
-  it("keeps them for a signed-in agent even when beforeSessionSaved strips session.user", async () => {
-    const auth0 = createClient({
-      beforeSessionSaved: async (session) => ({
-        ...session,
-        user: { sub: session.user.sub }
-      })
-    });
-    const browser = new Browser();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: fullAct
+  it("ignores a cross-origin target_link_uri", async () => {
+    const { browser } = newBrowser();
+
+    const { callbackRes } = await loginAs(browser, guestClaims(), {
+      query: {
+        iss: issuerParam(),
+        target_link_uri: "https://evil.example/steal"
+      }
     });
 
-    // The hook removed act from session.user...
-    expect((await auth0.getSession(browser.request("/")))?.user).toEqual({
-      sub: "auth0|ana"
-    });
-    // ...but the agent state is kept apart, so the context still has them.
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "agent",
-      state: "signed_in",
-      sub: "auth0|ana",
-      act: fullAct,
-      scopes: ["openid", "profile", "orders:write"]
-    });
+    expect(locationOf(callbackRes).origin).toBe(FLOW.appBaseUrl);
+    expect(locationOf(callbackRes).pathname).toBe("/");
   });
 
-  it("leaves sub_profile out when the token has none", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana", act: fullAct });
+  it("refuses a login whose iss is not the configured issuer", async () => {
+    const { browser } = newBrowser();
 
-    expect(
-      await auth0.poppy.getContext(browser.request("/"))
-    ).not.toHaveProperty("sub_profile");
+    const res = await browser.get(
+      "/auth/login?iss=https://other.example/&target_link_uri=/cart"
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("iss");
+    expect(browser.cookieNames).toEqual([]);
+  });
+
+  it("without the poppy option, still forwards both parameters as before", async () => {
+    const browser = new Browser(createClient());
+
+    const res = await browser.get(
+      `/auth/login?iss=${encodeURIComponent(issuerParam())}&target_link_uri=${encodeURIComponent("/cart")}`
+    );
+
+    const authorizeUrl = locationOf(res);
+    expect(authorizeUrl.searchParams.get("iss")).toBe(issuerParam());
+    expect(authorizeUrl.searchParams.get("target_link_uri")).toBe("/cart");
+  });
+});
+
+describe("Poppy: logout", () => {
+  it("logs a guest out through /v2/logout and deletes the guest cookie", async () => {
+    const { browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+
+    const res = await browser.get("/auth/logout");
+
+    expect(locationOf(res).pathname).toBe("/v2/logout");
+    expect(deletedCookies(res).some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      true
+    );
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
+    );
+  });
+
+  it("keeps the configured strategy for a signed-in agent and for a person", async () => {
+    for (const claims of [signedInClaims(), {}]) {
+      const { browser } = newBrowser();
+      await loginAs(browser, claims);
+
+      const res = await browser.get("/auth/logout");
+
+      expect(locationOf(res).pathname).toBe("/oidc/logout");
+    }
+  });
+
+  it("uses /v2/logout with no session and no guest cookie, since Auth0 may still hold a guest", async () => {
+    const { browser } = newBrowser();
+
+    const res = await browser.get("/auth/logout");
+
+    expect(locationOf(res).pathname).toBe("/v2/logout");
+  });
+
+  it("changes nothing without the poppy option", async () => {
+    const browser = new Browser(createClient());
+
+    const res = await browser.get("/auth/logout");
+
+    expect(locationOf(res).pathname).toBe("/oidc/logout");
   });
 });
 
 describe("Poppy: other logins over a guest", () => {
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
+  const VERIFY = "/auth/passwordless/verify";
 
-  // Passkey and passwordless logins exchange tokens without a nonce.
-  async function personTokens(
-    claims: jose.JWTPayload = { sub: "auth0|ana", sid: "auth0-sid" }
-  ) {
-    tokenResponse = {
-      access_token: "at_person",
-      token_type: "Bearer",
-      expires_in: 36000,
-      scope: "openid profile",
-      id_token: await new jose.SignJWT(claims)
-        .setProtectedHeader({ alg: "RS256", kid: "k1" })
-        .setIssuer(issuer)
-        .setAudience(clientId)
-        .setIssuedAt()
-        .setExpirationTime(typeof claims.exp === "number" ? claims.exp : "2h")
-        .sign(keyPair.privateKey)
-    };
-  }
+  it("refuses a passwordless login with a 403 and the Poppy error code", async () => {
+    const { browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+    tenant.idTokenClaims = {};
 
-  async function guestBrowser(auth0: Auth0Client) {
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims);
-    expect(browser.has("auth0_anon")).toBe(true);
-    return browser;
-  }
-
-  it("refuses a passkey login", async () => {
-    const auth0 = createClient();
-    const browser = await guestBrowser(auth0);
-    await personTokens();
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passkey/get-token", {
-        json: {
-          authSession: "test-auth-session",
-          authResponse: {
-            id: "cred-id",
-            rawId: "cred-raw-id",
-            type: "public-key",
-            response: {
-              clientDataJSON: "clientDataJSON-base64url",
-              authenticatorData: "authenticatorData-base64url",
-              signature: "signature-base64url"
-            }
-          }
-        }
-      })
-    );
-    browser.absorb(res);
+    const res = await browser.post(VERIFY, {
+      connection: "email",
+      email: "user@example.com",
+      verificationCode: "123456"
+    });
 
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
       error: "poppy_sign_in_required",
-      error_description: expect.stringContaining(
-        "only a signed-in agent join can replace it"
-      )
+      error_description: expect.any(String)
     });
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(true);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(await sessionOf(browser)).toBeNull();
   });
 
-  it("refuses a passwordless login", async () => {
-    const auth0 = createClient();
-    const browser = await guestBrowser(auth0);
-    await personTokens();
+  it("refuses a guest login that does not come through the redirect callback", async () => {
+    const { browser } = newBrowser();
+    tenant.idTokenClaims = guestClaims();
 
-    const res = await auth0.middleware(
-      browser.request("/auth/passwordless/verify", {
-        json: {
-          connection: "email",
-          email: "ana@example.com",
-          verificationCode: "123456"
-        }
-      })
-    );
-    browser.absorb(res);
+    const res = await browser.post(VERIFY, {
+      connection: "email",
+      email: "user@example.com",
+      verificationCode: "123456"
+    });
 
     expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("poppy_sign_in_required");
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(true);
-  });
-
-  // Auth0 doesn't send Poppy act claims through these grants, but if it did,
-  // the session must be recorded as the agent's and capped, as at the callback.
-  const signedInAgentClaims = {
-    sub: "auth0|ana",
-    sid: "auth0-sid",
-    act: agentAct()
-  };
-
-  async function expectSignedInAgent(auth0: Auth0Client, browser: Browser) {
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.internal.poppy?.act).toMatchObject({
-      poppy_sid: "s_8Hq2"
-    });
-    expect(session?.internal.sessionExpiresAt).toBe(
-      session?.internal.poppy?.sessionExpiresAt
+    expect((await res.json()).error).toBe("poppy_guest_not_supported");
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
     );
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      kind: "agent",
-      state: "signed_in",
-      sub: "auth0|ana"
-    });
-  }
-
-  it("records a signed-in agent through a passkey login", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(signedInAgentClaims);
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passkey/get-token", {
-        json: {
-          authSession: "test-auth-session",
-          authResponse: {
-            id: "cred-id",
-            rawId: "cred-raw-id",
-            type: "public-key",
-            response: {
-              clientDataJSON: "clientDataJSON-base64url",
-              authenticatorData: "authenticatorData-base64url",
-              signature: "signature-base64url"
-            }
-          }
-        }
-      })
-    );
-    browser.absorb(res);
-
-    expect(res.status).toBe(200);
-    await expectSignedInAgent(auth0, browser);
   });
 
   it("records a signed-in agent through a passwordless login", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(signedInAgentClaims);
+    const { auth0, browser } = newBrowser();
+    tenant.idTokenClaims = signedInClaims();
 
-    const res = await auth0.middleware(
-      browser.request("/auth/passwordless/verify", {
-        json: {
-          connection: "email",
-          email: "ana@example.com",
-          verificationCode: "123456"
-        }
-      })
-    );
-    browser.absorb(res);
+    const res = await browser.post(VERIFY, {
+      connection: "email",
+      email: "user@example.com",
+      verificationCode: "123456"
+    });
 
     expect(res.status).toBe(200);
-    await expectSignedInAgent(auth0, browser);
-  });
-
-  // These routes decode the token response's ID token without the callback's
-  // checks, so an agent with an exp that isn't in seconds must be refused.
-  const agentWithBadExp = {
-    sub: "auth0|ana",
-    sid: "auth0-sid",
-    act: agentAct(),
-    exp: Date.now() + 600_000
-  };
-
-  it("refuses an agent whose exp is not in seconds through a passkey login", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(agentWithBadExp);
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passkey/get-token", {
-        json: {
-          authSession: "test-auth-session",
-          authResponse: {
-            id: "cred-id",
-            rawId: "cred-raw-id",
-            type: "public-key",
-            response: {
-              clientDataJSON: "clientDataJSON-base64url",
-              authenticatorData: "authenticatorData-base64url",
-              signature: "signature-base64url"
-            }
-          }
-        }
-      })
-    );
-    browser.absorb(res);
-
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("invalid_poppy_agent");
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("refuses an agent whose exp is not in seconds through a passwordless login", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(agentWithBadExp);
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passwordless/verify", {
-        json: {
-          connection: "email",
-          email: "ana@example.com",
-          verificationCode: "123456"
-        }
-      })
-    );
-    browser.absorb(res);
-
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("invalid_poppy_agent");
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  // Guests come from a browser join only. A guest's tokens through these
-  // routes must never become a user session.
-  it("refuses guest tokens through a passkey login", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(guestClaims);
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passkey/get-token", {
-        json: {
-          authSession: "test-auth-session",
-          authResponse: {
-            id: "cred-id",
-            rawId: "cred-raw-id",
-            type: "public-key",
-            response: {
-              clientDataJSON: "clientDataJSON-base64url",
-              authenticatorData: "authenticatorData-base64url",
-              signature: "signature-base64url"
-            }
-          }
-        }
-      })
-    );
-    browser.absorb(res);
-
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("poppy_guest_not_supported");
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-
-  it("refuses guest tokens through a passwordless login", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await personTokens(guestClaims);
-
-    const res = await auth0.middleware(
-      browser.request("/auth/passwordless/verify", {
-        json: {
-          connection: "email",
-          email: "ana@example.com",
-          verificationCode: "123456"
-        }
-      })
-    );
-    browser.absorb(res);
-
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toBe("poppy_guest_not_supported");
-    expect(browser.has("__session")).toBe(false);
-    expect(browser.has("auth0_anon")).toBe(false);
-  });
-});
-
-describe("Poppy: a guest outlives its access token", () => {
-  // The join's ID token (the Poppy Session) lasts 2 hours; the API access
-  // token only 60 seconds.
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
-
-  async function guestWithStaleToken(auth0: Auth0Client) {
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims, { expiresIn: 60 });
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 61 * 1000);
-    return browser;
-  }
-
-  it("is still the guest once its access token has expired", async () => {
-    const auth0 = createClient();
-    const browser = await guestWithStaleToken(auth0);
-
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
+    expect(await contextOf(auth0, browser)).toMatchObject({
       kind: "agent",
-      state: "guest"
-    });
-    // No usable token until it's renewed.
-    expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
-  });
-
-  it("still refuses a person's login then", async () => {
-    const auth0 = createClient();
-    const browser = await guestWithStaleToken(auth0);
-
-    const res = await login(auth0, browser, { sub: "auth0|ana" });
-
-    expect(res.status).toBe(500);
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("renews the token when the same guest comes back, for example from a silent login", async () => {
-    const auth0 = createClient();
-    const browser = await guestWithStaleToken(auth0);
-
-    const res = await login(auth0, browser, guestClaims, {
-      path: "/auth/login?prompt=none&returnTo=%2Fcart",
-      expiresIn: 60,
-      accessToken: "at_renewed"
-    });
-
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/cart");
-    expect(
-      (await auth0.getAnonymousSession(browser.request("/")))?.accessToken
-    ).toBe("at_renewed");
-
-    // Renewed once: the same guest coming back from an interactive login,
-    // which is what a protected page sends, is refused, so it can't loop.
-    const again = await login(auth0, browser, guestClaims, {
-      path: "/auth/login?returnTo=%2Fcart"
-    });
-    expect(again.status).toBe(500);
-    expect(await again.text()).toMatch(
-      /returned the agent guest that is already in this browser/
-    );
-  });
-
-  it("treats the same guest from a silent login as a refresh, even with a valid token", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims, { expiresIn: 60 });
-
-    const res = await login(auth0, browser, guestClaims, {
-      path: "/auth/login?prompt=none&returnTo=%2Fcart",
-      expiresIn: 60,
-      accessToken: "at_refreshed"
-    });
-
-    expect(new URL(res.headers.get("location")!).pathname).toBe("/cart");
-    expect(
-      (await auth0.getAnonymousSession(browser.request("/")))?.accessToken
-    ).toBe("at_refreshed");
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
-    });
-  });
-
-  it("keeps the first join's deadline when it renews, though the new token's exp is later", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const joinedAt = epoch();
-    // Auth0 keeps its session at 2 hours from the join, but gives each
-    // silent login fresh tokens with a later exp.
-    await login(
-      auth0,
-      browser,
-      { ...guestClaims, exp: joinedAt + 120 },
-      { expiresIn: 60 }
-    );
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 61 * 1000);
-
-    await login(
-      auth0,
-      browser,
-      { ...guestClaims, exp: epoch() + 7200 },
-      {
-        path: "/auth/login?prompt=none",
-        expiresIn: 60,
-        accessToken: "at_renewed"
-      }
-    );
-    expect(
-      (await auth0.getAnonymousSession(browser.request("/")))?.accessToken
-    ).toBe("at_renewed");
-
-    // Past the first join's exp, the guest has ended.
-    vi.setSystemTime((joinedAt + 121) * 1000);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-  });
-
-  it("ends when its Poppy Session ends", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(
-      auth0,
-      browser,
-      { ...guestClaims, exp: epoch() + 120 },
-      { expiresIn: 60 }
-    );
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 121 * 1000);
-
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
+      state: "signed_in"
     });
   });
 });
 
-describe("Poppy: cookies that aren't a session", () => {
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
+describe("Poppy: popup login", () => {
+  it("refuses a guest login in a popup, through onCallback", async () => {
+    const onCallback = onCallbackSpy();
+    const { auth0, browser } = newBrowser({ onCallback });
 
-  it("ignores a guest cookie copied into the session cookie", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims);
-
-    // The cookies share one key, so the copy decrypts.
-    browser.set("__session", browser.get("auth0_anon")!);
-
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
+    const { callbackRes } = await loginAs(browser, guestClaims(), {
+      query: { challengeMode: "popup" }
     });
-  });
-});
 
-describe("Poppy: a leftover session made for another domain", () => {
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
-
-  // A session made for another domain: it reads as no session, with an error.
-  async function otherDomainSession() {
-    return encrypt(
-      {
-        user: { sub: "auth0|ana" },
-        tokenSet: { accessToken: "at_other", expiresAt: epoch() + 3600 },
-        internal: {
-          sid: "sid_other",
-          createdAt: epoch(),
-          mcd: { domain: "other.example", issuer: "https://other.example/" }
-        }
-      },
-      secret,
-      epoch() + 3600
+    const error = onCallback.mock.calls[0][0] as unknown as PoppyError;
+    expect(error.code).toBe("poppy_guest_not_supported");
+    expect(await callbackRes.text()).toContain("poppy_guest_not_supported");
+    expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+      false
     );
-  }
-
-  it("is deleted by a guest join", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    browser.set("__session", await otherDomainSession());
-
-    await login(auth0, browser, guestClaims);
-
-    expect(browser.has("auth0_anon")).toBe(true);
-    expect(browser.has("__session")).toBe(false);
+    expect((await contextOf(auth0, browser)).kind).toBe("human");
   });
 
-  it("doesn't hide a guest from the context, on the server or the route", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims);
-    browser.set("__session", await otherDomainSession());
+  it("answers a signed-in agent's popup login with the page for the opener window", async () => {
+    const onCallback = onCallbackSpy();
+    const { auth0, browser } = newBrowser({ onCallback });
 
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
+    const { callbackRes } = await loginAs(browser, signedInClaims(), {
+      query: { challengeMode: "popup" }
     });
-    const res = await auth0.middleware(browser.request("/auth/poppy-context"));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ state: "guest" });
-  });
-});
 
-describe("Poppy: popup merge", () => {
-  it("replaces the session with the agent's when its popup login finds one", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { scope: "openid profile admin:all", refreshToken: "rt_ana" }
-    );
-
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana", act: agentAct() },
-      {
-        path: "/auth/login?challengeMode=popup",
-        scope: "openid profile orders:write",
-        accessToken: "at_agent"
-      }
-    );
-
-    const session = await auth0.getSession(browser.request("/"));
-    // The agent's own tokens, not the person's: no merge of the two.
-    expect(session?.tokenSet.accessToken).toBe("at_agent");
-    expect(session?.tokenSet.refreshToken).toBeUndefined();
-    expect(session?.tokenSet.scope).toBe("openid profile orders:write");
-    expect(session?.internal.poppy?.act).toMatchObject({ poppy_sid: "s_8Hq2" });
-    expect(session?.internal.sessionExpiresAt).toBe(
-      session?.internal.poppy?.sessionExpiresAt
-    );
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
+    expect(callbackRes.status).toBe(200);
+    expect(await callbackRes.text()).toContain("auth0|customer");
+    expect(onCallback).not.toHaveBeenCalled();
+    expect(await contextOf(auth0, browser)).toMatchObject({
       kind: "agent",
-      state: "signed_in",
-      scopes: ["openid", "profile", "orders:write"]
+      state: "signed_in"
     });
-  });
-
-  it("still merges a person's popup login into the session", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { refreshToken: "rt_ana" }
-    );
-
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { path: "/auth/login?challengeMode=popup", accessToken: "at_step_up" }
-    );
-
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.tokenSet.refreshToken).toBe("rt_ana");
   });
 });
 
-describe("Poppy: sessions that carry a property named poppy", () => {
-  // An app's hook may add any top-level property; only `user` and `tokenSet`
-  // make a session.
-  it.each([
-    ["with the poppy option", {}],
-    ["without the poppy option", { poppy: undefined }]
-  ])("are still sessions, %s", async (_case, options) => {
-    const auth0 = createClient({
-      ...options,
-      beforeSessionSaved: async (session) => ({
-        ...session,
-        poppy: { appData: true }
-      })
-    });
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana" });
-
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user.sub).toBe("auth0|ana");
-  });
-});
-
-describe("Poppy: round-2 review", () => {
-  const guestClaims = {
-    sub: "anon_poppy@7c2e5a1d",
-    sub_profile: anonymousSubProfile,
-    act: agentAct()
-  };
-
-  it("refuses createAnonymousSession() over a guest whose access token has expired, and keeps the guest", async () => {
-    const auth0 = createClient({ anonymousSession: { enabled: true } });
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims, { expiresIn: 60 });
-    const guestCookie = browser.get("auth0_anon");
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 61 * 1000);
-
-    // The common pattern: no usable anonymous session, so create one.
-    expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
-    const res = NextResponse.next();
-    await expect(
-      auth0.createAnonymousSession(browser.request("/"), res)
-    ).rejects.toMatchObject({ code: "poppy_guest_active" });
-
-    expect(res.cookies.get("auth0_anon")).toBeUndefined();
-    expect(browser.get("auth0_anon")).toBe(guestCookie);
-    expect(anonymousTokenRequests).toBe(0);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
-      state: "guest"
-    });
-  });
-
-  it("replaces a signed-in agent's session when another person logs in through a popup", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, { sub: "auth0|ana", act: agentAct() });
-
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|bob", email: "bob@example.com" },
-      {
-        path: "/auth/login?challengeMode=popup",
-        refreshToken: "rt_bob",
-        accessToken: "at_bob"
-      }
-    );
-
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.user.sub).toBe("auth0|bob");
-    expect(session?.user.act).toBeUndefined();
-    expect(session?.internal.poppy).toBeUndefined();
-    expect(session?.tokenSet.accessToken).toBe("at_bob");
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-  });
-
-  it("keeps a signed-in agent's first deadline when the same agent logs in again", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const joinedAt = epoch();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct(),
-      exp: joinedAt + 600
+describe("auth0.poppy", () => {
+  it("getVisitor says none, a user or a guest", async () => {
+    const { auth0, browser } = newBrowser();
+    expect(await auth0.poppy.getVisitor(browser.request("/"))).toEqual({
+      kind: "none"
     });
 
-    // A silent login in the same Poppy Session: Auth0 returns a later exp.
-    await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana", act: agentAct(), exp: joinedAt + 7200 },
-      { path: "/auth/login?prompt=none" }
-    );
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.internal.poppy?.sessionExpiresAt).toBe(joinedAt + 600);
-
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime((joinedAt + 3600) * 1000);
-    expect(await auth0.getSession(browser.request("/"))).toBeNull();
-  });
-
-  it("takes the new deadline for an agent in a new Poppy Session", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const joinedAt = epoch();
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct(),
-      exp: joinedAt + 600
+    await loginAs(browser, {});
+    expect(await auth0.poppy.getVisitor(browser.request("/"))).toMatchObject({
+      kind: "user",
+      user: { sub: FLOW.sub }
     });
 
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct({ poppy_sid: "s_new" }),
-      exp: joinedAt + 7200
-    });
-
-    const session = await auth0.getSession(browser.request("/"));
-    expect(session?.internal.poppy?.sessionExpiresAt).toBe(joinedAt + 7200);
-  });
-
-  it("keeps a guest's deadline when it comes back inside the read leeway, just before its deadline", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    const joinedAt = epoch();
-    await login(auth0, browser, { ...guestClaims, exp: joinedAt + 120 });
-    vi.useFakeTimers({ toFake: ["Date"] });
-    // 15 seconds before the deadline: inside the 30-second read leeway, so
-    // the guest already reads as ended, but its cookie is still there.
-    vi.setSystemTime((joinedAt + 105) * 1000);
-
-    await login(
-      auth0,
-      browser,
-      { ...guestClaims, exp: epoch() + 7200 },
-      { path: "/auth/login?prompt=none" }
-    );
-
-    // Ten minutes after the first deadline, the guest has ended.
-    vi.setSystemTime((joinedAt + 720) * 1000);
-    expect(await auth0.poppy.getContext(browser.request("/"))).toEqual({
-      kind: "human"
-    });
-  });
-
-  it("revokes the refresh token of a login it refuses", async () => {
-    const auth0 = createClient();
-    const browser = new Browser();
-    await login(auth0, browser, guestClaims);
-
-    const res = await login(
-      auth0,
-      browser,
-      { sub: "auth0|ana" },
-      { refreshToken: "rt_refused" }
-    );
-
-    expect(res.status).toBe(500);
-    expect(revokedTokens).toEqual(["rt_refused"]);
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("refuses an agent whose ID token exp is not in seconds, at the callback", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const onCallback = vi.fn(async () => new NextResponse(null));
-    const auth0 = createClient({ onCallback });
-    const browser = new Browser();
-
-    // An exp in milliseconds passes the ID token check but isn't a Unix time
-    // in seconds, so the agent is refused rather than taken as a person.
-    await login(auth0, browser, {
-      sub: "auth0|ana",
-      act: agentAct(),
-      exp: Date.now() + 600_000
-    });
-
-    expect(onCallback).toHaveBeenCalledWith(
-      expect.objectContaining({ code: PoppyErrorCode.INVALID_AGENT }),
-      expect.anything(),
-      null
-    );
-    expect(browser.has("__session")).toBe(false);
-  });
-
-  it("ignores a leftover guest cookie as an anonymous session once Poppy is turned off", async () => {
-    const withPoppy = createClient();
-    const browser = new Browser();
-    await login(withPoppy, browser, guestClaims);
-
-    const withoutPoppy = createClient({
-      poppy: undefined,
-      anonymousSession: { enabled: true }
-    });
-
+    const guestBrowser = newBrowser();
+    await loginAs(guestBrowser.browser, guestClaims());
     expect(
-      await withoutPoppy.getAnonymousSession(browser.request("/"))
-    ).toBeNull();
-    expect(anonymousTokenRequests).toBe(0);
-  });
-});
-
-describe("Poppy: basePath", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("warns at startup that agents can't reach the files under a basePath", () => {
-    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/shop");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    createClient();
-
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'with basePath "/shop", the discovery files are served at /shop/.well-known/poppy.json'
+      await guestBrowser.auth0.poppy.getVisitor(
+        guestBrowser.browser.request("/")
       )
+    ).toMatchObject({ kind: "guest", poppy: { state: "guest" } });
+  });
+
+  it("getGuestAccessToken gives the guest's access token, and undefined without a guest", async () => {
+    const { auth0, browser } = newBrowser();
+    expect(
+      await auth0.poppy.getGuestAccessToken(browser.request("/"))
+    ).toBeUndefined();
+
+    await loginAs(browser, guestClaims());
+
+    expect(
+      await auth0.poppy.getGuestAccessToken(browser.request("/"))
+    ).toMatchObject({ accessToken: "access-token-1" });
+  });
+
+  it("verifyConfig reports what agents would reject", async () => {
+    const { auth0 } = newBrowser();
+
+    const issues = await auth0.poppy.verifyConfig();
+
+    // The test tenant lists no protected resources and no scopes.
+    expect(issues.map((issue) => issue.code)).toContain(
+      "protected_resource_missing"
     );
   });
 
-  it("doesn't warn without a basePath, or without the poppy option", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    createClient();
-    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/shop");
-    createClient({ poppy: undefined });
+  it("parseLoginInitiation gives where to land, and refuses an iss that is not the issuer", async () => {
+    const { auth0 } = newBrowser();
+    const options = { appOrigin: FLOW.appBaseUrl };
 
-    expect(warn).not.toHaveBeenCalledWith(
-      expect.stringContaining("discovery files are served at")
+    expect(
+      await auth0.poppy.parseLoginInitiation(
+        new URL(
+          `${FLOW.appBaseUrl}/auth/login?iss=${encodeURIComponent(tenant.issuer)}&target_link_uri=${encodeURIComponent(`${FLOW.appBaseUrl}/cart`)}&x=1`
+        ),
+        options
+      )
+    ).toEqual({
+      returnTo: `${FLOW.appBaseUrl}/cart`,
+      authorizationParams: { x: "1" }
+    });
+    await expect(
+      auth0.poppy.parseLoginInitiation(
+        new URL(`${FLOW.appBaseUrl}/auth/login?iss=https://other.example/`),
+        options
+      )
+    ).rejects.toThrow(InvalidRequestError);
+  });
+
+  it("methods that need the poppy option say so without it", async () => {
+    const auth0 = createClient();
+    const browser = new Browser(auth0);
+
+    await expect(auth0.poppy.getVisitor(browser.request("/"))).rejects.toThrow(
+      /poppy/
     );
+    await expect(auth0.poppy.verifyConfig()).rejects.toThrow(/poppy/);
   });
 });

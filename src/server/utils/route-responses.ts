@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server.js";
 
-import { MfaRequiredError, SdkError } from "../../errors/index.js";
+import { MfaRequiredError, PoppyError, SdkError } from "../../errors/index.js";
 import { addCacheControlHeadersForSession } from "./cache-control.js";
 
 /**
@@ -18,10 +18,30 @@ export function serverError(): NextResponse {
 }
 
 /**
- * Any other SDK error: 400 with its code and message. Anything else (an app hook error
- * included): {@link serverError}.
+ * A login that Poppy refused: 403 with its code and message, not cached. `undefined` for any other
+ * error. The message holds no claim value, so it is safe to show.
+ */
+export function poppyRefusalResponse(e: unknown): NextResponse | undefined {
+  if (!(e instanceof PoppyError)) {
+    return undefined;
+  }
+  const res = NextResponse.json(
+    { error: e.code, error_description: e.message },
+    { status: 403 }
+  );
+  addCacheControlHeadersForSession(res);
+  return res;
+}
+
+/**
+ * Any other SDK error: 400 with its code and message, except a login Poppy refused (403, see
+ * {@link poppyRefusalResponse}). Anything else (an app hook error included): {@link serverError}.
  */
 export function otherErrorResponse(e: unknown): NextResponse {
+  const refusal = poppyRefusalResponse(e);
+  if (refusal) {
+    return refusal;
+  }
   if (e instanceof SdkError) {
     return NextResponse.json(
       { error: e.code, error_description: e.message },

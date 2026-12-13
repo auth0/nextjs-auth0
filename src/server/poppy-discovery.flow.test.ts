@@ -1,185 +1,276 @@
-import { NextRequest } from "next/server.js";
-import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InvalidConfigurationError } from "../errors/index.js";
+import {
+  Browser,
+  createClient,
+  FLOW,
+  isolateEnvironment,
+  setupFlowServer
+} from "../test/flow-harness.js";
 import type { PoppyConfig } from "../types/poppy.js";
-import { Auth0Client } from "./client.js";
 
-const domain = "auth.fernway.com";
-const clientId = "my-client-id";
-const clientSecret = "my-client-secret";
-const secret =
-  "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
-const appBaseUrl = "https://fernway.com";
+// The discovery files and the Poppy checks at construction, through the middleware.
 
-const poppyConfig: PoppyConfig = {
-  protocol_version: "1.0",
-  organization: { name: "Fernway", domain: "fernway.com" },
-  auth: {
-    issuer: "https://auth.fernway.com/",
-    scopes: { "orders:write": "Place orders" }
-  },
-  web: {
-    browser_session_endpoint:
-      "https://auth.fernway.com/poppy/my-client-id/browser-session"
-  }
-};
+const tenant = setupFlowServer();
+isolateEnvironment();
 
-// No handlers: serving the discovery files must not call Auth0.
-const server = setupServer();
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
-function request(path: string, method = "GET") {
-  return new NextRequest(new URL(path, appBaseUrl), { method });
-}
+const POPPY_JSON = "/.well-known/poppy.json";
+const PROTECTED_RESOURCE = "/.well-known/oauth-protected-resource";
 
-function createClient(options: { poppy?: { config: PoppyConfig } } = {}) {
-  return new Auth0Client({
-    domain,
-    clientId,
-    clientSecret,
-    secret,
-    appBaseUrl,
-    ...options
-  });
+// The app is served at localhost:3000, so that is the organization's domain.
+function poppyConfig(overrides: Partial<PoppyConfig> = {}): PoppyConfig {
+  return {
+    protocol_version: "1.0",
+    organization: { name: "Fernway", domain: "localhost:3000" },
+    auth: { issuer: tenant.issuer },
+    web: {
+      browser_session_endpoint: `${tenant.issuer}poppy/${FLOW.clientId}/browser-session`
+    },
+    ...overrides
+  };
 }
 
 describe("Poppy discovery files", () => {
-  beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
-  afterEach(() => server.resetHandlers());
-  afterAll(() => server.close());
-
   describe("when poppy is configured", () => {
-    const auth0 = createClient({ poppy: { config: poppyConfig } });
+    it("serves /.well-known/poppy.json as written", async () => {
+      const config = poppyConfig();
+      const browser = new Browser(createClient({ poppy: { config } }));
 
-    it("serves /.well-known/poppy.json", async () => {
-      const res = await auth0.middleware(request("/.well-known/poppy.json"));
+      const res = await browser.get(POPPY_JSON);
 
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toContain("application/json");
-      expect(await res.json()).toEqual({
-        protocol_version: "1.0",
-        organization: { name: "Fernway", domain: "fernway.com" },
-        auth: {
-          issuer: "https://auth.fernway.com/",
-          scopes: { "orders:write": "Place orders" }
-        },
-        web: {
-          browser_session_endpoint:
-            "https://auth.fernway.com/poppy/my-client-id/browser-session"
-        }
-      });
+      expect(res.headers.get("content-type")).toBe("application/json");
+      expect(await res.json()).toEqual(config);
     });
 
-    it("serves /.well-known/oauth-protected-resource", async () => {
-      const res = await auth0.middleware(
-        request("/.well-known/oauth-protected-resource")
+    it("serves /.well-known/oauth-protected-resource built from the config", async () => {
+      const browser = new Browser(
+        createClient({ poppy: { config: poppyConfig() } })
       );
 
+      const res = await browser.get(PROTECTED_RESOURCE);
+
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        resource: "https://fernway.com",
-        authorization_servers: ["https://auth.fernway.com/"]
+        resource: "https://localhost:3000",
+        authorization_servers: [tenant.issuer]
       });
     });
 
-    it("sets no cookies on the discovery responses", async () => {
-      const res = await auth0.middleware(request("/.well-known/poppy.json"));
+    it("serves the members of the protectedResource option as given", async () => {
+      const browser = new Browser(
+        createClient({
+          poppy: {
+            config: poppyConfig(),
+            protectedResource: { scopes_supported: ["orders:write"] }
+          }
+        })
+      );
+
+      const body = await (await browser.get(PROTECTED_RESOURCE)).json();
+
+      expect(body).toEqual({
+        resource: "https://localhost:3000",
+        authorization_servers: [tenant.issuer],
+        scopes_supported: ["orders:write"]
+      });
+    });
+
+    it("sets no cookies and does not roll a session on the discovery responses", async () => {
+      const browser = new Browser(
+        createClient({ poppy: { config: poppyConfig() } })
+      );
+
+      const res = await browser.get(POPPY_JSON);
 
       expect(res.headers.getSetCookie()).toEqual([]);
     });
 
-    it("does not serve the files for other methods", async () => {
-      const res = await auth0.middleware(
-        request("/.well-known/poppy.json", "POST")
+    it("allows the files to be cached for five minutes", async () => {
+      const browser = new Browser(
+        createClient({ poppy: { config: poppyConfig() } })
       );
 
-      // Falls through to the app, like any path the SDK doesn't handle.
+      const res = await browser.get(POPPY_JSON);
+
+      expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    });
+
+    it("does not serve the files for other methods", async () => {
+      const browser = new Browser(
+        createClient({ poppy: { config: poppyConfig() } })
+      );
+
+      const res = await browser.post(POPPY_JSON);
+
+      // Falls through to the app: a pass-through response, not the file.
+      expect(res.headers.get("content-type")).not.toBe("application/json");
       expect(res.headers.get("x-middleware-next")).toBe("1");
     });
 
     it("leaves other /.well-known paths to the app", async () => {
-      const res = await auth0.middleware(request("/.well-known/security.txt"));
+      const browser = new Browser(
+        createClient({ poppy: { config: poppyConfig() } })
+      );
 
-      expect(res.headers.get("x-middleware-next")).toBe("1");
+      for (const path of [
+        "/.well-known/other.json",
+        `${POPPY_JSON}/extra`,
+        "/.well-known/openid-configuration"
+      ]) {
+        const res = await browser.get(path);
+        expect(res.headers.get("x-middleware-next"), path).toBe("1");
+      }
     });
   });
 
   describe("when poppy is not configured", () => {
-    const auth0 = createClient();
+    it("leaves both paths to the app", async () => {
+      const browser = new Browser(createClient());
 
-    it.each([
-      "/.well-known/poppy.json",
-      "/.well-known/oauth-protected-resource"
-    ])(
-      "falls through on %s, so the app can serve its own file",
-      async (path) => {
-        const res = await auth0.middleware(request(path));
-
-        expect(res.headers.get("x-middleware-next")).toBe("1");
+      for (const path of [POPPY_JSON, PROTECTED_RESOURCE]) {
+        const res = await browser.get(path);
+        expect(res.headers.get("x-middleware-next"), path).toBe("1");
       }
-    );
+    });
   });
 
-  it("throws InvalidConfigurationError at construction for an invalid config", () => {
-    let error: unknown;
-    try {
+  describe("auth0.poppy.getDiscoveryDocument", () => {
+    it("gives the documents for the two paths, and undefined for any other", async () => {
+      const auth0 = createClient({ poppy: { config: poppyConfig() } });
+
+      const poppy = await auth0.poppy.getDiscoveryDocument(POPPY_JSON);
+      const resource =
+        await auth0.poppy.getDiscoveryDocument(PROTECTED_RESOURCE);
+
+      expect(poppy?.status).toBe(200);
+      expect(JSON.parse(poppy!.body)).toEqual(poppyConfig());
+      expect(JSON.parse(resource!.body).resource).toBe(
+        "https://localhost:3000"
+      );
+      expect(await auth0.poppy.getDiscoveryDocument("/other")).toBeUndefined();
+    });
+
+    it("gives undefined for every path without the poppy option", async () => {
+      const auth0 = createClient();
+
+      expect(
+        await auth0.poppy.getDiscoveryDocument(POPPY_JSON)
+      ).toBeUndefined();
+    });
+  });
+});
+
+describe("Poppy options are checked when the client is created", () => {
+  it("throws InvalidConfigurationError for an organization domain with a scheme", () => {
+    expect(() =>
       createClient({
         poppy: {
-          config: {
-            ...poppyConfig,
-            auth: { issuer: "https://auth.fernway.com" }
-          }
+          config: poppyConfig({
+            organization: { domain: "https://localhost:3000" }
+          })
         }
-      });
-    } catch (e) {
-      error = e;
-    }
-
-    expect(error).toBeInstanceOf(InvalidConfigurationError);
-    expect((error as InvalidConfigurationError).code).toBe(
-      "invalid_configuration"
-    );
+      })
+    ).toThrow(InvalidConfigurationError);
   });
+
+  it("throws InvalidConfigurationError when auth.issuer is not the issuer of the domain", () => {
+    expect(() =>
+      createClient({
+        poppy: {
+          config: poppyConfig({ auth: { issuer: "https://other.example/" } })
+        }
+      })
+    ).toThrow(/auth\.issuer must match/);
+  });
+
   it("refuses poppy with a domain resolver, since Poppy has one issuer", () => {
-    expect(
-      () =>
-        new Auth0Client({
-          domain: () => domain,
-          clientId,
-          clientSecret,
-          secret,
-          appBaseUrl,
-          poppy: { config: poppyConfig }
-        })
+    expect(() =>
+      createClient({
+        domain: async () => tenant.domain,
+        poppy: { config: poppyConfig() }
+      })
     ).toThrow(/Poppy can't be used with a domain resolver/);
   });
 
   it("refuses poppy with enterpriseConnect", () => {
-    expect(
-      () =>
-        new Auth0Client({
-          domain,
-          clientId,
-          clientSecret,
-          secret,
-          appBaseUrl,
-          enterpriseConnect: true,
-          poppy: { config: poppyConfig }
-        })
+    expect(() =>
+      createClient({
+        enterpriseConnect: true,
+        poppy: { config: poppyConfig() }
+      })
     ).toThrow(/Poppy can't be used with enterpriseConnect/);
   });
 
   it("still allows a domain resolver without poppy", () => {
-    expect(
-      () =>
-        new Auth0Client({
-          domain: () => domain,
-          clientId,
-          clientSecret,
-          secret,
-          appBaseUrl
-        })
+    expect(() =>
+      createClient({ domain: async () => tenant.domain })
     ).not.toThrow();
+  });
+
+  it("refuses a guestSubjectPrefix other than the one Poppy guests use", () => {
+    expect(() =>
+      createClient({
+        poppy: { config: poppyConfig(), guestSubjectPrefix: "guest|" }
+      })
+    ).toThrow(/guestSubjectPrefix must be "anon_poppy@"/);
+  });
+
+  it("accepts the guestSubjectPrefix Poppy guests use", () => {
+    expect(() =>
+      createClient({
+        poppy: { config: poppyConfig(), guestSubjectPrefix: "anon_poppy@" }
+      })
+    ).not.toThrow();
+  });
+
+  it("refuses an agentSessionMaxAge that would refuse every agent login", () => {
+    expect(() =>
+      createClient({
+        poppy: { config: poppyConfig(), agentSessionMaxAge: 10 }
+      })
+    ).toThrow(/agentSessionMaxAge/);
+  });
+
+  it("refuses a missing secret when a guest is read", async () => {
+    const auth0 = createClient({
+      secret: "",
+      poppy: { config: poppyConfig() }
+    });
+    const browser = new Browser(auth0);
+
+    await expect(auth0.poppy.getContext(browser.request("/"))).rejects.toThrow(
+      /secret/
+    );
+  });
+
+  describe("basePath", () => {
+    it("warns at startup that agents can't reach the files under a basePath", () => {
+      vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/app");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      createClient({ poppy: { config: poppyConfig() } });
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("/app/.well-known/poppy.json")
+      );
+    });
+
+    it("doesn't warn without a basePath, or without the poppy option", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      createClient({ poppy: { config: poppyConfig() } });
+      vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/app");
+      createClient();
+
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining(".well-known")
+      );
+    });
   });
 });

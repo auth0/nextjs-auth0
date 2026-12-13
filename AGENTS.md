@@ -17,7 +17,7 @@ src/
 │   ├── engine/    # builds the engine client and adapts it to Next.js: create-engine.ts, resolve-config.ts, adapters/, stores/, legacy/
 │   ├── session/   # AbstractSessionStore, stateless (encrypted cookie) + stateful (external store)
 │   ├── types/     # Auth0ClientOptions (`options.ts`), route, hook and session types
-│   └── mfa/ passkey/ passwordless/ anonymous/ fetcher/ dpop/ utils/   # server-side clients for those flows, createFetcher, DPoP keys, helpers
+│   └── mfa/ passkey/ passwordless/ anonymous/ poppy/ fetcher/ dpop/ utils/   # server-side clients for those flows, createFetcher, DPoP keys, helpers
 ├── errors/        # `./errors` entry: SdkError hierarchy (every error carries a `code`)
 ├── types/         # `./types` entry: type-only exports
 ├── utils/         # internal helpers (dpop, paths, scopes, redirects, fetch)
@@ -54,6 +54,8 @@ The Next.js adapters, all in `src/server/engine/`:
 - `src/server/auth/hooks.ts` bridges `beforeSessionSaved` and `onCallback` to the engine.
 
 Cookies: a stateless session is `<name>__0`, `<name>__1`, ... for a large one (`__session__0` by default). A stateful session is one `<name>` cookie that holds the encrypted session ID, with the data in the app's `SessionDataStore`. A transaction is `__txn_<state>`, and the anonymous session is `auth0_anon__0`, ... . Cookies written by earlier SDK versions are still read and are replaced on the next save (`engine/legacy/`); that code can go once they have expired.
+
+Poppy (Personal Agent Protocol) is the engine's `poppy` option; the SDK only adds the Next.js parts. `createEngine` passes it with a `NextPoppyGuestStore` (`engine/stores/poppy-guest-store.ts`, the guest's own cookie `__Host-a0_poppy.<n>`). `routes/poppy.ts` serves `/.well-known/poppy.json`, `/.well-known/oauth-protected-resource` and `/auth/poppy-context`; `routes/callback.ts` answers an agent's login (`result.poppy`) with the default redirect and calls no hook for it; `routes/login.ts` checks `iss` and `target_link_uri`; `poppy/` holds `auth0.poppy` and the operations behind it; the engine's `PoppyError` becomes the SDK's in `adapters/errors.ts`, and a refused login on a JSON route is a 403 (`utils/route-responses.ts`). Nothing in the SDK decides what a guest or an agent is: that is the engine's `classifyLogin`.
 
 To add a route: add the key and default path to `src/server/types/routes.ts` and `resolve-config.ts` (read `process.env.NEXT_PUBLIC_<NAME>_ROUTE` by its literal name, because Next.js only replaces it in that form), write the handler in `src/server/routes/`, add it to `ROUTES` in `dispatch.ts` (order matters), and add the client default if the browser calls it. To add an option: type and JSDoc in `src/server/types/options.ts`, then env var, default and validation in `resolve-config.ts`, `create-engine.ts` if the engine needs it, and a row in the README options table.
 

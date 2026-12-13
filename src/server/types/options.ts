@@ -9,6 +9,7 @@ import type {
   SessionDataStore
 } from "../../types/index.js";
 import type { DiscoveryCacheOptions, DomainResolver } from "../../types/mcd.js";
+import type { PoppyOptions } from "../../types/poppy.js";
 import type { BeforeSessionSavedHook, OnCallbackHook } from "./hooks.js";
 import type { RoutesOptions } from "./routes.js";
 import type { SessionConfiguration } from "./session.js";
@@ -482,6 +483,34 @@ export interface Auth0ClientOptions {
    * Defaults to disabled; when disabled, routes are not mounted and methods return null.
    */
   anonymousSession?: AnonymousSessionConfig;
+
+  /**
+   * Poppy (Personal Agent Protocol) support. Beta and subject to change.
+   *
+   * When set, the SDK serves `poppy.config`, the `poppy.json` written by
+   * `auth0 poppy config`, as written at `/.well-known/poppy.json`, and builds
+   * `/.well-known/oauth-protected-resource` from its `organization.domain` and
+   * `auth.issuer`. The middleware matcher must include `/.well-known/:path*`.
+   *
+   * It also handles agent logins from Auth0's browser join, and
+   * {@link Auth0Client.poppy | auth0.poppy.getContext()} reports who is
+   * driving. A login that looks like a guest but isn't a valid one is refused
+   * with a `PoppyError`, and the `onCallback` and `beforeSessionSaved` hooks
+   * are not called for an agent's login. See `guides/poppy.md` for the full
+   * behavior.
+   *
+   * An invalid `organization.domain` or `auth.issuer` throws an
+   * `InvalidConfigurationError` here, so it fails at startup instead of being
+   * served to agents. Check the rest of the file with `auth0 poppy doctor`.
+   *
+   * @example
+   * ```ts
+   * import poppyConfig from "./poppy.json";
+   *
+   * export const auth0 = new Auth0Client({ poppy: { config: poppyConfig } });
+   * ```
+   */
+  poppy?: PoppyOptions;
 }
 
 /**

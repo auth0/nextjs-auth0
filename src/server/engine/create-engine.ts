@@ -40,6 +40,7 @@ import {
 import { resolveConfig, type EngineConfig } from "./resolve-config.js";
 import { createSecretCheck, type SecretCheck } from "./secret-check.js";
 import { NextAnonymousStore } from "./stores/anonymous-store.js";
+import { NextPoppyGuestStore } from "./stores/poppy-guest-store.js";
 import { NextStatefulStateStore } from "./stores/stateful-state-store.js";
 import { NextStatelessStateStore } from "./stores/stateless-state-store.js";
 import { NextTransactionStore } from "./stores/transaction-store.js";
@@ -125,6 +126,7 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
     requireSecret
   );
   const anonymous = createAnonymousStore(config, cookieHandler, requireSecret);
+  const poppy = createPoppy(config, cookieHandler, requireSecret);
   const customFetch = createFetch(options);
   // On by default in tests, so a static `http` domain (a mock server) is kept.
   const allowInsecureRequests =
@@ -164,7 +166,8 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
         telemetry: isTelemetryEnabled(options)
           ? { name: SDK_NAME, version: SDK_VERSION }
           : { enabled: false },
-        enterpriseConnect: options.enterpriseConnect
+        enterpriseConnect: options.enterpriseConnect,
+        poppy
       });
     } catch (e) {
       throw toSetupError(e);
@@ -252,6 +255,33 @@ function createStores(
   });
 
   return { cookieHandler, sessionStore, transactionStore };
+}
+
+/**
+ * The engine's `poppy` option, only when `poppy` is set: the app's config and options, and a guest
+ * store of this app's own cookies. Poppy has one issuer, so the engine checks the config against
+ * the one static domain when it is built.
+ */
+function createPoppy(
+  { options, secret, sessionCookie }: EngineConfig,
+  cookieHandler: NextCookieHandler,
+  requireSecret: SecretCheck
+) {
+  const { poppy } = options;
+  if (!poppy) {
+    return undefined;
+  }
+  return {
+    config: poppy.config,
+    guestStore: new NextPoppyGuestStore({
+      secret,
+      cookieHandler,
+      secure: sessionCookie.secure,
+      requireSecret
+    }),
+    agentSessionMaxAge: poppy.agentSessionMaxAge,
+    protectedResource: poppy.protectedResource
+  };
 }
 
 /**

@@ -53,6 +53,22 @@ export async function readAnonymousSession(
 }
 
 /**
+ * The public session for an anonymous session the engine stored, shown as `getAnonymousSession()`
+ * shows it, or `null` when it holds no anonymous session.
+ */
+export function toPublicAnonymousSession(
+  setup: EngineSetup,
+  data: AnonymousSessionData
+): AnonymousSession | null {
+  try {
+    const tokenSet = pickTokenSet(setup, data);
+    return tokenSet ? toAnonymousSession(tokenSet, data.metadata) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The anonymous session with a usable access token, or `null` when there is none (the GET
  * route). The token is the one `readAnonymousSession` shows, so a session created for a per-call
  * audience keeps returning that audience's token. The engine renews it when it has expired, and

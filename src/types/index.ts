@@ -67,7 +67,8 @@ export interface SessionData {
     // IPSIE session_expiry ceiling (Unix seconds) stamped at login from the ID token.
     // Absent when the connection has no session_expiry claim — existing behavior is unchanged.
     sessionExpiresAt?: number;
-    // Poppy agent state, set only when a Personal Agent signs in (`poppy` option).
+    // Not set any more: a Personal Agent is read with `auth0.poppy.getContext()`.
+    /** @deprecated Not set any more. */
     poppy?: import("./poppy.js").PoppyAgentState;
   };
   connectionTokenSets?: ConnectionTokenSet[];
@@ -414,5 +415,12 @@ export type {
   PoppyContext,
   PoppyAgentContext,
   PoppyActClaim,
-  PoppyBrowserClient
+  PoppyBrowserClient,
+  PoppyProtectedResource,
+  PoppyVisitor,
+  PoppyDiscoveryDocument,
+  PoppyConfigIssue,
+  PoppyConfigIssueCode,
+  ParseLoginInitiationOptions,
+  PoppyLoginInitiation
 } from "./poppy.js";

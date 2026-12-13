@@ -3,6 +3,9 @@
  * Beta and subject to change.
  */
 
+import type { AnonymousSession } from "./anonymous-session.js";
+import type { User } from "./index.js";
+
 /**
  * The Poppy discovery document, the `poppy.json` written by
  * `auth0 poppy config`. Import the file and pass the object as `poppy.config`,
@@ -57,11 +60,44 @@ export interface PoppyOptions {
   config: PoppyConfig;
   /**
    * The subject prefix Auth0 uses for an agent's signed-out (guest) login.
-   * Defaults to `"anon_poppy@"`, the format of the current Auth0 PoC. A guest
-   * login must also carry the anonymous `sub_profile`
-   * (`urn:auth0:anonymous_user`).
+   * Always `"anon_poppy@"`: the SDK recognizes no other, so any other value is
+   * refused when the client is created.
+   *
+   * @deprecated Leave it out. It only accepts the value it always had.
    */
   guestSubjectPrefix?: string;
+  /**
+   * The longest an agent's session on the website lasts, in seconds. It is
+   * also the longest a guest lasts. A shorter token expiry ends the session
+   * sooner. It must be a whole number above 30.
+   *
+   * Default: `7200` (two hours).
+   */
+  agentSessionMaxAge?: number;
+  /**
+   * Your own values for `/.well-known/oauth-protected-resource`. A value you
+   * give is served as it is, and a value you leave out is inferred from
+   * `config`. Check what agents will accept with
+   * `auth0.poppy.verifyConfig()`.
+   */
+  protectedResource?: PoppyProtectedResource;
+}
+
+/**
+ * Your own members for `/.well-known/oauth-protected-resource`
+ * ({@link https://www.rfc-editor.org/rfc/rfc9728 RFC 9728}).
+ *
+ * Beta and subject to change.
+ *
+ * @category Configuration
+ */
+export interface PoppyProtectedResource {
+  /** The resource identifier: `https://` and `config.organization.domain`. */
+  resource?: string;
+  /** The issuers of the authorization servers that can be used with the resource. */
+  authorization_servers?: string[];
+  /** Other RFC 9728 members, such as `scopes_supported`. They are served as they are. */
+  [member: string]: unknown;
 }
 
 /**
@@ -103,13 +139,14 @@ export interface PoppyActClaim {
 }
 
 /**
- * The agent state the SDK keeps for a Poppy login. Stored in
- * `session.internal.poppy` for a signed-in agent and in the anonymous session
- * cookie for a guest, where neither `beforeSessionSaved` nor `updateSession`
- * can remove it.
+ * The agent state that earlier betas of the SDK kept in `session.internal.poppy`.
+ * The SDK no longer writes it: a signed-in agent is read from the `act` claim of
+ * the session's user, and a guest from its own cookie. Use
+ * `auth0.poppy.getContext()`.
  *
  * Beta and subject to change.
  *
+ * @deprecated Not set any more.
  * @category Session
  */
 export interface PoppyAgentState {
@@ -184,6 +221,114 @@ export interface PoppyAgentContext {
    * fewer than the agent's scopes but never more.
    */
   scopes: string[];
+  /**
+   * An opaque key for this Session and this User, made from
+   * `act.poppy_sid` and `act.poppy_user_id`, the pair that stays the same
+   * from guest to signed in. Use it to key a cart or any state that should
+   * follow the agent. It is made with the same formula as the key that
+   * `@auth0/auth0-api-js` gives for the Session, so state kept by your
+   * website and by your API can share it.
+   *
+   * The agent is not part of the key: two agents that send the same Session
+   * ID and User ID get the same key. Treat it as the name of a Session, not as
+   * a secret and not as proof of the agent. A later beta may add the agent to
+   * the key, which would change every key. Don't compute it yourself.
+   */
+  key: string;
+}
+
+/**
+ * Who is behind a request, for a website that uses anonymous sessions and
+ * Poppy. It is what `auth0.poppy.getVisitor()` gives. Handle every `kind` in
+ * one `switch`:
+ * - `"none"`: nobody. No guest, no user session and no anonymous session.
+ * - `"anonymous"`: a regular anonymous session.
+ * - `"user"`: a user session. When an agent joined the session, `poppy` is
+ *   there too and its `state` is `"signed_in"`.
+ * - `"guest"`: a Poppy guest, an agent's browser that joined without signing
+ *   in. A guest is never a user: `getSession()` does not return it.
+ *
+ * Beta and subject to change.
+ *
+ * @category Session
+ */
+export type PoppyVisitor =
+  | { kind: "none" }
+  | { kind: "anonymous"; anonymous: AnonymousSession }
+  | { kind: "user"; user: User; poppy?: PoppyAgentContext }
+  | { kind: "guest"; poppy: PoppyAgentContext };
+
+/**
+ * What a document that the website serves holds: the status, the headers and
+ * the JSON text of the body.
+ *
+ * Beta and subject to change.
+ *
+ * @category Configuration
+ */
+export interface PoppyDiscoveryDocument {
+  /** The HTTP status to send. It is always `200`. */
+  status: number;
+  /** The HTTP headers to send. */
+  headers: Record<string, string>;
+  /** The text to send as the body. It is JSON. */
+  body: string;
+}
+
+/**
+ * What a problem that `auth0.poppy.verifyConfig()` finds is about:
+ * - `"metadata_unavailable"`: Auth0's metadata could not be read, so only the
+ *   checks that need no request were made.
+ * - `"protected_resource_missing"`: the `protected_resources` of the metadata
+ *   does not list the resource of your website.
+ * - `"scopes_not_supported"`: the `scopes_supported` of the metadata does not
+ *   list some scopes that agents request.
+ * - `"protected_resource_override_mismatch"`: a value of the
+ *   `protectedResource` option is not one that agents accept.
+ *
+ * @category Configuration
+ */
+export type PoppyConfigIssueCode =
+  | "metadata_unavailable"
+  | "protected_resource_missing"
+  | "scopes_not_supported"
+  | "protected_resource_override_mismatch";
+
+/**
+ * A problem that `auth0.poppy.verifyConfig()` found between the config and
+ * Auth0.
+ *
+ * @category Configuration
+ */
+export interface PoppyConfigIssue {
+  code: PoppyConfigIssueCode;
+  /**
+   * A fixed text for a log. It never holds a value from a request, a token,
+   * Auth0's metadata or the `protectedResource` option.
+   */
+  message: string;
+}
+
+/**
+ * Options for `auth0.poppy.parseLoginInitiation()`.
+ *
+ * @category Configuration
+ */
+export interface ParseLoginInitiationOptions {
+  /** The origin of the website. A `target_link_uri` is only used on this origin. */
+  appOrigin: string;
+}
+
+/**
+ * What a login request that Auth0's browser join sent holds, once checked.
+ *
+ * @category Configuration
+ */
+export interface PoppyLoginInitiation {
+  /** The page to land on, when `target_link_uri` named one on the website's origin. */
+  returnTo?: string;
+  /** The query parameters that are left for the authorization request. */
+  authorizationParams: Record<string, string>;
 }
 
 /**

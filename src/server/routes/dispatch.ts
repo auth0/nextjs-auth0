@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server.js";
 
 import { removeTrailingSlash } from "../../utils/pathUtils.js";
+import {
+  POPPY_DISCOVERY_PATH,
+  PROTECTED_RESOURCE_METADATA_PATH
+} from "../../utils/poppy-constants.js";
 import { isNonNavigationalRequest } from "../../utils/request.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 import type { EngineConfig } from "../engine/resolve-config.js";
@@ -35,6 +39,7 @@ import {
   handlePasswordlessStart,
   handlePasswordlessVerify
 } from "./passwordless.js";
+import { handlePoppyContext, handlePoppyDiscovery } from "./poppy.js";
 import { handleProfile } from "./profile.js";
 import { handleMyAccount, handleMyOrg } from "./proxy.js";
 import { rollSession } from "./roll-session.js";
@@ -50,9 +55,9 @@ interface RouteEntry {
    */
   method?: "GET" | "POST";
   /**
-   * A configured route (`routes[key]`), or a fixed path prefix.
+   * A configured route (`routes[key]`), a fixed path prefix, or one fixed path.
    */
-  route: { key: keyof Routes } | { prefix: string };
+  route: { key: keyof Routes } | { prefix: string } | { path: string };
   /**
    * When set, the route counts only when it returns `true`; otherwise the request falls through.
    */
@@ -162,6 +167,26 @@ const ROUTES: RouteEntry[] = [
     route: { key: "anonymousSessionLogout" },
     handle: handleAnonymousSessionLogout
   },
+  // Like the anonymous routes, the context route answers 404 itself when `poppy` is not set. The
+  // two discovery files fall through to the app instead: the paths are not the SDK's unless
+  // `poppy` is set.
+  {
+    method: "GET",
+    route: { key: "poppyContext" },
+    handle: handlePoppyContext
+  },
+  {
+    method: "GET",
+    route: { path: POPPY_DISCOVERY_PATH },
+    enabled: (config) => !!config.options.poppy,
+    handle: handlePoppyDiscovery(POPPY_DISCOVERY_PATH)
+  },
+  {
+    method: "GET",
+    route: { path: PROTECTED_RESOURCE_METADATA_PATH },
+    enabled: (config) => !!config.options.poppy,
+    handle: handlePoppyDiscovery(PROTECTED_RESOURCE_METADATA_PATH)
+  },
   { route: { prefix: "/me/" }, handle: handleMyAccount },
   { route: { prefix: "/my-org/" }, handle: handleMyOrg }
 ];
@@ -232,6 +257,9 @@ function matchesPath(
 ): boolean {
   if ("prefix" in route) {
     return pathname.startsWith(route.prefix);
+  }
+  if ("path" in route) {
+    return pathname === route.path;
   }
   return pathname === routes[route.key];
 }

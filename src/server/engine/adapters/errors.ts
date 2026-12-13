@@ -30,6 +30,8 @@ import {
   PasswordlessDbGetTokenError,
   PasswordlessStartError,
   PasswordlessVerifyError,
+  PoppyError,
+  PoppyErrorCode,
   SdkError,
   TokenRevocationError,
   TokenRevocationErrorCode,
@@ -403,6 +405,13 @@ function fromAnyOperation(e: unknown, code: string | undefined) {
       );
     case "enterprise_connect_not_supported":
       return new EnterpriseConnectError();
+    // A login the `poppy` option refused. The engine's `reason` is for logs and stays out of the
+    // message, which the default `onCallback` returns to the browser.
+    case PoppyErrorCode.INVALID_GUEST:
+    case PoppyErrorCode.INVALID_AGENT:
+    case PoppyErrorCode.GUEST_NOT_SUPPORTED:
+    case PoppyErrorCode.SIGN_IN_REQUIRED:
+      return new PoppyError(code, undefined, (e as { reason?: string }).reason);
     default:
       return undefined;
   }

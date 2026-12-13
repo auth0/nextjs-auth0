@@ -28,7 +28,8 @@ const guest: PoppyContext = {
     poppy_sid: "s_8Hq2",
     poppy_user_id: "u_Q7c1"
   },
-  scopes: []
+  scopes: [],
+  key: "s_8Hq2.u_Q7c1"
 };
 
 const server = setupServer();

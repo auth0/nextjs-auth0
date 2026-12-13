@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server.js";
 
+import { InvalidRequestError } from "../../errors/index.js";
 import type { StartInteractiveLoginOptions } from "../../types/index.js";
+import { resolveAppBaseUrl } from "../../utils/app-base-url.js";
 import { parseNonNegativeIntegerParam } from "../../utils/authorization-params-helpers.js";
 import { startLogin } from "../auth/start-login.js";
 import type { EngineSetup } from "../engine/create-engine.js";
+import {
+  isPoppyEnabled,
+  parsePoppyLoginInitiation
+} from "../poppy/poppy-operations.js";
 
 /**
  * Route: GET /auth/login. The query is the login options: `returnTo`, `challengeMode`, and every
@@ -52,12 +58,36 @@ export async function handleLogin(
     );
   }
 
+  // Auth0's browser join can send `iss` and `target_link_uri`. Neither is an authorization
+  // parameter: they are taken out, and the join lands on `target_link_uri` when it is on this
+  // app's origin. An `iss` that is not the issuer this app uses is refused.
+  let poppyJoin:
+    Awaited<ReturnType<typeof parsePoppyLoginInitiation>> | undefined;
+  if (isPoppyEnabled(setup)) {
+    try {
+      poppyJoin = await parsePoppyLoginInitiation(setup, req.nextUrl, {
+        appOrigin: new URL(
+          (setup.config.authorizationParameters.redirect_uri as
+            string | undefined) ||
+            resolveAppBaseUrl(setup.config.appBaseUrl, req)
+        ).origin
+      });
+    } catch (e) {
+      if (e instanceof InvalidRequestError) {
+        return new NextResponse(e.message, { status: 400 });
+      }
+      throw e;
+    }
+    delete searchParams.iss;
+    delete searchParams.target_link_uri;
+  }
+
   // `returnTo` is not an authorization parameter.
   const { returnTo, ...authorizationParameters } = searchParams;
 
   const options: StartInteractiveLoginOptions = {
     authorizationParameters,
-    returnTo,
+    returnTo: poppyJoin?.returnTo ?? returnTo,
     challengeMode: queryChallengeMode as "redirect" | "popup" | undefined
   };
   return startLogin(setup, options, req);

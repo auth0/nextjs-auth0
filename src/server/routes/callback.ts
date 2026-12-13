@@ -10,6 +10,8 @@ import {
   InvalidStateError,
   MissingStateError,
   OAuth2Error,
+  PoppyError,
+  PoppyErrorCode,
   SdkError
 } from "../../errors/index.js";
 import { RESPONSE_TYPES, type SessionData } from "../../types/index.js";
@@ -233,6 +235,16 @@ export async function handleCallback(
         return res;
       }
     }
+
+    // An agent's browser join (the `poppy` option). The engine saved the guest, or the signed-in
+    // agent's session, itself and did not call `beforeSessionSaved`. `onCallback` is not called
+    // either: both hooks are written for people, and would treat the agent as a customer. The
+    // browser goes to `returnTo`, as the default `onCallback` sends it.
+    if (result?.poppy) {
+      anonymousSessionLinked = result.anonymousSessionLinked;
+      // No session: an agent's guest is not a user.
+      res = await defaultOnCallback(null, callbackCtx(), null);
+    }
   } catch (e) {
     if (noIdToken) {
       return fail(noIdTokenError());
@@ -411,50 +423,79 @@ async function handlePopupCallback(
   let hookFailed = false;
   let noIdToken = false;
   try {
-    await engine.completeInteractiveLogin(callbackUrl, ctx, requestOptions, {
-      beforeSessionSaved: async (
-        stateData: StateData,
-        {
-          idTokenClaims,
-          anonymousSessionLinked: linked
-        }: {
-          idTokenClaims?: Record<string, unknown>;
-          anonymousSessionLinked?: boolean;
-        }
-      ) => {
-        anonymousSessionLinked = linked ?? false;
-        // An answer without an ID token fails the exchange, as on a normal login.
-        if (!idTokenClaims) {
-          noIdToken = true;
-          throw new Error("The token response has no ID token.");
-        }
-        if (sessionError) {
-          throw new PopupFailure(
-            sessionError.code || "session_domain_mismatch",
-            sessionError.message
-          );
-        }
-        try {
-          const merged = existing
-            ? mergePopupState(existing, stateData, idTokenClaims)
-            : stateData;
-          const final = await finalizeSession(
-            config,
-            setup.sessionMapper.toSessionData(merged),
-            stateData.idToken,
-            // A copy: the merged session shares objects with `existing`.
-            existing &&
-              setup.sessionMapper.toSessionData(structuredClone(existing))
-          );
-          await onCallback(null, callbackCtx(anonymousSessionLinked), final);
-          saved = final;
-          return setup.sessionMapper.toStateData(final);
-        } catch (e) {
-          hookFailed = true;
-          throw e;
+    const result = await engine.completeInteractiveLogin(
+      callbackUrl,
+      ctx,
+      requestOptions,
+      {
+        beforeSessionSaved: async (
+          stateData: StateData,
+          {
+            idTokenClaims,
+            anonymousSessionLinked: linked
+          }: {
+            idTokenClaims?: Record<string, unknown>;
+            anonymousSessionLinked?: boolean;
+          }
+        ) => {
+          anonymousSessionLinked = linked ?? false;
+          // An answer without an ID token fails the exchange, as on a normal login.
+          if (!idTokenClaims) {
+            noIdToken = true;
+            throw new Error("The token response has no ID token.");
+          }
+          if (sessionError) {
+            throw new PopupFailure(
+              sessionError.code || "session_domain_mismatch",
+              sessionError.message
+            );
+          }
+          try {
+            const merged = existing
+              ? mergePopupState(existing, stateData, idTokenClaims)
+              : stateData;
+            const final = await finalizeSession(
+              config,
+              setup.sessionMapper.toSessionData(merged),
+              stateData.idToken,
+              // A copy: the merged session shares objects with `existing`.
+              existing &&
+                setup.sessionMapper.toSessionData(structuredClone(existing))
+            );
+            await onCallback(null, callbackCtx(anonymousSessionLinked), final);
+            saved = final;
+            return setup.sessionMapper.toStateData(final);
+          } catch (e) {
+            hookFailed = true;
+            throw e;
+          }
         }
       }
-    });
+    );
+
+    // An agent's browser join (the `poppy` option). A guest joins through the redirect callback
+    // only. The refusal is answered here, so the guest cookie the engine wrote on `scratch` never
+    // reaches the browser. A signed-in agent's session was saved by the engine, which did not call
+    // the hooks.
+    if (result.poppy) {
+      anonymousSessionLinked = result.anonymousSessionLinked ?? false;
+      if (result.poppy.state === "guest") {
+        return handleCallbackError(
+          new PoppyError(PoppyErrorCode.GUEST_NOT_SUPPORTED),
+          callbackCtx(anonymousSessionLinked),
+          req,
+          setup,
+          identifier
+        );
+      }
+      const res = popupResponse(setup, {
+        success: true,
+        user: { sub: result.poppy.sub }
+      });
+      transferCookies(scratch, res);
+      addCacheControlHeadersForSession(res);
+      return res;
+    }
   } catch (e) {
     if (noIdToken) {
       return handleCallbackError(

@@ -22,6 +22,8 @@ export interface Routes {
   passkeyEnrollmentVerify: string;
   anonymousSession?: string;
   anonymousSessionLogout?: string;
+  /** Returns who is driving the request. Answers 404 unless `poppy` is set. */
+  poppyContext?: string;
 }
 
 export type RoutesOptions = Partial<Routes>;

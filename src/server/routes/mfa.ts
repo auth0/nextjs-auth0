@@ -27,6 +27,7 @@ import {
   verifyMfa
 } from "../mfa/mfa-operations.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
+import { poppyRefusalResponse } from "../utils/route-responses.js";
 
 /**
  * Route: GET /auth/mfa/authenticators, `Authorization: Bearer <encrypted mfa_token>`.
@@ -142,7 +143,7 @@ export async function handleMfaVerify(
     addCacheControlHeadersForSession(res);
     return res;
   } catch (e) {
-    return handleMfaError(e);
+    return poppyRefusalResponse(e) ?? handleMfaError(e);
   }
 }
 

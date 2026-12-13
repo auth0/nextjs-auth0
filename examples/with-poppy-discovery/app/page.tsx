@@ -22,7 +22,7 @@ const BEHAVIOUR = [
     who: "An agent, signed out (guest)",
     session: "null",
     anonymous:
-      "the guest: id and expiresAt (the access token stays on the server). null while its access token has expired, until a silent login renews it"
+      "null: a guest isn't an anonymous session. Read its access token on the server with poppy.getGuestAccessToken(), which is undefined once the token has expired, until a silent login renews it"
   },
   {
     key: "signed_in",
