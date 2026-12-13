@@ -10,6 +10,11 @@ import { isFederatedDomain as engineIsFederatedDomain } from "@auth0/auth0-serve
 
 import { DEFAULT_HTTP_TIMEOUT_MS } from "./constants.js";
 
+/**
+ * Options for checking whether a domain is a federated domain.
+ *
+ * @category Login & Logout
+ */
 export interface IsFederatedDomainOptions {
   /** Override the fetch implementation (e.g. to apply proxy config or telemetry headers). */
   customFetch?: typeof fetch;
@@ -48,6 +53,8 @@ export interface IsFederatedDomainOptions {
  *   // route through your existing login
  * }
  * ```
+ *
+ * @category Login & Logout
  */
 export function isFederatedDomain(
   auth0Domain: string,

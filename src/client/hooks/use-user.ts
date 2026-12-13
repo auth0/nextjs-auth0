@@ -7,6 +7,8 @@ import { normalizeWithBasePath } from "../../utils/pathUtils.js";
 
 /**
  * Options for the useUser hook.
+ *
+ * @category Session
  */
 export type UseUserOptions = {
   /**
@@ -19,6 +21,15 @@ export type UseUserOptions = {
   route?: string;
 };
 
+/**
+ * React hook that fetches the logged-in user from the profile route. Returns
+ * `user`, `isLoading`, `error` and `invalidate()` to refetch.
+ *
+ * @param options - Optional settings, such as a custom `route` for the profile endpoint.
+ * @returns An object with `user` (the logged-in user, `null` when there is none or the request failed, `undefined` until the first response when no cached or `Auth0Provider`-seeded user is available), `isLoading`, `error` and `invalidate()` which refetches the user.
+ *
+ * @category Getting Started
+ */
 export function useUser(options: UseUserOptions = {}) {
   const { data, error, isLoading, mutate } = useSWR<User, Error, string>(
     normalizeWithBasePath(

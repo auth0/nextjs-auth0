@@ -13,6 +13,8 @@ const defaultOnError = (): JSX.Element => <></>;
 
 /**
  * Options to customize the withPageAuthRequired higher order component.
+ *
+ * @category Route Protection
  */
 export interface WithPageAuthRequiredOptions {
   /**
@@ -22,7 +24,7 @@ export interface WithPageAuthRequiredOptions {
    * });
    * ```
    *
-   * Add a path to return the user to after login.
+   * Add a path to return the user to after login. Without it, the user returns to the page they were redirected from, and this option overrides that default.
    */
   returnTo?: string;
   /**
@@ -57,13 +59,20 @@ export interface UserProps {
  * ```
  *
  * When you wrap your pages in this higher order component and an anonymous user visits your page,
- * they will be redirected to the login page and then returned to the page they were redirected from (after login).
+ * they will be redirected to the login page and then returned to the page they were redirected from (after login), unless the `returnTo` option sets a different path.
+ *
+ * @category Route Protection
  */
 export type WithPageAuthRequired = <P extends object>(
   Component: ComponentType<P & UserProps>,
   options?: WithPageAuthRequiredOptions
 ) => React.FC<P>;
 
+/**
+ * Higher order component that protects a client page. Anonymous users are redirected to the login page and returned to the page after login, unless the `returnTo` option sets a different path.
+ *
+ * @category Route Protection
+ */
 export const withPageAuthRequired: WithPageAuthRequired = (
   Component,
   options = {}

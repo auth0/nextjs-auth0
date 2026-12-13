@@ -90,6 +90,18 @@ function decodeRequestOptions(
 // Converts all ArrayBuffers back to base64url strings for JSON transport.
 // ---------------------------------------------------------------------------
 
+/**
+ * Converts a `PublicKeyCredential` returned by the browser into an object that
+ * can be sent as JSON, encoding the raw id and the `ArrayBuffer` fields of the
+ * response as base64url strings. The client extension results are passed through
+ * unchanged, so a result that holds an `ArrayBuffer`, such as a PRF output, is
+ * not encoded.
+ *
+ * @param credential - The credential returned by `navigator.credentials.create()` or `navigator.credentials.get()`.
+ * @returns The serialized credential, ready to send to the server.
+ *
+ * @category Passkeys
+ */
 export function serializeCredential(
   credential: PublicKeyCredential
 ): PasskeyAuthResponse {
@@ -478,5 +490,7 @@ class ClientPasskeyClient implements PasskeyBrowserClient {
  * // ... run navigator.credentials.create() yourself ...
  * await passkey.enrollmentVerify({ authenticationMethodId: challenge.authenticationMethodId, authSession: challenge.authSession, authResponse: credential });
  * ```
+ *
+ * @category Passkeys
  */
 export const passkey: PasskeyBrowserClient = new ClientPasskeyClient();

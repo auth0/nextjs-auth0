@@ -1,3 +1,9 @@
+/**
+ * Server-side API, imported from `@auth0/nextjs-auth0/server`: `Auth0Client`,
+ * session and transaction stores, route protection, and related types and errors.
+ *
+ * @packageDocumentation
+ */
 export { Auth0Client } from "./client.js";
 
 export { filterDefaultIdTokenClaims, DEFAULT_ID_TOKEN_CLAIMS } from "./user.js";

@@ -1,7 +1,7 @@
 import { SdkError } from "./sdk-error.js";
 
 /**
- * Thrown when the browser blocks the popup window opened by {@link mfa.challengeWithPopup}.
+ * Thrown when the browser blocks the popup window opened by mfa.challengeWithPopup().
  *
  * Most browsers block popups unless they are triggered by a direct user action
  * (e.g., a click handler). Prompt the user to allow popups for your site.
@@ -18,6 +18,8 @@ import { SdkError } from "./sdk-error.js";
  *   }
  * }
  * ```
+ *
+ * @category MFA
  */
 export class PopupBlockedError extends SdkError {
   public code = "popup_blocked" as const;
@@ -49,6 +51,8 @@ export class PopupBlockedError extends SdkError {
  *   }
  * }
  * ```
+ *
+ * @category MFA
  */
 export class PopupCancelledError extends SdkError {
   public code = "popup_cancelled" as const;
@@ -78,6 +82,8 @@ export class PopupCancelledError extends SdkError {
  *   }
  * }
  * ```
+ *
+ * @category MFA
  */
 export class PopupTimeoutError extends SdkError {
   public code = "popup_timeout" as const;
@@ -90,7 +96,7 @@ export class PopupTimeoutError extends SdkError {
 }
 
 /**
- * Thrown when {@link mfa.challengeWithPopup} is called while another popup is already active.
+ * Thrown when mfa.challengeWithPopup() is called while another popup is already active.
  *
  * Only one popup flow is allowed at a time, regardless of audience. Wait for the
  * current popup to complete or be cancelled before starting another.
@@ -107,6 +113,8 @@ export class PopupTimeoutError extends SdkError {
  *   }
  * }
  * ```
+ *
+ * @category MFA
  */
 export class PopupInProgressError extends SdkError {
   public code = "popup_in_progress" as const;
@@ -119,7 +127,7 @@ export class PopupInProgressError extends SdkError {
 }
 
 /**
- * Thrown when {@link mfa.challengeWithPopup} is called outside of a browser context
+ * Thrown when mfa.challengeWithPopup() is called outside of a browser context
  * (e.g., in a Server Component, Route Handler, or middleware).
  *
  * `challengeWithPopup()` requires `window` and can only run in client components.
@@ -136,6 +144,8 @@ export class PopupInProgressError extends SdkError {
  *   }
  * }
  * ```
+ *
+ * @category MFA
  */
 export class ExecutionContextError extends SdkError {
   public code = "invalid_execution_context" as const;
