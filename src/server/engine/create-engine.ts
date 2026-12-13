@@ -38,6 +38,7 @@ import {
   type SessionMapper
 } from "./adapters/session-mapper.js";
 import { resolveConfig, type EngineConfig } from "./resolve-config.js";
+import { createSecretCheck, type SecretCheck } from "./secret-check.js";
 import { NextAnonymousStore } from "./stores/anonymous-store.js";
 import { NextStatefulStateStore } from "./stores/stateful-state-store.js";
 import { NextStatelessStateStore } from "./stores/stateless-state-store.js";
@@ -115,11 +116,15 @@ export function createEngine(options: Auth0ClientOptions): EngineSetup {
   const sessionMapper = createSessionMapper({
     audience: config.authorizationParameters.audience ?? undefined
   });
+  // One check for every store, run when a cookie is first encrypted or decrypted (see
+  // `createSecretCheck`).
+  const requireSecret = createSecretCheck(config.secret);
   const { cookieHandler, sessionStore, transactionStore } = createStores(
     config,
-    sessionMapper
+    sessionMapper,
+    requireSecret
   );
-  const anonymous = createAnonymousStore(config, cookieHandler);
+  const anonymous = createAnonymousStore(config, cookieHandler, requireSecret);
   const customFetch = createFetch(options);
   // On by default in tests, so a static `http` domain (a mock server) is kept.
   const allowInsecureRequests =
@@ -192,7 +197,11 @@ export function withoutUnsupportedParams(params: Record<string, unknown>) {
 /**
  * The cookie handler and the session and transaction stores, all sharing one handler.
  */
-function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
+function createStores(
+  config: EngineConfig,
+  sessionMapper: SessionMapper,
+  requireSecret: SecretCheck
+) {
   const { sessionCookie, options } = config;
   const cookieHandler = new NextCookieHandler({
     sessionName: sessionCookie.name,
@@ -220,7 +229,8 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
     secret: config.secret,
     cookieHandler,
     sessionName: sessionCookie.name,
-    deleteOptions
+    deleteOptions,
+    requireSecret
   };
   const sessionStore = options.sessionStore
     ? new NextStatefulStateStore({
@@ -237,7 +247,8 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
   const transactionStore = new NextTransactionStore({
     secret: config.secret,
     cookieHandler,
-    cookieOptions: config.transactionCookie
+    cookieOptions: config.transactionCookie,
+    requireSecret
   });
 
   return { cookieHandler, sessionStore, transactionStore };
@@ -256,7 +267,8 @@ function createStores(config: EngineConfig, sessionMapper: SessionMapper) {
  */
 function createAnonymousStore(
   { anonymousSession, secret }: EngineConfig,
-  cookieHandler: NextCookieHandler
+  cookieHandler: NextCookieHandler,
+  requireSecret: SecretCheck
 ) {
   if (!anonymousSession?.enabled) {
     return {};
@@ -275,7 +287,8 @@ function createAnonymousStore(
     cookie: cookieOptions,
     cookieHandler,
     name,
-    deleteOptions: { httpOnly: true, ...cookieOptions }
+    deleteOptions: { httpOnly: true, ...cookieOptions },
+    requireSecret
   });
   return {
     anonymousStore,

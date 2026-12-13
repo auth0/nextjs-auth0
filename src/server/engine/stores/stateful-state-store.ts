@@ -5,6 +5,7 @@ import {
   type SessionStore,
   type StateData
 } from "@auth0/auth0-server-js";
+import type { JWTPayload } from "jose";
 
 import type { SessionData, SessionDataStore } from "../../../types/index.js";
 import type { CookieContext } from "../adapters/context.js";
@@ -16,6 +17,7 @@ import {
   readV3SessionId
 } from "../legacy/legacy-cookies.js";
 import { normalizeStatefulSession } from "../legacy/normalize-session.js";
+import type { SecretCheck } from "../secret-check.js";
 import { noneIfExpired } from "./store-decrypt.js";
 
 export interface NextStatefulStateStoreOptions extends SessionConfiguration {
@@ -41,6 +43,11 @@ export interface NextStatefulStateStoreOptions extends SessionConfiguration {
    * Converts engine session data to the row shape written to the consumer's store.
    */
   toSessionData: (stateData: StateData) => SessionData;
+  /**
+   * Throws for a missing or empty secret, run before the ID cookie is encrypted, decrypted or
+   * verified.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -100,6 +107,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
   readonly #deleteOptions: CookieSerializeOptions;
   readonly #store: SessionDataStore;
   readonly #engineStore: SessionStore<CookieContext>;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     cookieHandler,
@@ -108,6 +116,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     store,
     toStateData,
     toSessionData,
+    requireSecret,
     ...options
   }: NextStatefulStateStoreOptions) {
     const engineStore = toEngineStore(store, toStateData, toSessionData);
@@ -119,6 +128,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     this.#deleteOptions = deleteOptions;
     this.#store = store;
     this.#engineStore = engineStore;
+    this.#requireSecret = requireSecret;
   }
 
   override async get(
@@ -183,6 +193,15 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     return this.delete(identifier, { reqCookies });
   }
 
+  protected override async encrypt<TData extends JWTPayload>(
+    identifier: string,
+    stateData: TData,
+    expiration: number
+  ) {
+    this.#requireSecret();
+    return super.encrypt(identifier, stateData, expiration);
+  }
+
   /**
    * A legacy ID cookie is a JWE without `kid`, which the engine cannot decrypt (it throws instead
    * of returning nothing). Decrypt it the legacy way and hand the ID to the engine.
@@ -194,6 +213,7 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
+    this.#requireSecret();
     if (!isLegacyJwe(encryptedStateData)) {
       return noneIfExpired(
         super.decrypt<TData>(identifier, encryptedStateData)
@@ -217,7 +237,12 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     if (!ctx) {
       return Promise.resolve(null);
     }
-    return readV3SessionId(ctx.reqCookies, this.#sessionName, this.#secret);
+    return readV3SessionId(
+      ctx.reqCookies,
+      this.#sessionName,
+      this.#secret,
+      this.#requireSecret
+    );
   }
 
   async #deleteLegacy(

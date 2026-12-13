@@ -6,6 +6,7 @@ import { getAllChunkedCookies, getChunkedCookie } from "../../utils/chunks.js";
 import { decrypt, verifySigned } from "../../utils/encryption.js";
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
+import type { SecretCheck } from "../secret-check.js";
 import {
   LEGACY_COOKIE_NAME,
   LegacySessionPayload,
@@ -33,12 +34,13 @@ type RequestCookieSource = CookieContext["reqCookies"];
  * Reads a JWE (`name` / `name__N`) or v3 (`appSession` / `appSession.N`) stateless session,
  * plus any `__FC_<n>` connection token set cookies. Returns `null` when nothing readable is
  * present. The order and checks are those earlier SDK versions used, so every cookie they
- * accepted is accepted here.
+ * accepted is accepted here. `requireSecret` runs once a cookie is found, before it is decrypted.
  */
 export async function readLegacySession(
   reqCookies: RequestCookieSource,
   sessionName: string,
-  secret: string
+  secret: string,
+  requireSecret: SecretCheck
 ): Promise<SessionData | null> {
   const cookieValue =
     getChunkedCookie(sessionName, reqCookies) ??
@@ -48,6 +50,7 @@ export async function readLegacySession(
     return null;
   }
 
+  requireSecret();
   const originalSession = await decrypt<SessionData | LegacySessionPayload>(
     cookieValue,
     secret
@@ -102,12 +105,13 @@ export async function decryptLegacySessionId(
  * Reads the session ID from a v3 signed stateful cookie, under the session name or `appSession`.
  * Returns `null` when no ID can be recovered, including when the cookie is a JWE (legacy or
  * engine format, read through `decryptLegacySessionId` or the engine). The checks are those
- * earlier SDK versions used.
+ * earlier SDK versions used. `requireSecret` runs once a cookie is found, before it is verified.
  */
 export async function readV3SessionId(
   reqCookies: RequestCookieSource,
   sessionName: string,
-  secret: string
+  secret: string,
+  requireSecret: SecretCheck
 ): Promise<string | null> {
   const cookie =
     reqCookies.get(sessionName) || reqCookies.get(LEGACY_COOKIE_NAME);
@@ -116,6 +120,7 @@ export async function readV3SessionId(
     return null;
   }
 
+  requireSecret();
   return (await verifySigned(cookie.name, cookie.value, secret)) ?? null;
 }
 

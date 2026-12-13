@@ -4,9 +4,11 @@ import {
   type CookieSerializeOptions,
   type StatelessAnonymousStoreOptions
 } from "@auth0/auth0-server-js";
+import type { JWTPayload } from "jose";
 
 import type { CookieContext } from "../adapters/context.js";
 import type { NextCookieHandler } from "../adapters/cookie-handler.js";
+import type { SecretCheck } from "../secret-check.js";
 import { withChunkClearing, withChunkCookieNames } from "./chunk-cookies.js";
 import { decryptCurrent } from "./store-decrypt.js";
 
@@ -20,6 +22,11 @@ export interface NextAnonymousStoreOptions extends StatelessAnonymousStoreOption
    * Attributes used to delete anonymous cookies (`httpOnly`, `secure`, `sameSite`, `path`).
    */
   deleteOptions: CookieSerializeOptions;
+  /**
+   * Throws for a missing or empty secret, run before an anonymous cookie is encrypted or
+   * decrypted.
+   */
+  requireSecret: SecretCheck;
 }
 
 /**
@@ -34,15 +41,18 @@ export class NextAnonymousStore extends StatelessAnonymousStore<CookieContext> {
   readonly #cookieHandler: NextCookieHandler;
   readonly #name: string;
   readonly #deleteOptions: CookieSerializeOptions;
+  readonly #requireSecret: SecretCheck;
 
   constructor({
     cookieHandler,
     name,
     deleteOptions,
+    requireSecret,
     ...options
   }: NextAnonymousStoreOptions) {
     super(options, withChunkCookieNames(cookieHandler, name));
 
+    this.#requireSecret = requireSecret;
     this.#cookieHandler = cookieHandler;
     this.#name = name;
     this.#deleteOptions = deleteOptions;
@@ -68,6 +78,15 @@ export class NextAnonymousStore extends StatelessAnonymousStore<CookieContext> {
     );
   }
 
+  protected override async encrypt<TData extends JWTPayload>(
+    identifier: string,
+    stateData: TData,
+    expiration: number
+  ) {
+    this.#requireSecret();
+    return super.encrypt(identifier, stateData, expiration);
+  }
+
   /**
    * A legacy anonymous cookie (a JWE without `kid`) and an expired one are treated as no anonymous
    * session, where the engine throws (see `decryptCurrent`). The legacy cookie is not read: the
@@ -77,6 +96,7 @@ export class NextAnonymousStore extends StatelessAnonymousStore<CookieContext> {
     identifier: string,
     encryptedStateData: string
   ): Promise<TData | undefined> {
+    this.#requireSecret();
     return decryptCurrent(encryptedStateData, (value) =>
       super.decrypt<TData>(identifier, value)
     );
