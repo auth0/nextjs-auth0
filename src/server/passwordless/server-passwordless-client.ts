@@ -1,4 +1,3 @@
-import { cookies as getCookies } from "next/headers.js";
 import { NextRequest, NextResponse } from "next/server.js";
 
 import type {
@@ -10,12 +9,20 @@ import type {
   PasswordlessStartOptions,
   PasswordlessVerifyOptions
 } from "../../types/index.js";
-import type { AuthClientProvider } from "../auth-client-provider.js";
-import type { AuthClient } from "../auth-client.js";
+import { withCallContext } from "../engine/adapters/call-context.js";
+import { readContext } from "../engine/adapters/context.js";
+import type { EngineSetup } from "../engine/create-engine.js";
+import {
+  challengeDbConnection,
+  loginWithDbOtp,
+  startPasswordless,
+  verifyPasswordless
+} from "./passwordless-operations.js";
 
 /**
  * Server-side passwordless authentication API.
- * Delegates all operations to AuthClient business logic.
+ * The engine sends the start, challenge and token requests and saves the session; a magic link is
+ * completed by the callback route.
  * Provides overload support for App Router and Pages Router.
  *
  * @example App Router — OTP start
@@ -53,13 +60,13 @@ import type { AuthClient } from "../auth-client.js";
  * ```
  */
 export class ServerPasswordlessClient implements PasswordlessClient {
-  constructor(private provider: AuthClientProvider) {}
+  #setup: EngineSetup;
 
-  private async getAuthClient(req?: NextRequest): Promise<AuthClient> {
-    const { headers } = await import("next/headers.js");
-    const reqHeaders = req ? req.headers : await headers();
-    const url = req?.nextUrl;
-    return this.provider.forRequest(reqHeaders, url);
+  /**
+   * @internal Reached through `Auth0Client.passwordless`.
+   */
+  constructor(setup: EngineSetup) {
+    this.#setup = setup;
   }
 
   /**
@@ -91,26 +98,29 @@ export class ServerPasswordlessClient implements PasswordlessClient {
     arg2?: NextResponse | PasswordlessStartOptions,
     arg3?: PasswordlessStartOptions
   ): Promise<void> {
-    // Pages Router: start(req, res, options)
+    let req: NextRequest | undefined;
+    let res: NextResponse | undefined;
+    let options: PasswordlessStartOptions;
     if (arg1 instanceof NextRequest) {
+      // Pages Router: start(req, res, options); a magic link's transaction is written to `res`.
       if (!(arg2 instanceof NextResponse) || !arg3) {
         throw new TypeError(
           "start(req, res, options): All three arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passwordlessStart(arg3, arg2.cookies, arg1);
+      [req, res, options] = [arg1, arg2, arg3];
+    } else {
+      // App Router: start(options); a magic link's transaction is written to `cookies()`.
+      options = arg1;
     }
 
-    // App Router: start(options)
-    // Only read next/headers cookies for magic link — OTP flows don't write cookies.
-    const authClient = await this.getAuthClient();
-    const isMagicLink = arg1.connection === "email" && arg1.send === "link";
-    // `as any`: ReadonlyRequestCookies is typed as Omit<RequestCookies, 'set'|'clear'|'delete'>
-    // & Pick<ResponseCookies, 'set'|'delete'>, so it does expose .set() at runtime despite
-    // the name. The cast suppresses the TS mismatch against the ResponseCookies parameter type.
-    const cookiesLib = isMagicLink ? await getCookies() : undefined;
-    return authClient.passwordlessStart(arg1, cookiesLib as any);
+    // A write Next.js refuses (a Server Component) throws: the link would not work.
+    await withCallContext(
+      req,
+      res,
+      (ctx) => startPasswordless(this.#setup, ctx, req, options),
+      { ignoreWriteErrors: false }
+    );
   }
 
   /**
@@ -140,36 +150,34 @@ export class ServerPasswordlessClient implements PasswordlessClient {
     arg2?: NextResponse,
     arg3?: PasswordlessVerifyOptions
   ): Promise<void> {
+    let req: NextRequest | undefined;
+    let res: NextResponse | undefined;
+    let options: PasswordlessVerifyOptions;
     if (arg1 instanceof NextRequest) {
-      // Pages Router / Middleware: verify(req, res, options)
+      // Pages Router / Middleware: verify(req, res, options); the session is written to `res`.
       if (!arg2 || !arg3) {
         throw new TypeError(
           "verify(req, res, options): All three arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      const tokenResponse = await authClient.passwordlessVerify(arg3);
-      await authClient.createSessionFromPasswordlessVerify(
-        tokenResponse,
-        arg1.cookies,
-        arg2.cookies
-      );
+      [req, res, options] = [arg1, arg2, arg3];
     } else {
-      // App Router: verify(options)
+      // App Router: verify(options); the session is written to `cookies()`.
       if (arg2 !== undefined || arg3 !== undefined) {
         throw new TypeError(
           "verify(options): Only one argument allowed for App Router"
         );
       }
-      const authClient = await this.getAuthClient();
-      const tokenResponse = await authClient.passwordlessVerify(arg1);
-      const cookiesLib = await getCookies();
-      await authClient.createSessionFromPasswordlessVerify(
-        tokenResponse,
-        cookiesLib as any,
-        cookiesLib as any
-      );
+      options = arg1;
     }
+
+    // A write Next.js refuses (a Server Component) throws: the code is spent.
+    await withCallContext(
+      req,
+      res,
+      (ctx) => verifyPasswordless(this.#setup, ctx, options),
+      { ignoreWriteErrors: false }
+    );
   }
 
   /**
@@ -193,17 +201,20 @@ export class ServerPasswordlessClient implements PasswordlessClient {
     arg1: PasswordlessDbChallengeEmailOptions | NextRequest,
     arg2?: PasswordlessDbChallengeEmailOptions
   ): Promise<PasswordlessDbChallenge> {
+    let req: NextRequest | undefined;
+    let options: PasswordlessDbChallengeEmailOptions;
     if (arg1 instanceof NextRequest) {
       if (!arg2) {
         throw new TypeError(
           "challengeWithEmail(req, options): Both arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passwordlessDbOtpChallenge(arg2);
+      [req, options] = [arg1, arg2];
+    } else {
+      options = arg1;
     }
-    const authClient = await this.getAuthClient();
-    return authClient.passwordlessDbOtpChallenge(arg1);
+    const { ctx } = await readContext(req);
+    return challengeDbConnection(this.#setup, ctx, options);
   }
 
   /**
@@ -227,17 +238,20 @@ export class ServerPasswordlessClient implements PasswordlessClient {
     arg1: PasswordlessDbChallengePhoneOptions | NextRequest,
     arg2?: PasswordlessDbChallengePhoneOptions
   ): Promise<PasswordlessDbChallenge> {
+    let req: NextRequest | undefined;
+    let options: PasswordlessDbChallengePhoneOptions;
     if (arg1 instanceof NextRequest) {
       if (!arg2) {
         throw new TypeError(
           "challengeWithPhoneNumber(req, options): Both arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passwordlessDbOtpChallenge(arg2);
+      [req, options] = [arg1, arg2];
+    } else {
+      options = arg1;
     }
-    const authClient = await this.getAuthClient();
-    return authClient.passwordlessDbOtpChallenge(arg1);
+    const { ctx } = await readContext(req);
+    return challengeDbConnection(this.#setup, ctx, options);
   }
 
   /**
@@ -261,28 +275,29 @@ export class ServerPasswordlessClient implements PasswordlessClient {
     arg2?: NextResponse,
     arg3?: PasswordlessDbGetTokenOptions
   ): Promise<void> {
+    let req: NextRequest | undefined;
+    let res: NextResponse | undefined;
+    let options: PasswordlessDbGetTokenOptions;
     if (arg1 instanceof NextRequest) {
+      // Pages Router / Middleware: loginWithOtp(req, res, options); the session is written to
+      // `res`.
       if (!arg2 || !arg3) {
         throw new TypeError(
           "loginWithOtp(req, res, options): All three arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      const tokenResponse = await authClient.passwordlessDbGetToken(arg3);
-      await authClient.createSessionFromPasswordlessVerify(
-        tokenResponse,
-        arg1.cookies,
-        arg2.cookies
-      );
-      return;
+      [req, res, options] = [arg1, arg2, arg3];
+    } else {
+      // App Router: loginWithOtp(options); the session is written to `cookies()`.
+      options = arg1;
     }
-    const authClient = await this.getAuthClient();
-    const tokenResponse = await authClient.passwordlessDbGetToken(arg1);
-    const cookiesLib = await getCookies();
-    await authClient.createSessionFromPasswordlessVerify(
-      tokenResponse,
-      cookiesLib as any,
-      cookiesLib as any
+
+    // A write Next.js refuses (a Server Component) throws: the code is spent.
+    await withCallContext(
+      req,
+      res,
+      (ctx) => loginWithDbOtp(this.#setup, ctx, options),
+      { ignoreWriteErrors: false }
     );
   }
 }

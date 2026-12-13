@@ -6,10 +6,6 @@
  */
 export { Auth0Client } from "./client.js";
 
-export { TransactionStore } from "./transaction-store.js";
-
-export { AbstractSessionStore } from "./session/abstract-session-store.js";
-
 export { filterDefaultIdTokenClaims, DEFAULT_ID_TOKEN_CLAIMS } from "./user.js";
 
 // DPoP utilities
@@ -41,7 +37,7 @@ export {
   AppRouterPageRoute,
   WithPageAuthRequiredPageRouter,
   WithPageAuthRequiredAppRouter
-} from "./helpers/with-page-auth-required.js";
+} from "./auth/with-page-auth-required.js";
 
 // MCD (Multiple Custom Domains) public error classes
 export {

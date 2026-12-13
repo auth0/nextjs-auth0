@@ -1,5 +1,11 @@
 # Change Log
 
+## [v4.34.0](https://github.com/auth0/nextjs-auth0/tree/v4.34.0) (2026-12-09)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.33.0...v4.34.0)
+
+**Added**
+- feat(session): keep My Org permissions claim on session updates and pass previousSession to beforeSessionSaved [\#3006](https://github.com/auth0/nextjs-auth0/pull/3006) ([Piyush-85](https://github.com/Piyush-85))
+
 ## [v4.34.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.34.0-beta.0) (2026-11-19)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.33.0...v4.34.0-beta.0)
 

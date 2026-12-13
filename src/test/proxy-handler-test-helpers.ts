@@ -1,12 +1,12 @@
 /**
  * Test Helpers for Proxy Handler Tests
  *
- * Shared utilities for testing AuthClient proxy functionality with MSW mocking.
+ * Shared utilities for testing the proxy handler with MSW mocking.
  * These helpers support Bearer/DPoP authentication, session management, and
  * DPoP nonce retry validation.
  */
 
-import { encrypt } from "../server/cookies.js";
+import { encrypt } from "../server/utils/encryption.js";
 import { SessionData } from "../types/index.js";
 
 /**

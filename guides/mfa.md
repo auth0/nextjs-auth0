@@ -158,7 +158,6 @@ For more information on how to customize MFA flows using post-login Actions, tak
 | Error Class             | Code                  | When Thrown                        |
 | ----------------------- | --------------------- | ---------------------------------- |
 | `MfaRequiredError`      | `mfa_required`        | Token refresh requires MFA step-up |
-| `MfaTokenNotFoundError` | `mfa_token_not_found` | No MFA context for provided token  |
 | `MfaTokenExpiredError`  | `mfa_token_expired`   | Encrypted MFA token TTL exceeded   |
 | `MfaTokenInvalidError`  | `mfa_token_invalid`   | Token tampered or wrong secret     |
 
@@ -182,10 +181,7 @@ Default TTL is 300 seconds (5 minutes), matching Auth0's mfa_token expiration.
 
 ### Session Context
 
-When MFA is required, the SDK automatically stores MFA context in the session keyed by a hash of the raw token.
-
-> [!NOTE]
-> The MFA context is cleaned up automatically when the session is written. Expired contexts (based on `mfaTokenTtl`) are removed to prevent session bloat.
+When MFA is required, the SDK does not store anything in the session. The `mfa_token` it returns is an encrypted token that holds the raw Auth0 `mfa_token` together with the audience, scope and MFA requirements of the call. It expires after `mfaTokenTtl`; after that, the MFA methods throw `MfaTokenExpiredError`.
 
 ## MFA Management API
 
@@ -217,7 +213,7 @@ Unlike the API-route example above (which forwards the 403 to the client), this 
 {
   "error": "mfa_required",
   "error_description": "Multifactor authentication required",
-  "mfa_token": "Fe26...encoded_token"
+  "mfa_token": "eyJ...encrypted_token"
 }
 ```
 
@@ -301,7 +297,7 @@ export default async function MfaPage() {
 > The `mfa_token` cookie is bound to the session owner's `sub` and validated on read, so it cannot be replayed after a user switch in the same browser. Cookies can only be mutated from a Server Action or Route Handler (not a Server Component), so delete it once verification succeeds (`(await cookies()).delete("mfa_token")` inside your verify action) and clear it on logout as well (for example, from middleware that intercepts your logout route) so a stale token never outlives the session.
 
 > [!NOTE]
-> The client-side [popup flow](#reactive-mfa-step-up-popup) avoids this handoff entirely: the SDK keeps the `mfa_token` in the server-side session, so the token never travels through your own routes.
+> The client-side [popup flow](#reactive-mfa-step-up-popup) avoids this handoff entirely: the user completes MFA on Auth0's Universal Login page in the popup and the SDK saves the new token in the session, so no `mfa_token` travels through your own routes.
 
 ### Accessing the MFA API
 
@@ -418,7 +414,7 @@ await auth0.mfa.verify({
 ```ts
 await auth0.mfa.verify({
   mfaToken,
-  oobCode: challenge.oobCode,
+  oobCode: challenge.oobCode!, // set for an OOB challenge
   bindingCode: "123456" // User input
 });
 ```
@@ -448,10 +444,8 @@ The SDK provides typed error classes for all MFA operations:
 | `MfaRequiredError`            | `mfa_required`        | Token refresh requires MFA step-up | Accessing protected API  |
 | `MfaGetAuthenticatorsError`   | Various               | Failed to list authenticators      | Invalid/expired token    |
 | `MfaEnrollmentError`          | Various               | Enrollment failed                  | Unsupported factor type  |
-| `MfaDeleteAuthenticatorError` | Various               | Delete failed                      | Authenticator not found  |
 | `MfaChallengeError`           | Various               | Challenge failed                   | Invalid authenticator ID |
 | `MfaVerifyError`              | `invalid_grant`       | Verification failed                | Invalid OTP code         |
-| `MfaTokenNotFoundError`       | `mfa_token_not_found` | No MFA context for token           | Token not in session     |
 | `MfaTokenExpiredError`        | `mfa_token_expired`   | Token TTL exceeded                 | Context expired          |
 | `MfaTokenInvalidError`        | `mfa_token_invalid`   | Token tampered or wrong secret     | Decryption failed        |
 

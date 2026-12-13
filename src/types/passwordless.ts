@@ -48,9 +48,12 @@ export interface PasswordlessStartEmailOptions {
    */
   language?: string;
   /**
-   * Additional authentication parameters passed to Auth0 in the `authParams`
-   * body field of `/passwordless/start`. Useful for magic-link flows where
-   * you need to set `redirect_uri`, `scope`, or custom parameters.
+   * Additional authorization parameters embedded in the magic link (`send: 'link'`), on top of
+   * the configured `authorizationParameters`, for example `organization` or `ui_locales`.
+   *
+   * The SDK sets `client_id`, `redirect_uri`, `response_type`, `state`, `nonce`,
+   * `code_challenge`, `code_challenge_method`, `scope` and `audience` itself: those keys are
+   * ignored here. A one-time code (`send: 'code'`) has no link, so nothing is used.
    *
    * @example
    * ```ts
@@ -58,7 +61,7 @@ export interface PasswordlessStartEmailOptions {
    *   connection: 'email',
    *   email: 'user@example.com',
    *   send: 'link',
-   *   authParams: { redirect_uri: 'https://example.com/callback', scope: 'openid profile' }
+   *   authParams: { organization: 'org_123', ui_locales: 'fr' }
    * });
    * ```
    */
