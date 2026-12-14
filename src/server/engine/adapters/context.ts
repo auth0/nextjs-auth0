@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers.js";
 import { NextResponse, type NextRequest } from "next/server.js";
+import type { StateData } from "@auth0/auth0-server-js";
 import { RequestCookies, ResponseCookies } from "@edge-runtime/cookies";
 
 import type { ReadonlyRequestCookies } from "../../types/cookies.js";
@@ -36,6 +37,16 @@ export interface CookieContext {
    * session: the login replaces it.
    */
   ignoreReadErrors?: boolean;
+  /**
+   * The session an SDK function has just read, handed to the engine's next read of the same
+   * identifier, so that one call does not read the same session twice from the app's store. Used
+   * once and then cleared; a write or a delete through the stateful store clears it as well, and
+   * the function that sets it clears it when it is done. Set only by `readSession` with `handOff`,
+   * right before the engine call: nothing is awaited in between that could change the session.
+   * The engine's later reads (the check that a logout did not happen during a refresh, the check
+   * after the hook) always go to the store.
+   */
+  prefetched?: { identifier: string; state: StateData };
   /**
    * Request headers, passed to the user's domain resolver.
    */

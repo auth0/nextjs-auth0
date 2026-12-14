@@ -95,6 +95,12 @@ export interface SessionDataStore {
    * Optional: update the session by its ID only if it already exists.
    * Return `true` if updated, `false` if not found.
    *
+   * Implement it. Saving a session that already exists (a token refresh, the rolling session)
+   * must not bring back a session that a logout deleted a moment earlier. Without `update()` the
+   * SDK reads the row first and writes only if it is still there, which costs one more read of
+   * your store on every save and still leaves a small gap between the read and the write. With
+   * `update()`, that is one atomic call, for example `UPDATE ... WHERE id = ?` and a check of the
+   * number of rows changed.
    */
   update?(id: string, session: SessionData): Promise<boolean>;
 

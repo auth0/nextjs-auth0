@@ -45,13 +45,29 @@ export interface ReadSessionResult {
 export async function readSession(
   setup: EngineSetup,
   ctx: CookieContext,
-  { skipCeilingCheck = false }: { skipCeilingCheck?: boolean } = {}
+  {
+    skipCeilingCheck = false,
+    handOff = false
+  }: { skipCeilingCheck?: boolean; handOff?: boolean } = {}
 ): Promise<ReadSessionResult> {
   const { sessionStore, config } = setup;
   const state = await sessionStore.get(config.sessionCookie.name, ctx);
   if (!state) {
     return {};
   }
+
+  // With `handOff`, the session as stored (before step 5 below changes the returned copy) goes to
+  // the engine's next read of it, so a call that reads here and then calls the engine does not
+  // read the same row twice. Only a stateful store has a row to save the read of. The caller
+  // clears `ctx.prefetched` when it is done, whether or not the engine read it.
+  const handOverStored = () => {
+    if (handOff && sessionStore instanceof NextStatefulStateStore) {
+      ctx.prefetched = {
+        identifier: config.sessionCookie.name,
+        state: structuredClone(state)
+      };
+    }
+  };
 
   if (!skipCeilingCheck && isSessionCeilingReached(state.sessionExpiresAt)) {
     // Stateless sessions live in the cookie only, so there is nothing to delete.
@@ -66,6 +82,7 @@ export async function readSession(
   }
 
   if (typeof config.domain !== "function") {
+    handOverStored();
     return { state };
   }
 
@@ -82,6 +99,7 @@ export async function readSession(
         )
       };
     }
+    handOverStored();
     return { state };
   }
 
@@ -98,6 +116,7 @@ export async function readSession(
       // Malformed ID token or issuer: fall back to the current domain.
     }
   }
+  handOverStored();
   state.domain = inferredDomain ?? (await currentDomain());
   return { state };
 }

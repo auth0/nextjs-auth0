@@ -135,6 +135,13 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     identifier: string,
     ctx?: CookieContext
   ): Promise<StateData | undefined> {
+    // The session the SDK has just read for this call (see `CookieContext.prefetched`): the
+    // engine's first read of it. Used once.
+    if (ctx?.prefetched?.identifier === identifier) {
+      const { state } = ctx.prefetched;
+      ctx.prefetched = undefined;
+      return state;
+    }
     try {
       const stateData = await super.get(identifier, ctx);
       if (stateData || !ctx) {
@@ -157,6 +164,10 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     removeIfExists?: boolean,
     ctx?: CookieContext
   ): Promise<void> {
+    // A write makes anything handed over for this call out of date.
+    if (ctx) {
+      ctx.prefetched = undefined;
+    }
     // Read before super.set: the cookie handler mirrors the new cookie into the request cookies.
     const v3SessionId = await this.#readV3SessionId(ctx);
 
@@ -176,6 +187,9 @@ export class NextStatefulStateStore extends StatefulStateStore<CookieContext> {
     identifier: string,
     ctx?: CookieContext
   ): Promise<void> {
+    if (ctx) {
+      ctx.prefetched = undefined;
+    }
     const v3SessionId = await this.#readV3SessionId(ctx);
     await super.delete(identifier, ctx);
     await this.#deleteLegacy(v3SessionId, ctx);
