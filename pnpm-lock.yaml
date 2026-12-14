@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@auth0/auth0-auth-js':
+        specifier: 1.19.0
+        version: 1.19.0
+      '@auth0/auth0-server-js':
+        specifier: 1.18.0
+        version: 1.18.0
       '@edge-runtime/cookies':
         specifier: ^5.0.1
         version: 5.0.2
@@ -110,6 +116,12 @@ packages:
 
   '@asamuzakjp/css-color@3.2.0':
     resolution: {integrity: sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw==}
+
+  '@auth0/auth0-auth-js@1.19.0':
+    resolution: {integrity: sha512-hMxxZ6i4vpPtKZ0NwvcSXx+y2m9SIGRQu+aAvVIRi3pzAze9w+kB+0zm+6q5/PPwY3qwrLcGZnyC+gv0aSfOJw==}
+
+  '@auth0/auth0-server-js@1.18.0':
+    resolution: {integrity: sha512-yl+qVBzOG2CfYWqjPOyDUirLeWzGsvpcOpe3uTLLr8bBhT5CxlP8m1+loYnsdfFboLgeTd7IC7jj/UqTRycQqQ==}
 
   '@babel/code-frame@7.29.0':
     resolution: {integrity: sha512-9NhCeYjq9+3uxgdtp20LSiJXJvN0FeCtNGpJxuMFZ1Kv3cWUNb6DOhJwUvcVCzKGR66cw4njwM6hrJLqgOwbcw==}
@@ -2737,6 +2749,16 @@ snapshots:
       '@csstools/css-parser-algorithms': 3.0.5(@csstools/css-tokenizer@3.0.4)
       '@csstools/css-tokenizer': 3.0.4
       lru-cache: 10.4.3
+
+  '@auth0/auth0-auth-js@1.19.0':
+    dependencies:
+      jose: 6.2.19
+      openid-client: 6.9.1
+
+  '@auth0/auth0-server-js@1.18.0':
+    dependencies:
+      '@auth0/auth0-auth-js': 1.19.0
+      jose: 6.2.19
 
   '@babel/code-frame@7.29.0':
     dependencies:
