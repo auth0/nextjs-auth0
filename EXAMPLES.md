@@ -3100,6 +3100,9 @@ export const config = {
 };
 ```
 
+> [!NOTE]
+> On Next.js 14, `instrumentation.ts` only runs if you enable the experimental hook in `next.config.js`: `experimental: { instrumentationHook: true }`. From Next.js 15 it is enabled by default.
+
 > [!WARNING]
 > A global dispatcher applies to **every** `fetch` made by the Node.js server process, not just the SDK's. If that is not what you want, use Option 1 and run the SDK on the Node.js runtime.
 
