@@ -103,6 +103,10 @@
   - [Example Application](#example-application)
   - [Testing](#testing)
   - [Important Notes](#important-notes)
+- [Routing Auth0 Requests Through an HTTP Proxy](#routing-auth0-requests-through-an-http-proxy)
+  - [Option 1: `customFetch` (Node.js runtime)](#option-1-customfetch-nodejs-runtime)
+  - [Option 2: Global dispatcher in `instrumentation.ts` (Edge runtime middleware)](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware)
+  - [Proxy Limitations](#proxy-limitations)
 - [Proxy Handler for My Account and My Organization APIs](#proxy-handler-for-my-account-and-my-organization-apis)
   - [Overview](#overview)
   - [How It Works](#how-it-works)
@@ -2956,6 +2960,113 @@ This spins up a local HTTPS server that requests a client certificate and valida
 6. **Environment-Specific Certificates:** Use different certificates per environment (dev, staging, production) for proper isolation.
 
 7. **Passwordless Start Not Supported:** `/passwordless/start` does not accept mTLS client authentication — Auth0's passport strategy list for that endpoint omits both mTLS strategies. An mTLS-only client (no `clientSecret`) will receive `invalid_client` when calling `passwordlessStart`. All other SDK interactive flows — `mfaVerify` (`/mfa/challenge`), `passkeyGetToken` (`/passkey/challenge`, `/passkey/register`) — accept mTLS and route token exchange through the mTLS alias automatically.
+
+## Routing Auth0 Requests Through an HTTP Proxy
+
+If your server can only reach the internet through a corporate HTTP(S) proxy, the SDK's outbound requests to Auth0 (OIDC discovery, JWKS, token, revocation, My Account, and so on) must go through it. In v3 this was done with the `agent` option. The SDK is now built on `fetch`, so there is no `agent` option and the SDK does not read `HTTPS_PROXY` / `HTTP_PROXY` on its own. Instead, supply a proxy-aware `fetch` using [`undici`](https://undici.nodejs.org/#/docs/api/EnvHttpProxyAgent).
+
+Which approach to use depends on the runtime your Next.js middleware (or `proxy.ts`) runs in:
+
+| Where the SDK runs | Approach |
+| --- | --- |
+| Node.js runtime: Next.js 16 `proxy.ts`, Next.js 15.5+ middleware with `runtime: "nodejs"`, route handlers, Server Components, Server Actions | [Option 1: `customFetch`](#option-1-customfetch-nodejs-runtime) |
+| Edge runtime middleware on a self-hosted Node.js server | [Option 2: `instrumentation.ts`](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware) |
+| Edge runtime on a hosted platform (Vercel Edge, Cloudflare Workers) | Not possible from application code — see [Proxy Limitations](#proxy-limitations) |
+
+### Option 1: `customFetch` (Node.js runtime)
+
+Pass a proxy-aware `fetch` through the `customFetch` option. It applies only to requests made by the SDK, so the rest of your application is unaffected.
+
+```ts
+// lib/auth0.ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
+
+// Reads HTTPS_PROXY / HTTP_PROXY / NO_PROXY from the environment.
+// To hard-code a proxy instead: new ProxyAgent("http://proxy.example.com:8080")
+const dispatcher = new EnvHttpProxyAgent();
+
+export const auth0 = new Auth0Client({
+  customFetch: (url, init) =>
+    undiciFetch(url as string, { ...init, dispatcher } as any) as unknown as Promise<Response>
+});
+```
+
+```bash
+HTTPS_PROXY=http://proxy.example.com:8080
+```
+
+The same `Auth0Client` instance can then be used from `proxy.ts` / `middleware.ts`, as long as that file runs on the Node.js runtime:
+
+```ts
+// proxy.ts (Next.js 16)
+import type { NextRequest } from "next/server";
+import { auth0 } from "./lib/auth0";
+
+export async function proxy(request: NextRequest) {
+  return auth0.middleware(request);
+}
+```
+
+```ts
+// middleware.ts (Next.js 15.5+) — opt in to the Node.js runtime
+import type { NextRequest } from "next/server";
+import { auth0 } from "./lib/auth0";
+
+export async function middleware(request: NextRequest) {
+  return auth0.middleware(request);
+}
+
+export const config = {
+  runtime: "nodejs",
+  matcher: ["/auth/:path*"]
+};
+```
+
+> [!NOTE]
+> Importing `undici` from a file that is bundled for the Edge runtime fails the build with `UnhandledSchemeError: Reading from "node:console"`. If you see this, either move to the Node.js runtime as shown above, or use Option 2.
+
+### Option 2: Global dispatcher in `instrumentation.ts` (Edge runtime middleware)
+
+Next.js runs Edge middleware in a sandbox, but the sandbox's `fetch` is the `fetch` of the Node.js server process. A dispatcher registered globally in [`instrumentation.ts`](https://nextjs.org/docs/app/guides/instrumentation) — which runs in the Node.js context at server start-up — is therefore used by the SDK's requests from Edge middleware too. `Auth0Client` needs no extra options and no Node.js imports:
+
+```ts
+// instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { setGlobalDispatcher, EnvHttpProxyAgent } = await import("undici");
+    setGlobalDispatcher(new EnvHttpProxyAgent()); // reads HTTPS_PROXY / HTTP_PROXY / NO_PROXY
+  }
+}
+```
+
+```ts
+// lib/auth0.ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+
+export const auth0 = new Auth0Client(); // no customFetch needed
+```
+
+```ts
+// middleware.ts — default (Edge) runtime
+import type { NextRequest } from "next/server";
+import { auth0 } from "./lib/auth0";
+
+export async function middleware(request: NextRequest) {
+  return auth0.middleware(request);
+}
+
+export const config = { matcher: ["/auth/:path*"] };
+```
+
+> [!WARNING]
+> A global dispatcher applies to **every** `fetch` made by the Node.js server process, not just the SDK's. If that is not what you want, use Option 1 and run the SDK on the Node.js runtime.
+
+### Proxy Limitations
+
+- **Hosted Edge platforms** (Vercel Edge Functions, Cloudflare Workers): there is no Node.js process you control, so neither option can attach a proxy. Outbound traffic from these platforms is not routed through your own proxy.
+- **Next.js 15.4 and earlier** cannot run middleware on the Node.js runtime, so Option 1 is only available in route handlers, Server Components and Server Actions there. Use Option 2 for middleware.
+- **Trusting the proxy's TLS:** if your proxy re-signs HTTPS traffic with a private CA, make that CA trusted by the server process, for example with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`.
 
 ## Proxy Handler for My Account and My Organization APIs
 
