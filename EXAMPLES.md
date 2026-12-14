@@ -2973,6 +2973,14 @@ Which approach to use depends on the runtime your Next.js middleware (or `proxy.
 | Edge runtime middleware on a self-hosted Node.js server | [Option 2: `instrumentation.ts`](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware) |
 | Edge runtime on a hosted platform (Vercel Edge, Cloudflare Workers) | Not possible from application code — see [Proxy Limitations](#proxy-limitations) |
 
+Both options use [`undici`](https://undici.nodejs.org/), which is not a dependency of the SDK. Install it in your application first:
+
+```bash
+npm install undici
+```
+
+`undici` 7 supports Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later. Choose a version that matches your Node.js version.
+
 ### Option 1: `customFetch` (Node.js runtime)
 
 Pass a proxy-aware `fetch` through the `customFetch` option. It applies only to requests made by the SDK, so the rest of your application is unaffected.
@@ -2992,8 +3000,35 @@ export const auth0 = new Auth0Client({
 });
 ```
 
+`HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are standard variables read by `undici`'s `EnvHttpProxyAgent`; they are not SDK settings. Make sure they are set in the environment of the Next.js server process, for example:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.com:8080
+```
+
+or in `.env.local`:
+
 ```bash
 HTTPS_PROXY=http://proxy.example.com:8080
+```
+
+If you also use [mTLS](#mtls-mutual-tls-client-authentication), the proxy agent must present your client certificate too. Pass the same certificate and key to `EnvHttpProxyAgent`; the `connect` option applies to connections made through the proxy and to direct connections that match `NO_PROXY`:
+
+```ts
+import { readFileSync } from "fs";
+
+const dispatcher = new EnvHttpProxyAgent({
+  connect: {
+    key: readFileSync("certs/client.key"),
+    cert: readFileSync("certs/client.crt")
+  }
+});
+
+export const auth0 = new Auth0Client({
+  useMtls: true,
+  customFetch: (url, init) =>
+    undiciFetch(url as string, { ...init, dispatcher } as any) as unknown as Promise<Response>
+});
 ```
 
 The same `Auth0Client` instance can then be used from `proxy.ts` / `middleware.ts`, as long as that file runs on the Node.js runtime:
@@ -3019,7 +3054,9 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   runtime: "nodejs",
-  matcher: ["/auth/:path*"]
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)"
+  ]
 };
 ```
 
@@ -3056,7 +3093,11 @@ export async function middleware(request: NextRequest) {
   return auth0.middleware(request);
 }
 
-export const config = { matcher: ["/auth/:path*"] };
+export const config = {
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)"
+  ]
+};
 ```
 
 > [!WARNING]
