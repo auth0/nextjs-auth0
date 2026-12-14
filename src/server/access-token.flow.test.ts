@@ -754,6 +754,71 @@ describe("GET /auth/access-token", () => {
       expect(session.tokenSet.refreshToken).toBe("refresh-token-1");
     });
 
+    it("gets the session as stored before the refresh as previousSession, and only a refresh has one", async () => {
+      const calls: any[][] = [];
+      const browser = await signIn({
+        login: { expires_in: 600 },
+        options: {
+          beforeSessionSaved: async (...args: any[]) => {
+            calls.push(args);
+            return args[0];
+          }
+        }
+      });
+      // The login builds a new session: the hook has two arguments, no previous session.
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toHaveLength(2);
+      const stored = await sessionOf(browser);
+      calls.length = 0;
+      advance(700);
+
+      await browser.get(ROUTE);
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toHaveLength(3);
+      const [session, , previous] = calls[0];
+      expect(session.tokenSet.accessToken).toBe("at-1");
+      // What was stored before the refresh: the token of the login, its user and session id.
+      expect(previous.tokenSet.accessToken).toBe("access-token-1");
+      expect(previous.tokenSet.accessToken).toBe(stored.tokenSet.accessToken);
+      expect(previous.user.sub).toBe(stored.user.sub);
+      expect(previous.internal.sid).toBe(stored.internal.sid);
+    });
+
+    it("gives each refresh the session as it was before that refresh, and lets the hook carry a value over", async () => {
+      const previousTokens: (string | undefined)[] = [];
+      const browser = await signIn({
+        login: { expires_in: 600 },
+        // Short-lived, so the second `advance` needs a second refresh.
+        refresh: (r) =>
+          tokenBody({
+            accessToken: `at-${r.count}`,
+            scope: r.scope ?? LOGIN_SCOPE,
+            expiresIn: 600
+          }),
+        options: {
+          beforeSessionSaved: async (session, _idToken, previous) => {
+            previousTokens.push(previous?.tokenSet.accessToken);
+            return {
+              ...session,
+              user: {
+                ...session.user,
+                runs: ((previous?.user.runs as number | undefined) ?? 0) + 1
+              }
+            };
+          }
+        }
+      });
+      advance(700);
+      await browser.get(ROUTE);
+      advance(700);
+      await browser.get(ROUTE);
+
+      // Login: none. First refresh: the login's token. Second refresh: the first refresh's token.
+      expect(previousTokens).toEqual([undefined, "access-token-1", "at-1"]);
+      expect((await sessionOf(browser)).user.runs).toBe(3);
+    });
+
     it("is not called when the token is served from the session", async () => {
       const hook = vi.fn(async (session) => session);
       const browser = await signIn({ options: { beforeSessionSaved: hook } });

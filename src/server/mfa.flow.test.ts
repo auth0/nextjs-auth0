@@ -1393,6 +1393,39 @@ describe("POST /auth/mfa/verify", () => {
     });
   });
 
+  it("gives the app's beforeSessionSaved the session as stored before the step-up as previousSession", async () => {
+    const calls: any[][] = [];
+    const { browser, mfaToken } = await start({
+      client: {
+        beforeSessionSaved: async (...args: any[]) => {
+          calls.push(args);
+          return args[0];
+        }
+      }
+    });
+    // The login built a new session: two arguments.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toHaveLength(2);
+    const before = await sessionOf(browser);
+    calls.length = 0;
+
+    const res = await verify(browser, mfaToken, { otp: "123456" });
+
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toHaveLength(3);
+    const [session, , previous] = calls[0];
+    expect(previous.tokenSet.accessToken).toBe(before.tokenSet.accessToken);
+    expect(previous.user.sub).toBe(before.user.sub);
+    // The step-up adds its token for the new audience: the new session has it, the previous
+    // session, as it was stored, does not.
+    const tokensOf = (x: any) =>
+      (x.accessTokens ?? []).map((t: any) => t.accessToken);
+    expect(tokensOf(session)).toContain("mfa-access-token");
+    expect(tokensOf(previous)).not.toContain("mfa-access-token");
+    expect(tokensOf(previous)).toEqual(tokensOf(before));
+  });
+
   // Differs from main: MFA-6 the hook runs on a step-up, so its error reaches the route (main never ran it here).
   it("answers 500 server_error, and saves nothing, when the app's beforeSessionSaved throws", async () => {
     let calls = 0;
