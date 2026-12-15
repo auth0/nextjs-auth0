@@ -103,6 +103,7 @@
   - [Example Application](#example-application)
   - [Testing](#testing)
   - [Important Notes](#important-notes)
+- [Routing Auth0 Requests Through an HTTP Proxy](guides/http-proxy.md)
 - [Proxy Handler for My Account and My Organization APIs](#proxy-handler-for-my-account-and-my-organization-apis)
   - [Overview](#overview)
   - [How It Works](#how-it-works)
@@ -2956,6 +2957,12 @@ This spins up a local HTTPS server that requests a client certificate and valida
 6. **Environment-Specific Certificates:** Use different certificates per environment (dev, staging, production) for proper isolation.
 
 7. **Passwordless Start Not Supported:** `/passwordless/start` does not accept mTLS client authentication — Auth0's passport strategy list for that endpoint omits both mTLS strategies. An mTLS-only client (no `clientSecret`) will receive `invalid_client` when calling `passwordlessStart`. All other SDK interactive flows — `mfaVerify` (`/mfa/challenge`), `passkeyGetToken` (`/passkey/challenge`, `/passkey/register`) — accept mTLS and route token exchange through the mTLS alias automatically.
+
+## Routing Auth0 Requests Through an HTTP Proxy
+
+How to send the SDK's requests to Auth0 through a corporate HTTP(S) proxy, on both the Node.js and Edge runtimes, now lives in a dedicated guide:
+
+➡️ **[Routing Auth0 Requests Through an HTTP Proxy](guides/http-proxy.md)**
 
 ## Proxy Handler for My Account and My Organization APIs
 
