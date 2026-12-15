@@ -22,7 +22,7 @@ Both options use [`undici`](https://undici.nodejs.org/), which is not a dependen
 npm install undici
 ```
 
-`undici` 7 supports Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later. Choose a version that matches your Node.js version. If you use [Option 2](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware) on Node.js 24 or later with `undici` 8, use 8.0.1 or later.
+`undici` 7 supports Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later. Choose a version that matches your Node.js version. For [Option 2](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware), use `undici` 7.27.0 or later, or 8.0.1 or later (see the note in that section).
 
 ## Option 1: `customFetch` (Node.js runtime)
 
@@ -150,7 +150,9 @@ export const config = {
 > Option 2 does not support [mTLS](../EXAMPLES.md#mtls-mutual-tls-client-authentication). With `useMtls: true` or `AUTH0_MTLS=true` the SDK requires a `customFetch` option and throws `MTLS_REQUIRES_CUSTOM_FETCH` without one, and a global dispatcher does not satisfy that requirement. For mTLS, run the SDK on the Node.js runtime and use [Option 1](#option-1-customfetch-nodejs-runtime) with a `customFetch` that attaches the client certificate. Importing `undici` into an Edge bundle fails the build.
 
 > [!NOTE]
-> On Node.js 24 and later, `undici` 8.0.0 does not register the global dispatcher for Node.js's built-in `fetch`, which is the `fetch` used by Edge middleware, so requests bypass the proxy. Use `undici` 8.0.1 or later. Node.js 22 is not affected.
+> Edge middleware uses Node.js's built-in `fetch`, which reads the global dispatcher from a slot that depends on the Node.js version, and `undici` has changed which slots `setGlobalDispatcher()` writes. If the slots don't match, the call succeeds but requests silently bypass the proxy. Use `undici` 7.27.0 or later, or 8.0.1 or later, which write both slots. In particular:
+> - `undici` 8.0.0 only writes the new slot on Node.js 24 and later, so requests bypass the proxy there (tested on Node.js 24).
+> - `undici` 7 releases before 7.27.0 only write the legacy slot, which the built-in `fetch` in Node.js 26 does not read, so requests bypass the proxy there (the `undici` side was checked; Node.js 26 itself was not tested).
 
 > [!NOTE]
 > On Next.js 14, `instrumentation.ts` only runs if you enable the experimental hook in `next.config.js`: `experimental: { instrumentationHook: true }`. From Next.js 15 it is enabled by default.
@@ -162,4 +164,5 @@ export const config = {
 
 - **Hosted Edge platforms** (Vercel Edge Functions, Cloudflare Workers): there is no Node.js process you control, so neither option can attach a proxy. Outbound traffic from these platforms is not routed through your own proxy.
 - **Next.js 15.4 and earlier** cannot run middleware on the Node.js runtime, so Option 1 is only available in route handlers, Server Components and Server Actions there. Use Option 2 for middleware.
+- **mTLS and TLS-inspecting proxies:** a proxy that re-signs HTTPS traffic terminates your client's TLS connection and opens its own connection to Auth0, so the client certificate is not forwarded. Trusting the proxy's CA does not fix this, and Auth0 can reject token requests even with `connect` and `requestTls` set. mTLS needs the proxy to pass Auth0 traffic through as an opaque `CONNECT` tunnel without inspection, or the proxy to authenticate to Auth0 with the same client identity. [RFC 8705](https://datatracker.ietf.org/doc/html/rfc8705) requires the client's mutual-TLS connection to reach the authorization server.
 - **Trusting the proxy's TLS:** if your proxy re-signs HTTPS traffic with a private CA, make that CA trusted by the server process, for example with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`.
