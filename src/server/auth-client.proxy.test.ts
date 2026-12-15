@@ -511,10 +511,50 @@ describe("Authentication Client", async () => {
       const response = await authClient.handler(request);
       expect(response.status).toEqual(401);
 
-      const text = await response.text();
-      expect(text).toEqual(
-        "The access token has expired and there was an error while trying to refresh it."
+      expect(response.headers.get("content-type")).toContain(
+        "application/json"
       );
+      expect(await response.json()).toEqual({
+        error: "test_error",
+        error_description: "An error from within the unit test."
+      });
+    });
+
+    it("should return 401 with the OAuth error as JSON when the refresh fails with unmet_authentication_requirements", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/me/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return HttpResponse.json(
+            {
+              error: "unmet_authentication_requirements",
+              error_description: "Authentication requirements were not met."
+            },
+            { status: 403 }
+          );
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get("content-type")).toContain(
+        "application/json"
+      );
+      expect(await response.json()).toEqual({
+        error: "unmet_authentication_requirements",
+        error_description: "Authentication requirements were not met."
+      });
     });
 
     it("should return 401 and delete the session when getTokenSet returns SESSION_EXPIRED", async () => {
@@ -1177,10 +1217,50 @@ describe("Authentication Client", async () => {
       const response = await authClient.handler(request);
       expect(response.status).toEqual(401);
 
-      const text = await response.text();
-      expect(text).toEqual(
-        "The access token has expired and there was an error while trying to refresh it."
+      expect(response.headers.get("content-type")).toContain(
+        "application/json"
       );
+      expect(await response.json()).toEqual({
+        error: "test_error",
+        error_description: "An error from within the unit test."
+      });
+    });
+
+    it("should return 401 with the OAuth error as JSON when the refresh fails with unmet_authentication_requirements", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/my-org/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return HttpResponse.json(
+            {
+              error: "unmet_authentication_requirements",
+              error_description: "Authentication requirements were not met."
+            },
+            { status: 403 }
+          );
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get("content-type")).toContain(
+        "application/json"
+      );
+      expect(await response.json()).toEqual({
+        error: "unmet_authentication_requirements",
+        error_description: "Authentication requirements were not met."
+      });
     });
 
     it("should return 401 and delete the session when getTokenSet returns SESSION_EXPIRED", async () => {

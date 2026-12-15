@@ -7995,7 +7995,23 @@ export class AuthClient {
       // Return 401 for any error returned by getTokenSet() (e.g. missing,
       // stale or revoked refresh token), matching handleAccessToken.
       if (tokenSetError && e === tokenSetError) {
-        const errorRes = new NextResponse(e.message, { status: 401 });
+        // A failed refresh carries the OAuth error (e.g. `invalid_grant`,
+        // `unmet_authentication_requirements`). Return it as JSON so clients can
+        // tell the failures apart; other token errors keep the plain-text body.
+        const oauthError =
+          e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN
+            ? e.cause
+            : undefined;
+        const errorRes = oauthError
+          ? NextResponse.json(
+              { error: oauthError.code, error_description: oauthError.message },
+              { status: 401 }
+            )
+          : new NextResponse(e.message, { status: 401 });
+
+        if (oauthError) {
+          addCacheControlHeadersForSession(errorRes);
+        }
 
         if (e.code === AccessTokenErrorCode.SESSION_EXPIRED) {
           await this.sessionStore.delete(req.cookies, errorRes.cookies);
