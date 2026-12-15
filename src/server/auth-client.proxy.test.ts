@@ -557,6 +557,66 @@ describe("Authentication Client", async () => {
       });
     });
 
+    it("should keep the plain-text 401 when the refresh fails without an OAuth error (network failure)", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/me/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return HttpResponse.error();
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get("content-type")).not.toContain(
+        "application/json"
+      );
+      expect(await response.text()).toEqual(
+        "The access token has expired and there was an error while trying to refresh it."
+      );
+    });
+
+    it("should keep the plain-text 401 when the refresh fails with a non-JSON 5xx response", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/me/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return new HttpResponse("<html>Bad Gateway</html>", {
+            status: 502,
+            headers: { "Content-Type": "text/html" }
+          });
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(await response.text()).toEqual(
+        "The access token has expired and there was an error while trying to refresh it."
+      );
+    });
+
     it("should return 401 and delete the session when getTokenSet returns SESSION_EXPIRED", async () => {
       const session = createInitialSessionData();
       const cookie = await createSessionCookie(session, secret);
@@ -1261,6 +1321,66 @@ describe("Authentication Client", async () => {
         error: "unmet_authentication_requirements",
         error_description: "Authentication requirements were not met."
       });
+    });
+
+    it("should keep the plain-text 401 when the refresh fails without an OAuth error (network failure)", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/my-org/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return HttpResponse.error();
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(response.headers.get("content-type")).not.toContain(
+        "application/json"
+      );
+      expect(await response.text()).toEqual(
+        "The access token has expired and there was an error while trying to refresh it."
+      );
+    });
+
+    it("should keep the plain-text 401 when the refresh fails with a non-JSON 5xx response", async () => {
+      const session = createInitialSessionData();
+      const cookie = await createSessionCookie(session, secret);
+      const request = new NextRequest(
+        new URL("/my-org/foo-bar/12?foo=bar", DEFAULT.appBaseUrl),
+        {
+          method: "GET",
+          headers: {
+            cookie,
+            scope: "foo:bar"
+          }
+        }
+      );
+
+      server.use(
+        http.post(`https://${DEFAULT.domain}/oauth/token`, () => {
+          return new HttpResponse("<html>Bad Gateway</html>", {
+            status: 502,
+            headers: { "Content-Type": "text/html" }
+          });
+        })
+      );
+
+      const response = await authClient.handler(request);
+      expect(response.status).toEqual(401);
+      expect(await response.text()).toEqual(
+        "The access token has expired and there was an error while trying to refresh it."
+      );
     });
 
     it("should return 401 and delete the session when getTokenSet returns SESSION_EXPIRED", async () => {

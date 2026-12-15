@@ -7998,8 +7998,12 @@ export class AuthClient {
         // A failed refresh carries the OAuth error (e.g. `invalid_grant`,
         // `unmet_authentication_requirements`). Return it as JSON so clients can
         // tell the failures apart; other token errors keep the plain-text body.
+        // `unknown_error` is the fallback code used when the authorization
+        // server reported no OAuth error (e.g. a network failure or a non-JSON
+        // 5xx), so those keep the plain-text body too.
         const oauthError =
-          e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN
+          e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN &&
+          e.cause?.code !== "unknown_error"
             ? e.cause
             : undefined;
         const errorRes = oauthError
