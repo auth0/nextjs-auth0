@@ -1914,12 +1914,11 @@ describe("Authentication Client - Custom Proxy Handler", async () => {
       const response = await authClient.handler(request);
 
       expect(response.status).toBe(401);
-      const text = await response.text();
-      expect(text).toBe(
-        "The access token has expired and there was an error while trying to refresh it."
-      );
-      // The Auth0 error_description must not be forwarded to the client
-      expect(text).not.toContain("Unknown or invalid refresh token.");
+      // The OAuth error is forwarded so clients can tell failures apart
+      expect(await response.json()).toEqual({
+        error: "invalid_grant",
+        error_description: "Unknown or invalid refresh token."
+      });
       expect(upstreamCallCount).toBe(0);
     });
   });
