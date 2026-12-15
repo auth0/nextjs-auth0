@@ -551,6 +551,8 @@ describe("Authentication Client", async () => {
       expect(response.headers.get("content-type")).toContain(
         "application/json"
       );
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(response.headers.get("pragma")).toEqual("no-cache");
       expect(await response.json()).toEqual({
         error: "unmet_authentication_requirements",
         error_description: "Authentication requirements were not met."
@@ -582,6 +584,7 @@ describe("Authentication Client", async () => {
       expect(response.headers.get("content-type")).not.toContain(
         "application/json"
       );
+      expect(response.headers.get("cache-control")).toBeNull();
       expect(await response.text()).toEqual(
         "The access token has expired and there was an error while trying to refresh it."
       );
@@ -1317,6 +1320,8 @@ describe("Authentication Client", async () => {
       expect(response.headers.get("content-type")).toContain(
         "application/json"
       );
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(response.headers.get("pragma")).toEqual("no-cache");
       expect(await response.json()).toEqual({
         error: "unmet_authentication_requirements",
         error_description: "Authentication requirements were not met."
@@ -1348,6 +1353,7 @@ describe("Authentication Client", async () => {
       expect(response.headers.get("content-type")).not.toContain(
         "application/json"
       );
+      expect(response.headers.get("cache-control")).toBeNull();
       expect(await response.text()).toEqual(
         "The access token has expired and there was an error while trying to refresh it."
       );
