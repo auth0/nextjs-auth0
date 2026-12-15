@@ -1,6 +1,6 @@
 # Routing Auth0 Requests Through an HTTP Proxy
 
-If your server can only reach the internet through a corporate HTTP(S) proxy, the SDK's outbound requests to Auth0 (OIDC discovery, JWKS, token, revocation, My Account, and so on) must go through it. In v3 this was done with the `agent` option. The SDK is now built on `fetch`, so there is no `agent` option and the SDK does not read `HTTPS_PROXY` / `HTTP_PROXY` on its own. Instead, supply a proxy-aware `fetch` using [`undici`](https://undici.nodejs.org/#/docs/api/EnvHttpProxyAgent).
+If your server can only reach the internet through a corporate HTTP(S) proxy, the SDK's outbound requests to Auth0 (OIDC discovery, JWKS, token, revocation, My Account, and so on) must go through it. In v3 this was done with the `httpAgent` option (Node.js runtime only). The SDK is now built on `fetch`, so there is no `httpAgent` option and the SDK does not read `HTTPS_PROXY` / `HTTP_PROXY` on its own. Instead, supply a proxy-aware `fetch` using [`undici`](https://undici.nodejs.org/#/docs/api/EnvHttpProxyAgent).
 
 [← Back to EXAMPLES.md](../EXAMPLES.md)
 
@@ -22,7 +22,7 @@ Both options use [`undici`](https://undici.nodejs.org/), which is not a dependen
 npm install undici
 ```
 
-`undici` 7 supports Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later. Choose a version that matches your Node.js version.
+`undici` 7 supports Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later. Choose a version that matches your Node.js version. If you use [Option 2](#option-2-global-dispatcher-in-instrumentationts-edge-runtime-middleware) on Node.js 24 or later with `undici` 8, use 8.0.1 or later.
 
 ## Option 1: `customFetch` (Node.js runtime)
 
@@ -55,16 +55,19 @@ or in `.env.local`:
 HTTPS_PROXY=http://proxy.example.com:8080
 ```
 
-If you also use [mTLS](../EXAMPLES.md#mtls-mutual-tls-client-authentication), the proxy agent must present your client certificate too. Pass the same certificate and key to `EnvHttpProxyAgent`; the `connect` option applies to connections made through the proxy and to direct connections that match `NO_PROXY`:
+If you also use [mTLS](../EXAMPLES.md#mtls-mutual-tls-client-authentication), the proxy agent must present your client certificate too. Pass the same certificate and key to `EnvHttpProxyAgent` in both `connect` and `requestTls`. `connect` applies to direct connections (for example hosts matched by `NO_PROXY`) and `requestTls` applies to connections made through the proxy. Newer `undici` releases apply `connect` to both routes, but some releases (including 7.16.0, 8.0.0 and 8.0.1) do not, so set both:
 
 ```ts
 import { readFileSync } from "fs";
 
+const tls = {
+  key: readFileSync("certs/client.key"),
+  cert: readFileSync("certs/client.crt")
+};
+
 const dispatcher = new EnvHttpProxyAgent({
-  connect: {
-    key: readFileSync("certs/client.key"),
-    cert: readFileSync("certs/client.crt")
-  }
+  connect: tls,
+  requestTls: tls
 });
 
 export const auth0 = new Auth0Client({
@@ -142,6 +145,12 @@ export const config = {
   ]
 };
 ```
+
+> [!NOTE]
+> Option 2 does not support [mTLS](../EXAMPLES.md#mtls-mutual-tls-client-authentication). With `useMtls: true` or `AUTH0_MTLS=true` the SDK requires a `customFetch` option and throws `MTLS_REQUIRES_CUSTOM_FETCH` without one, and a global dispatcher does not satisfy that requirement. For mTLS, run the SDK on the Node.js runtime and use [Option 1](#option-1-customfetch-nodejs-runtime) with a `customFetch` that attaches the client certificate. Importing `undici` into an Edge bundle fails the build.
+
+> [!NOTE]
+> On Node.js 24 and later, `undici` 8.0.0 does not register the global dispatcher for Node.js's built-in `fetch`, which is the `fetch` used by Edge middleware, so requests bypass the proxy. Use `undici` 8.0.1 or later. Node.js 22 is not affected.
 
 > [!NOTE]
 > On Next.js 14, `instrumentation.ts` only runs if you enable the experimental hook in `next.config.js`: `experimental: { instrumentationHook: true }`. From Next.js 15 it is enabled by default.
