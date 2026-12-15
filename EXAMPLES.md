@@ -104,6 +104,7 @@ Examples use the App Router. On Next.js 16+, name the middleware file `proxy.ts`
 - [Passkey Authentication](guides/passkeys.md)
 - [DPoP (Demonstrating Proof-of-Possession)](guides/dpop.md)
 - [mTLS (Mutual TLS Client Authentication)](guides/mtls.md)
+- [Routing Auth0 Requests Through an HTTP Proxy](guides/http-proxy.md)
 - [Connected Accounts](guides/connected-accounts.md)
 - [Using Client-Initiated Backchannel Authentication](#using-client-initiated-backchannel-authentication)
 - [Proxy Handler for My Account and My Organization APIs](guides/proxy-handler.md)

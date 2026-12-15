@@ -18,7 +18,12 @@ updates:
       interval: 'daily'
     cooldown:
       default-days: 5
+      exclude:
+        - 'auth0/sdk-actions*'
     groups:
+      sdk-actions:
+        patterns:
+          - 'auth0/sdk-actions*'
       codeql-action:
         patterns:
           - 'github/codeql-action/*'

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server.js";
 import type { DPoPHandle } from "oauth4webapi";
 
 import {
+  AccessTokenError,
+  AccessTokenErrorCode,
   DiscoveryError,
   MfaRequiredError,
   SdkError
@@ -98,7 +100,8 @@ async function withScratch(
  * 3. headers from the allow list, `host` set to the target, the body buffered for a DPoP nonce retry
  * 4. tokens cached for this request, so a nonce retry does not refresh twice
  * 5. success: the upstream status, headers and body; no-cache when the session was refreshed
- * 6. MFA required: 403 with the MFA body, no-cache; any other token error: 401, text body;
+ * 6. MFA required: 403 with the MFA body, no-cache; a refresh that failed with an OAuth error: 401,
+ *    JSON body `{ error, error_description }`, no-cache; any other token error: 401, text body;
  *    anything else (a `beforeSessionSaved` error too): 500, text body
  *
  * A `DiscoveryError` leaves the middleware.
@@ -222,6 +225,25 @@ async function handleProxy(
     // On `session_expired` the engine deleted the stored session; the delete goes out with this
     // response.
     if (tokenError && e === tokenError) {
+      // A failed refresh carries the OAuth error (`invalid_grant`,
+      // `unmet_authentication_requirements`, ...). It goes back as JSON so a client can tell the
+      // failures apart. `unknown_error` is the code used when Auth0 reported no OAuth error (a
+      // network failure, a non-JSON 5xx), and those keep the plain-text body, like every other
+      // token error.
+      const oauthError =
+        e instanceof AccessTokenError &&
+        e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN &&
+        e.cause?.code !== "unknown_error"
+          ? e.cause
+          : undefined;
+      if (oauthError) {
+        const res = NextResponse.json(
+          { error: oauthError.code, error_description: oauthError.message },
+          { status: 401 }
+        );
+        addCacheControlHeadersForSession(res);
+        return res;
+      }
       return new NextResponse(e.message, { status: 401 });
     }
 

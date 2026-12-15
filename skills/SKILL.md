@@ -8,7 +8,7 @@ description: >-
 metadata:
   type: core
   library: nextjs-auth0
-  library_version: 4.34.0
+  library_version: 4.35.0
 ---
 
 # Auth0 Next.js Integration
