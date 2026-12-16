@@ -489,4 +489,79 @@ describe("createSessionMapper", () => {
       expect(toSessionData(toStateData(session))).toEqual(session);
     });
   });
+  describe("internal.poppy", () => {
+    const { toStateData, toSessionData } = createSessionMapper({});
+    const act = {
+      sub: "https://muse.example/agent.json",
+      poppy_sid: "s_8Hq2",
+      poppy_user_id: "u_Q7c1"
+    };
+    const agentSession = (): SessionData => {
+      const session = base();
+      session.user = { sub: "auth0|123", act };
+      session.internal.sessionExpiresAt = 9999;
+      return session;
+    };
+
+    it("is read from the user of a signed-in agent", () => {
+      expect(toSessionData(toStateData(agentSession())).internal.poppy).toEqual(
+        { sub: "auth0|123", act, sessionExpiresAt: 9999 }
+      );
+    });
+
+    it("carries the sub_profile when the user has a string one", () => {
+      const session = agentSession();
+      session.user.sub_profile = "user";
+
+      expect(
+        toSessionData(toStateData(session)).internal.poppy?.sub_profile
+      ).toBe("user");
+    });
+
+    it("is not stored: a value an app puts there is dropped and the user's is used", () => {
+      const session = agentSession();
+      session.internal.poppy = {
+        sub: "someone-else",
+        act,
+        sessionExpiresAt: 1
+      };
+
+      const state = toStateData(session);
+
+      expect(state.internal).not.toHaveProperty("poppy");
+      expect(toSessionData(state).internal.poppy?.sub).toBe("auth0|123");
+    });
+
+    it("is absent for a person's session", () => {
+      const session = base();
+      session.internal.sessionExpiresAt = 9999;
+
+      expect(toSessionData(toStateData(session)).internal).not.toHaveProperty(
+        "poppy"
+      );
+    });
+
+    it.each([
+      ["no act.poppy_sid", { ...act, poppy_sid: undefined }],
+      ["no act.poppy_user_id", { ...act, poppy_user_id: undefined }],
+      ["no act.sub", { ...act, sub: undefined }],
+      ["an act that is not an object", "agent"]
+    ])("is absent when the user has %s", (_name, badAct) => {
+      const session = agentSession();
+      session.user = { sub: "auth0|123", act: badAct as never };
+
+      expect(toSessionData(toStateData(session)).internal).not.toHaveProperty(
+        "poppy"
+      );
+    });
+
+    it("is absent when the session has no expiry", () => {
+      const session = agentSession();
+      delete session.internal.sessionExpiresAt;
+
+      expect(toSessionData(toStateData(session)).internal).not.toHaveProperty(
+        "poppy"
+      );
+    });
+  });
 });

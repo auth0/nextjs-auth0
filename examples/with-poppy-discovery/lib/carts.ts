@@ -23,8 +23,8 @@ class CartError extends Error {
   }
 }
 
-// Which cart belongs to which Poppy session, keyed by `poppy.key` (the Poppy
-// Session and the User together), as in the guide. The carts API lists every cart to
+// Which cart belongs to which Poppy session, keyed by `poppy_sid` and
+// `poppy_user_id` together, as in the guide. The carts API lists every cart to
 // every caller, so the app keeps this itself and only touches its own cart.
 // Demo only: a real app would use its own storage.
 const store = globalThis as typeof globalThis & {
@@ -35,22 +35,22 @@ const cartIds = (store.poppyCartIds ??= new Map<string, string>());
 // The cart is for an agent guest only, and uses the guest's access token.
 async function requireGuest() {
   const poppy = await auth0.poppy.getContext();
-  const guestToken = await auth0.poppy.getGuestAccessToken();
+  const guest = await auth0.getAnonymousSession();
 
   if (poppy.kind !== "agent" || poppy.state !== "guest") {
     throw new CartError(403, "The cart is only available to an agent guest.");
   }
   // The guest outlives its access token: it is still the guest, but there is
   // no token until a silent login renews it.
-  if (!guestToken) {
+  if (!guest) {
     throw new CartError(
       401,
       "The guest's access token has expired. Open /auth/login?prompt=none&returnTo=/cart to renew it."
     );
   }
   return {
-    token: guestToken.accessToken,
-    key: `agent:${poppy.key}`
+    token: guest.accessToken,
+    key: `agent:${poppy.act.poppy_sid}|${poppy.act.poppy_user_id}`
   };
 }
 

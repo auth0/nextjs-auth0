@@ -87,7 +87,7 @@ Two more options are optional:
 | Option | Default | What it does |
 | --- | --- | --- |
 | `poppy.agentSessionMaxAge` | `7200` (2 hours) | The longest an agent's session lasts, a guest's and a signed-in agent's, in seconds. A shorter token expiry ends it sooner. A whole number above 30 |
-| `poppy.protectedResource` | Inferred from `config` | Your own members for `/.well-known/oauth-protected-resource`. A value you give is served as it is. Check what agents accept with [`auth0.poppy.verifyConfig()`](#more-on-auth0poppy) |
+| `poppy.protectedResource` | Inferred from `config` | Your own members for `/.well-known/oauth-protected-resource`. A value you give is served as it is. |
 
 `poppy.guestSubjectPrefix` is deprecated. Poppy guests always have an `anon_poppy@` subject, so leave the option out: any other value throws `InvalidConfigurationError` when the client is created. A guest must also carry the anonymous `sub_profile`.
 
@@ -156,7 +156,6 @@ type PoppyContext =
         [claim: string]: unknown;    // any other act claim
       };
       scopes: string[];              // the website token's scopes; [] for a guest
-      key: string;                   // an opaque key for this Poppy Session and User; see below
     };
 ```
 
@@ -181,11 +180,11 @@ if (poppy.kind === "agent") {
 const poppy = await auth0.poppy.getContext();
 const cartKey =
   poppy.kind === "agent"
-    ? `agent:${poppy.key}`
+    ? `agent:${poppy.act.poppy_sid}|${poppy.act.poppy_user_id}`
     : (await auth0.getSession())?.user.sub;
 ```
 
-`poppy.key` is an opaque name for the Poppy Session and the User together, made from `act.poppy_sid` and `act.poppy_user_id`. The `agent:` prefix keeps an agent's key apart from a customer's `sub`. This key stays the same from guest to signed in when the signed-in join has the same `poppy_sid` and `poppy_user_id` as the guest's join, whether or not the agent is linked to an Auth0 agent: Auth0 takes both from each join. If either differs, the signed-in agent gets another key, so move the guest's cart when the agent signs in if you need to keep it. The guest cookie is deleted when the agent signs in, so save the guest's key in your own storage (for example a cookie of your own) while the guest is present.
+The `agent:` prefix keeps an agent's key apart from a customer's `sub`: the agent chooses `poppy_sid` and `poppy_user_id`, so without it an agent could send `auth0` and `abc123` and get the key of the customer `auth0|abc123`. This key stays the same from guest to signed in when the signed-in join has the same `poppy_sid` and `poppy_user_id` as the guest's join, whether or not the agent is linked to an Auth0 agent: Auth0 takes both from each join. If either differs, the signed-in agent gets another key, so move the guest's cart when the agent signs in if you need to keep it. The guest cookie is deleted when the agent signs in, so save the guest's key in your own storage (for example a cookie of your own) while the guest is present.
 
 **Server Action: set your own rules for agents**
 
@@ -214,7 +213,7 @@ const poppy = await auth0.poppy.getContext(req);
 
 `getContext()` always returns `{ kind: "human" }` when the `poppy` option isn't set. A guest join ends any session in the browser: see [Guests and signed-in agents](#guests-and-signed-in-agents).
 
-The SDK keeps no storage of its own for Poppy Sessions. Where you keep carts and how you link a guest to a customer is up to your app. Key them by the Poppy Session and the user together, which is what `poppy.key` is (from `act.poppy_sid` and `act.poppy_user_id`), never by `act.poppy_sid` alone. The agent (`act.sub`) and `act.poppy_agent_id` are data about the Session, not part of the key: for an agent linked to an Auth0 agent, `act.sub` is the Auth0 agent's ID and not the agent's URL. So two agents that send the same Session ID and User ID share a key. The protocol says an agent must choose its Session ID at random, but the SDK can't check that. Treat the key as a name for the Session, not as a secret and not as proof of which agent is calling: to know the agent, read `act.sub`. A later beta may add the agent to the key, which would change every key.
+The SDK keeps no storage of its own for Poppy Sessions. Where you keep carts and how you link a guest to a customer is up to your app. Key them by the Poppy Session and the user together (`act.poppy_sid` and `act.poppy_user_id`), never by `act.poppy_sid` alone. The agent (`act.sub`) and `act.poppy_agent_id` are data about the Session, not part of the key: for an agent linked to an Auth0 agent, `act.sub` is the Auth0 agent's ID and not the agent's URL. So two agents that send the same Session ID and User ID share a key. The protocol says an agent must choose its Session ID at random, but the SDK can't check that. Treat the key as a name for the Session, not as a secret and not as proof of which agent is calling: to know the agent, read `act.sub`. A later beta may add the agent to the key, which would change every key.
 
 ### Client-side usage
 
@@ -241,30 +240,18 @@ To change the path, set `NEXT_PUBLIC_POPPY_CONTEXT_ROUTE`, which both the server
 
 There is no hook: `useUser()` stays `null` for a guest, because a guest is not a signed-in user.
 
-### More on `auth0.poppy`
-
-Each method that reads the request takes `req` in middleware and the Pages Router, like `getContext()`.
-
-| Method | Gives |
-| --- | --- |
-| `getVisitor()` | Who is behind the request, for a site with anonymous sessions and Poppy: `{ kind: "none" }`, `{ kind: "anonymous", anonymous }`, `{ kind: "user", user, poppy? }` (with `poppy` when an agent joined the session) or `{ kind: "guest", poppy }`. A guest comes first. Needs the `poppy` option |
-| `getGuestAccessToken()` | The guest's access token as a `TokenSet`, or `undefined` when there is no guest or its token has expired. It is never refreshed. Needs the `poppy` option |
-| `verifyConfig()` | The problems agents would find between your config and Auth0's metadata, as a list of `{ code, message }` (`metadata_unavailable`, `protected_resource_missing`, `scopes_not_supported`, `protected_resource_override_mismatch`). An agent that finds one skips your site without saying so, so call it once at startup and log the result. Needs the `poppy` option |
-| `getDiscoveryDocument(path)` | The `{ status, headers, body }` the SDK serves at `/.well-known/poppy.json` or `/.well-known/oauth-protected-resource`, or `undefined` for any other path. The middleware serves both already: use it to serve them yourself, for example behind a rewrite |
-| `parseLoginInitiation(url, { appOrigin })` | Checks the `iss` and `target_link_uri` of a login request from Auth0's browser join, and gives `{ returnTo?, authorizationParams }`. An `iss` that isn't your issuer throws `InvalidRequestError`. The login route does this already: use it when you start the login yourself |
-
 ## Guests and signed-in agents
 
 | | Agent guest (signed out) | Signed-in agent |
 | --- | --- | --- |
 | Stored in | Its own encrypted cookie, `__Host-a0_poppy.<n>` (`__a0_poppy.<n>` when `appBaseUrl` is `http`). `anonymousSession` doesn't need to be enabled | The normal session cookie |
 | `getSession()` | **`null`**, so code that only checks "logged in" never treats a guest as a customer | The customer's session |
-| `getAnonymousSession()` | `null`: a guest isn't an anonymous session. Read its token with `auth0.poppy.getGuestAccessToken()` | `null` |
-| Lifetime | At most until the join's ID token expires (Auth0 caps it at 2 hours), or `poppy.agentSessionMaxAge`, whichever is first. Its access token can expire sooner: `getGuestAccessToken()` is then `undefined` until a silent login renews it | The same. Rolling can't extend it past that, and there is no refresh token |
+| `getAnonymousSession()` | The guest: `{ id, accessToken, expiresAt }`, with `id` set to the guest's `anon_poppy@…` subject rather than an `anon@{uuid}`. It works without `anonymousSession` enabled | `null` |
+| Lifetime | At most until the join's ID token expires (Auth0 caps it at 2 hours), or `poppy.agentSessionMaxAge`, whichever is first. Its access token can expire sooner: `getAnonymousSession()` is then `null` until a silent login renews it | The same. Rolling can't extend it past that, and there is no refresh token |
 | `onCallback`, `beforeSessionSaved` | **Not called** | **Not called**: the SDK saves the session itself |
-| Agent state | Inside the guest cookie | In the `act` claim of `session.user` |
+| Agent state | Inside the guest cookie | In `session.internal.poppy`, which the SDK reads from the `act` claim of `session.user`. It is never stored twice, and a value you put there is ignored |
 
-**A guest has its own cookie.** The browser-side `/auth/anonymous-session` route and `useAnonymousSession()` never return it, and `/auth/anonymous-session/logout` doesn't end it: `/auth/logout` does.
+**A guest is shown as an anonymous session.** Server-side `getAnonymousSession()` returns the guest without `anonymousSession` enabled. The browser-side `/auth/anonymous-session` route and the `useAnonymousSession()` hook need `anonymousSession` enabled; once it is, the route returns the guest's access token to every script on your origin. `/auth/anonymous-session/logout` doesn't end a guest: `/auth/logout` does. `createAnonymousSession()` refuses to replace a live guest, with an `AnonymousSessionError` (code `poppy_guest_active`, status `409`), even when the guest's access token has expired.
 
 When the customer approves the agent and it joins again, the SDK replaces the guest with the customer's session and deletes the guest cookie.
 
@@ -274,7 +261,7 @@ When the customer approves the agent and it joins again, the SDK replaces the gu
 
 **A signed-in agent's session is its own.** An agent's popup login, and any popup login over a signed-in agent's session, replaces the session rather than merging into it, as a redirect login does. A signed-in agent that logs in again in the same Poppy Session, for example with a silent login, keeps its first deadline.
 
-**An agent join ends the browser's anonymous session.** After an agent login, a guest's too, the SDK clears the regular anonymous session, unless `anonymousSession.clearAnonymousSessionOnLogin` is `false`. An agent's browser shouldn't have one: the agent joins only a browser it controls.
+**A guest join replaces an anonymous session.** After an agent login, a guest's too, the SDK clears the regular anonymous session, so a guest never sits next to one. `anonymousSession.clearAnonymousSessionOnLogin` is `true` by default. Only when you set it to `false` do a guest and an anonymous session coexist, and `getAnonymousSession()` then returns the guest first. An agent's browser shouldn't have an anonymous session: the agent joins only a browser it controls.
 
 **Hooks and claims.** `onCallback` and `beforeSessionSaved` run for people only. Both receive a user session, and a hook written for people could treat the agent as a customer. For a signed-in agent the session holds the claims of the ID token as Auth0 sent them, `act` included, because the SDK reads the agent from there: no hook or `updateSession` call runs on it that could remove them. The browser goes to the login's `returnTo`, as the default `onCallback` sends it.
 
@@ -330,12 +317,12 @@ To run a real agent join, you need a tenant with Poppy enabled, an agent registe
 ## Limitations
 
 - **No refresh token.** Auth0 issues no refresh token for a join, by design: the website's session must not outlive what the agent was allowed, at most 2 hours. For a signed-in agent, `getAccessToken()` can't refresh the token or get one for another audience; when the session ends, the agent joins again. A login for an API the customer didn't approve for the agent fails with an authorization error.
-- **Silent login for a guest.** A silent login (`prompt=none`) that returns the same guest is a refresh: the SDK stores the new token and keeps the first join's deadline, since Auth0's guest session lasts 2 hours from the join and a renewal doesn't extend it. An interactive login that returns the same guest is refused while its token is valid, so a page can't loop. Auth0 returns the guest only while its session is live; after it, a silent login answers `login_required` and a normal one shows Auth0's login page. Don't start a silent login on every page without a session: run one for a guest only to refresh its token, when `poppy.getContext()` reports a guest and `getGuestAccessToken()` is `undefined`.
+- **Silent login for a guest.** A silent login (`prompt=none`) that returns the same guest is a refresh: the SDK stores the new token and keeps the first join's deadline, since Auth0's guest session lasts 2 hours from the join and a renewal doesn't extend it. An interactive login that returns the same guest is refused while its token is valid, so a page can't loop. Auth0 returns the guest only while its session is live; after it, a silent login answers `login_required` and a normal one shows Auth0's login page. Don't start a silent login on every page without a session: run one for a guest only to refresh its token, when `poppy.getContext()` reports a guest and `getAnonymousSession()` is `null`.
 - **Disconnecting.** The website's session from a join has no refresh token, and the SDK doesn't check with Auth0 during the session, so it lasts until the join's ID token expires, at most 2 hours. Revoking the agent's refresh token, removing a grant or blocking the user doesn't end it sooner; logging the browser out does.
 - **`protected_resources`.** Agents check that Auth0's metadata lists your domain there. Until Auth0 publishes it, agents may not trust your site.
 - **Other apps on the tenant.** Auth0 doesn't limit a guest's session to the app that created it: another first-party app on the tenant with browser join enabled can sign in to it as the same `anon_poppy@…` user. An app without the `poppy` option would take that user for a customer.
 - **Back-channel logout.** It doesn't reach guests, which live only in the browser's guest cookie.
-- **DPoP.** `getGuestAccessToken()` returns a guest's access token without its token type. With DPoP turned on, that token is DPoP-bound, so send it with a DPoP proof, not as a Bearer token.
+- **DPoP.** `getAnonymousSession()` returns a guest's access token without its token type. With DPoP turned on, that token is DPoP-bound, so send it with a DPoP proof, not as a Bearer token.
 
 ## Troubleshooting
 

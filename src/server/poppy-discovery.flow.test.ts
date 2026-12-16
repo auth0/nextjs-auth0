@@ -139,31 +139,6 @@ describe("Poppy discovery files", () => {
       }
     });
   });
-
-  describe("auth0.poppy.getDiscoveryDocument", () => {
-    it("gives the documents for the two paths, and undefined for any other", async () => {
-      const auth0 = createClient({ poppy: { config: poppyConfig() } });
-
-      const poppy = await auth0.poppy.getDiscoveryDocument(POPPY_JSON);
-      const resource =
-        await auth0.poppy.getDiscoveryDocument(PROTECTED_RESOURCE);
-
-      expect(poppy?.status).toBe(200);
-      expect(JSON.parse(poppy!.body)).toEqual(poppyConfig());
-      expect(JSON.parse(resource!.body).resource).toBe(
-        "https://localhost:3000"
-      );
-      expect(await auth0.poppy.getDiscoveryDocument("/other")).toBeUndefined();
-    });
-
-    it("gives undefined for every path without the poppy option", async () => {
-      const auth0 = createClient();
-
-      expect(
-        await auth0.poppy.getDiscoveryDocument(POPPY_JSON)
-      ).toBeUndefined();
-    });
-  });
 });
 
 describe("Poppy options are checked when the client is created", () => {

@@ -28,15 +28,23 @@ export function isAnonymousSessionEnabled({ config }: EngineSetup): boolean {
  * The stored anonymous session, or `null`. Read-only: an expired access token is returned as
  * stored. A cookie the engine cannot read, or a token whose `sub` is not anonymous, gives
  * `null`; only a domain resolver failure is thrown.
+ *
+ * With the `poppy` option, a Poppy guest in the browser is returned as the anonymous session
+ * (its `id` is the guest's `sub`), also when anonymous sessions are off. Its access token is
+ * never refreshed, so once it has expired the result is `null`.
  */
 export async function readAnonymousSession(
   setup: EngineSetup,
   ctx: CookieContext
 ): Promise<AnonymousSession | null> {
-  if (!isAnonymousSessionEnabled(setup)) {
-    return null;
-  }
   try {
+    const guest = await readPoppyGuest(setup, ctx);
+    if (guest) {
+      return guestAsAnonymousSession(setup, ctx, guest);
+    }
+    if (!isAnonymousSessionEnabled(setup)) {
+      return null;
+    }
     const engine = await setup.getEngine();
     const data = await engine.anonymous.getSession(ctx);
     if (!data) {
@@ -53,19 +61,48 @@ export async function readAnonymousSession(
 }
 
 /**
- * The public session for an anonymous session the engine stored, shown as `getAnonymousSession()`
- * shows it, or `null` when it holds no anonymous session.
+ * The Poppy guest in the browser, or `undefined` when there is none, the `poppy` option is not
+ * set, or the guest cannot be read. Never throws, except for a domain resolver failure.
  */
-export function toPublicAnonymousSession(
+async function readPoppyGuest(
   setup: EngineSetup,
-  data: AnonymousSessionData
-): AnonymousSession | null {
-  try {
-    const tokenSet = pickTokenSet(setup, data);
-    return tokenSet ? toAnonymousSession(tokenSet, data.metadata) : null;
-  } catch {
-    return null;
+  ctx: CookieContext
+): Promise<{ sub: string } | undefined> {
+  if (!setup.config.options.poppy) {
+    return undefined;
   }
+  try {
+    const engine = await setup.getEngine();
+    const context = await engine.poppy.getContext(ctx);
+    return context.kind === "agent" && context.state === "guest"
+      ? { sub: context.sub }
+      : undefined;
+  } catch (e) {
+    if (e instanceof DomainResolutionError) {
+      throw e;
+    }
+    return undefined;
+  }
+}
+
+/**
+ * The guest shown as an anonymous session: `id` is the guest's `sub`. `null` once its access
+ * token has expired, as it is never refreshed.
+ */
+async function guestAsAnonymousSession(
+  setup: EngineSetup,
+  ctx: CookieContext,
+  guest: { sub: string }
+): Promise<AnonymousSession | null> {
+  const engine = await setup.getEngine();
+  const tokenSet = await engine.poppy.getGuestAccessToken(ctx);
+  return tokenSet
+    ? {
+        id: guest.sub,
+        accessToken: tokenSet.accessToken,
+        expiresAt: tokenSet.expiresAt
+      }
+    : null;
 }
 
 /**
@@ -79,6 +116,10 @@ export async function fetchAnonymousSession(
   setup: EngineSetup,
   ctx: CookieContext
 ): Promise<AnonymousSession | null> {
+  const guest = await readPoppyGuest(setup, ctx);
+  if (guest) {
+    return guestAsAnonymousSession(setup, ctx, guest);
+  }
   const engine = await setup.getEngine();
   const found = await setup.errors.callEngine("anonymous", async () => {
     const data = await engine.anonymous.getSession(ctx);
@@ -127,6 +168,14 @@ export async function createAnonymousSession(
     throw new AnonymousSessionError(
       "unauthorized_client",
       "Anonymous sessions are not enabled for this client."
+    );
+  }
+  // A guest's access token can expire before the guest does, so `getAnonymousSession()` is then
+  // `null` while the guest is still in the browser: refuse rather than start a second session.
+  if (await readPoppyGuest(setup, ctx)) {
+    throw new AnonymousSessionError(
+      "poppy_guest_active",
+      "An agent guest is in this browser, so an anonymous session can't replace it. It ends at logout or when its Poppy Session ends."
     );
   }
   const metadata = options?.metadata;

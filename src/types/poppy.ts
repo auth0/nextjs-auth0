@@ -3,9 +3,6 @@
  * Beta and subject to change.
  */
 
-import type { AnonymousSession } from "./anonymous-session.js";
-import type { User } from "./index.js";
-
 /**
  * The Poppy discovery document, the `poppy.json` written by
  * `auth0 poppy config`. Import the file and pass the object as `poppy.config`,
@@ -77,8 +74,7 @@ export interface PoppyOptions {
   /**
    * Your own values for `/.well-known/oauth-protected-resource`. A value you
    * give is served as it is, and a value you leave out is inferred from
-   * `config`. Check what agents will accept with
-   * `auth0.poppy.verifyConfig()`.
+   * `config`.
    */
   protectedResource?: PoppyProtectedResource;
 }
@@ -139,14 +135,13 @@ export interface PoppyActClaim {
 }
 
 /**
- * The agent state that earlier betas of the SDK kept in `session.internal.poppy`.
- * The SDK no longer writes it: a signed-in agent is read from the `act` claim of
- * the session's user, and a guest from its own cookie. Use
- * `auth0.poppy.getContext()`.
+ * The agent state the SDK keeps for a Poppy login. Set in
+ * `session.internal.poppy` for a signed-in agent, read from the `act` claim of
+ * the session's user. A guest has no session: use `auth0.poppy.getContext()`
+ * to read either.
  *
  * Beta and subject to change.
  *
- * @deprecated Not set any more.
  * @category Session
  */
 export interface PoppyAgentState {
@@ -221,42 +216,7 @@ export interface PoppyAgentContext {
    * fewer than the agent's scopes but never more.
    */
   scopes: string[];
-  /**
-   * An opaque key for this Session and this User, made from
-   * `act.poppy_sid` and `act.poppy_user_id`, the pair that stays the same
-   * from guest to signed in. Use it to key a cart or any state that should
-   * follow the agent. It is made with the same formula as the key that
-   * `@auth0/auth0-api-js` gives for the Session, so state kept by your
-   * website and by your API can share it.
-   *
-   * The agent is not part of the key: two agents that send the same Session
-   * ID and User ID get the same key. Treat it as the name of a Session, not as
-   * a secret and not as proof of the agent. A later beta may add the agent to
-   * the key, which would change every key. Don't compute it yourself.
-   */
-  key: string;
 }
-
-/**
- * Who is behind a request, for a website that uses anonymous sessions and
- * Poppy. It is what `auth0.poppy.getVisitor()` gives. Handle every `kind` in
- * one `switch`:
- * - `"none"`: nobody. No guest, no user session and no anonymous session.
- * - `"anonymous"`: a regular anonymous session.
- * - `"user"`: a user session. When an agent joined the session, `poppy` is
- *   there too and its `state` is `"signed_in"`.
- * - `"guest"`: a Poppy guest, an agent's browser that joined without signing
- *   in. A guest is never a user: `getSession()` does not return it.
- *
- * Beta and subject to change.
- *
- * @category Session
- */
-export type PoppyVisitor =
-  | { kind: "none" }
-  | { kind: "anonymous"; anonymous: AnonymousSession }
-  | { kind: "user"; user: User; poppy?: PoppyAgentContext }
-  | { kind: "guest"; poppy: PoppyAgentContext };
 
 /**
  * What a document that the website serves holds: the status, the headers and
@@ -276,41 +236,7 @@ export interface PoppyDiscoveryDocument {
 }
 
 /**
- * What a problem that `auth0.poppy.verifyConfig()` finds is about:
- * - `"metadata_unavailable"`: Auth0's metadata could not be read, so only the
- *   checks that need no request were made.
- * - `"protected_resource_missing"`: the `protected_resources` of the metadata
- *   does not list the resource of your website.
- * - `"scopes_not_supported"`: the `scopes_supported` of the metadata does not
- *   list some scopes that agents request.
- * - `"protected_resource_override_mismatch"`: a value of the
- *   `protectedResource` option is not one that agents accept.
- *
- * @category Configuration
- */
-export type PoppyConfigIssueCode =
-  | "metadata_unavailable"
-  | "protected_resource_missing"
-  | "scopes_not_supported"
-  | "protected_resource_override_mismatch";
-
-/**
- * A problem that `auth0.poppy.verifyConfig()` found between the config and
- * Auth0.
- *
- * @category Configuration
- */
-export interface PoppyConfigIssue {
-  code: PoppyConfigIssueCode;
-  /**
-   * A fixed text for a log. It never holds a value from a request, a token,
-   * Auth0's metadata or the `protectedResource` option.
-   */
-  message: string;
-}
-
-/**
- * Options for `auth0.poppy.parseLoginInitiation()`.
+ * Options for the check of a login request that Auth0's browser join sent.
  *
  * @category Configuration
  */

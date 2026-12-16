@@ -10,6 +10,7 @@ import type {
   User
 } from "../../../types/index.js";
 import type { MCDMetadata } from "../../../types/mcd.js";
+import type { PoppyActClaim, PoppyAgentState } from "../../../types/poppy.js";
 
 // The engine's cache key for "no specific audience" (engine `getAccessToken`). Never sent.
 export const ENGINE_DEFAULT_AUDIENCE = "default";
@@ -96,7 +97,8 @@ export function createSessionMapper({
     } = session;
     // A session can be saved without `tokenSet`; it becomes no entries.
     const { idToken, refreshToken, ...primary } = (tokenSet ?? {}) as TokenSet;
-    const { mcd, sessionExpiresAt, ...internalRest } = internal;
+    // `internal.poppy` is derived from `user` on read and never stored.
+    const { mcd, sessionExpiresAt, poppy: _poppy, ...internalRest } = internal;
 
     // A primary token without an audience is filed under the engine's key so the engine finds it
     // (`||`). Entries keep fields the engine does not read; the engine type has no index
@@ -145,6 +147,8 @@ export function createSessionMapper({
     const {
       mcd: _mcd,
       sessionExpiresAt: _internalSessionExpiresAt,
+      // Derived from `user` below; a stored value is never trusted.
+      poppy: _internalPoppy,
       ...internalRest
     } = internal as SessionData["internal"];
 
@@ -190,6 +194,7 @@ export function createSessionMapper({
       internal: {
         ...internalRest,
         ...(sessionExpiresAt !== undefined && { sessionExpiresAt }),
+        ...poppyStateOf(user, sessionExpiresAt),
         // The engine stores the host, with the path of an issuer that is not at the root of its
         // host. On Auth0 the issuer is `https://{domain}/`.
         ...(domain && { mcd: toMcd(domain) })
@@ -201,6 +206,41 @@ export function createSessionMapper({
   }
 
   return { toStateData, toSessionData, defaultAudienceKey };
+}
+
+/**
+ * The `internal.poppy` of a signed-in agent's session, read from its user the way the engine reads
+ * the agent: the user has a `sub` and an `act` that holds `sub`, `poppy_sid` and `poppy_user_id`.
+ * Nothing for a person's session, or when the session has no expiry.
+ */
+function poppyStateOf(
+  user: unknown,
+  sessionExpiresAt: number | undefined
+): { poppy: PoppyAgentState } | undefined {
+  const { sub, sub_profile, act } = (user ?? {}) as {
+    sub?: unknown;
+    sub_profile?: unknown;
+    act?: Partial<PoppyActClaim> | null;
+  };
+  if (
+    typeof sub !== "string" ||
+    typeof act !== "object" ||
+    act === null ||
+    typeof act.sub !== "string" ||
+    typeof act.poppy_sid !== "string" ||
+    typeof act.poppy_user_id !== "string" ||
+    sessionExpiresAt === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    poppy: {
+      sub,
+      ...(typeof sub_profile === "string" && { sub_profile }),
+      act: act as PoppyActClaim,
+      sessionExpiresAt
+    }
+  };
 }
 
 /**

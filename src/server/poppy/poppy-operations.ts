@@ -1,15 +1,10 @@
 import { InvalidRequestError } from "../../errors/index.js";
+import type { PoppyContext } from "../../types/index.js";
 import type {
   ParseLoginInitiationOptions,
-  PoppyConfigIssue,
-  PoppyContext,
   PoppyDiscoveryDocument,
-  PoppyLoginInitiation,
-  PoppyVisitor,
-  TokenSet,
-  User
-} from "../../types/index.js";
-import { toPublicAnonymousSession } from "../anonymous/anonymous-operations.js";
+  PoppyLoginInitiation
+} from "../../types/poppy.js";
 import type { CookieContext } from "../engine/adapters/context.js";
 import type { EngineSetup } from "../engine/create-engine.js";
 
@@ -22,7 +17,8 @@ export function isPoppyEnabled({ config }: EngineSetup): boolean {
 }
 
 /**
- * Who is driving the request. A person, always, when the `poppy` option is not set.
+ * Who is driving the request. A person, always, when the `poppy` option is not set. The engine's
+ * `key` is left out: the context holds the claims of the join and the state.
  */
 export async function getPoppyContext(
   setup: EngineSetup,
@@ -32,58 +28,14 @@ export async function getPoppyContext(
     return { kind: "human" };
   }
   const engine = await setup.getEngine();
-  return setup.errors.callEngine("login", () => engine.poppy.getContext(ctx));
-}
-
-/**
- * Who is behind the request: nobody, an anonymous session, a user or a guest.
- */
-export async function getPoppyVisitor(
-  setup: EngineSetup,
-  ctx: CookieContext
-): Promise<PoppyVisitor> {
-  const engine = await setup.getEngine();
-  const visitor = await setup.errors.callEngine("login", () =>
-    engine.poppy.getVisitor(ctx)
+  const context = await setup.errors.callEngine("login", () =>
+    engine.poppy.getContext(ctx)
   );
-  switch (visitor.kind) {
-    case "anonymous": {
-      const anonymous = toPublicAnonymousSession(setup, visitor.anonymous);
-      return anonymous ? { kind: "anonymous", anonymous } : { kind: "none" };
-    }
-    case "user":
-      return {
-        kind: "user",
-        user: visitor.user as User,
-        ...(visitor.poppy && { poppy: visitor.poppy })
-      };
-    default:
-      return visitor;
+  if (context.kind === "agent") {
+    const { key: _key, ...agent } = context;
+    return agent;
   }
-}
-
-/**
- * The access token of the guest in the browser, or `undefined` when there is no guest or its token
- * has expired. It is never refreshed.
- */
-export async function getPoppyGuestAccessToken(
-  setup: EngineSetup,
-  ctx: CookieContext
-): Promise<TokenSet | undefined> {
-  const engine = await setup.getEngine();
-  return setup.errors.callEngine("login", () =>
-    engine.poppy.getGuestAccessToken(ctx)
-  );
-}
-
-/**
- * The problems between the config and Auth0 that make agents skip the website's files.
- */
-export async function verifyPoppyConfig(
-  setup: EngineSetup
-): Promise<PoppyConfigIssue[]> {
-  const engine = await setup.getEngine();
-  return setup.errors.callEngine("login", () => engine.poppy.verifyConfig());
+  return context;
 }
 
 /**

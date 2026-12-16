@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { InvalidRequestError, PoppyError } from "../errors/index.js";
+import { PoppyError } from "../errors/index.js";
+import {
+  anonymousCookieNames,
+  createAnonymous,
+  mockAnonymousEndpoints
+} from "../test/anonymous-helpers.js";
 import { onCallbackSpy, sessionOf } from "../test/callback-helpers.js";
 import {
   Browser,
@@ -116,8 +121,7 @@ describe("Poppy: agent guest", () => {
         poppy_sid: "s_8Hq2",
         poppy_user_id: "u_Q7c1"
       }),
-      scopes: [],
-      key: expect.any(String)
+      scopes: []
     });
   });
 
@@ -201,16 +205,120 @@ describe("Poppy: agent guest", () => {
     );
   });
 
-  it("is not an anonymous session: getAnonymousSession() stays null", async () => {
+  it("getAnonymousSession() returns the guest, with anonymous sessions off or on", async () => {
+    for (const anonymousSession of [undefined, { enabled: true }]) {
+      const { auth0, browser } = newBrowser(
+        anonymousSession ? { anonymousSession } : {}
+      );
+      expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
+
+      await loginAs(browser, guestClaims());
+
+      expect(await auth0.getAnonymousSession(browser.request("/"))).toEqual({
+        id: guestClaims().sub,
+        accessToken: "access-token-1",
+        expiresAt: expect.any(Number)
+      });
+      expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
+        kind: "agent",
+        state: "guest"
+      });
+    }
+  });
+
+  it("getAnonymousSession() is null once the guest's access token has expired, though the guest remains", async () => {
     const { auth0, browser } = newBrowser({
       anonymousSession: { enabled: true }
     });
+    const defaultResponse = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) => ({
+      ...(await defaultResponse(call)),
+      expires_in: 60
+    });
+    await loginAs(browser, guestClaims());
+    const { accessToken, expiresAt } = (await auth0.getAnonymousSession(
+      browser.request("/")
+    ))!;
+    expect(accessToken).toBeTruthy();
 
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime((expiresAt + 5) * 1000);
+    try {
+      expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
+      expect(await auth0.poppy.getContext(browser.request("/"))).toMatchObject({
+        kind: "agent",
+        state: "guest"
+      });
+      await expect(
+        auth0.createAnonymousSession(browser.request("/"), new NextResponse())
+      ).rejects.toMatchObject({ code: "poppy_guest_active" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("createAnonymousSession() refuses to replace a guest, with poppy_guest_active", async () => {
+    const { auth0, browser } = newBrowser({
+      anonymousSession: { enabled: true }
+    });
     await loginAs(browser, guestClaims());
 
-    expect(await auth0.getAnonymousSession(browser.request("/"))).toBeNull();
-    expect(await auth0.poppy.getVisitor(browser.request("/"))).toMatchObject({
-      kind: "guest"
+    await expect(
+      auth0.createAnonymousSession(browser.request("/"), new NextResponse())
+    ).rejects.toMatchObject({
+      name: "AnonymousSessionError",
+      code: "poppy_guest_active"
+    });
+  });
+
+  it("GET /auth/anonymous-session returns the guest when anonymous sessions are on", async () => {
+    const { browser } = newBrowser({ anonymousSession: { enabled: true } });
+    await loginAs(browser, guestClaims());
+
+    const res = await browser.get("/auth/anonymous-session");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      id: guestClaims().sub,
+      accessToken: "access-token-1",
+      expiresAt: expect.any(Number)
+    });
+  });
+
+  describe("with clearAnonymousSessionOnLogin set to false", () => {
+    const clearOff = {
+      anonymousSession: {
+        enabled: true,
+        clearAnonymousSessionOnLogin: false
+      }
+    };
+
+    it("shows the guest over a person's anonymous session, and a signed-in join ends the guest", async () => {
+      const tenantAnon = mockAnonymousEndpoints(tenant);
+      const { auth0, browser } = newBrowser(clearOff);
+      const { session: person } = await createAnonymous(browser);
+
+      await loginAs(browser, guestClaims());
+
+      expect(anonymousCookieNames(browser).length).toBeGreaterThan(0);
+      expect(
+        await auth0.getAnonymousSession(browser.request("/"))
+      ).toMatchObject({ id: guestClaims().sub });
+
+      await loginAs(browser, signedInClaims());
+
+      expect(browser.cookieNames.some((n) => n.startsWith(GUEST_COOKIE))).toBe(
+        false
+      );
+      expect(await contextOf(auth0, browser)).toMatchObject({
+        kind: "agent",
+        state: "signed_in"
+      });
+      // The person's own anonymous session is left alone, as the option says.
+      expect(
+        await auth0.getAnonymousSession(browser.request("/"))
+      ).toMatchObject({ id: person.id });
+      expect(tenantAnon.callsOf("create")).toHaveLength(1);
     });
   });
 
@@ -297,7 +405,25 @@ describe("Poppy: agent guest", () => {
     });
   });
 
-  it("keeps the session id of the Poppy Session from guest to signed in", async () => {
+  it("gives a signed-in agent's session internal.poppy, and a person's none", async () => {
+    const { browser } = newBrowser();
+    await loginAs(browser, {});
+    expect((await sessionOf(browser))?.internal).not.toHaveProperty("poppy");
+
+    await loginAs(browser, signedInClaims());
+
+    const session = await sessionOf(browser);
+    expect(session?.internal.poppy).toMatchObject({
+      sub: "auth0|customer",
+      act: expect.objectContaining({
+        poppy_sid: "s_8Hq2",
+        poppy_user_id: "u_Q7c1"
+      }),
+      sessionExpiresAt: expect.any(Number)
+    });
+  });
+
+  it("keeps the Poppy Session and user id from guest to signed in", async () => {
     const { auth0, browser } = newBrowser();
     await loginAs(browser, guestClaims());
     const guest = await contextOf(auth0, browser);
@@ -305,10 +431,24 @@ describe("Poppy: agent guest", () => {
     await loginAs(browser, signedInClaims());
     const signedIn = await contextOf(auth0, browser);
 
-    expect(guest.kind === "agent" && signedIn.kind === "agent").toBe(true);
-    expect(signedIn.kind === "agent" && signedIn.key).toBe(
-      guest.kind === "agent" && guest.key
-    );
+    if (guest.kind !== "agent" || signedIn.kind !== "agent") {
+      throw new Error("expected an agent");
+    }
+    expect([signedIn.act.poppy_sid, signedIn.act.poppy_user_id]).toEqual([
+      guest.act.poppy_sid,
+      guest.act.poppy_user_id
+    ]);
+  });
+
+  it("gives the context without the engine's key", async () => {
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, guestClaims());
+
+    expect(await contextOf(auth0, browser)).not.toHaveProperty("key");
+
+    await loginAs(browser, signedInClaims());
+
+    expect(await contextOf(auth0, browser)).not.toHaveProperty("key");
   });
 });
 
@@ -703,85 +843,5 @@ describe("Poppy: popup login", () => {
       kind: "agent",
       state: "signed_in"
     });
-  });
-});
-
-describe("auth0.poppy", () => {
-  it("getVisitor says none, a user or a guest", async () => {
-    const { auth0, browser } = newBrowser();
-    expect(await auth0.poppy.getVisitor(browser.request("/"))).toEqual({
-      kind: "none"
-    });
-
-    await loginAs(browser, {});
-    expect(await auth0.poppy.getVisitor(browser.request("/"))).toMatchObject({
-      kind: "user",
-      user: { sub: FLOW.sub }
-    });
-
-    const guestBrowser = newBrowser();
-    await loginAs(guestBrowser.browser, guestClaims());
-    expect(
-      await guestBrowser.auth0.poppy.getVisitor(
-        guestBrowser.browser.request("/")
-      )
-    ).toMatchObject({ kind: "guest", poppy: { state: "guest" } });
-  });
-
-  it("getGuestAccessToken gives the guest's access token, and undefined without a guest", async () => {
-    const { auth0, browser } = newBrowser();
-    expect(
-      await auth0.poppy.getGuestAccessToken(browser.request("/"))
-    ).toBeUndefined();
-
-    await loginAs(browser, guestClaims());
-
-    expect(
-      await auth0.poppy.getGuestAccessToken(browser.request("/"))
-    ).toMatchObject({ accessToken: "access-token-1" });
-  });
-
-  it("verifyConfig reports what agents would reject", async () => {
-    const { auth0 } = newBrowser();
-
-    const issues = await auth0.poppy.verifyConfig();
-
-    // The test tenant lists no protected resources and no scopes.
-    expect(issues.map((issue) => issue.code)).toContain(
-      "protected_resource_missing"
-    );
-  });
-
-  it("parseLoginInitiation gives where to land, and refuses an iss that is not the issuer", async () => {
-    const { auth0 } = newBrowser();
-    const options = { appOrigin: FLOW.appBaseUrl };
-
-    expect(
-      await auth0.poppy.parseLoginInitiation(
-        new URL(
-          `${FLOW.appBaseUrl}/auth/login?iss=${encodeURIComponent(tenant.issuer)}&target_link_uri=${encodeURIComponent(`${FLOW.appBaseUrl}/cart`)}&x=1`
-        ),
-        options
-      )
-    ).toEqual({
-      returnTo: `${FLOW.appBaseUrl}/cart`,
-      authorizationParams: { x: "1" }
-    });
-    await expect(
-      auth0.poppy.parseLoginInitiation(
-        new URL(`${FLOW.appBaseUrl}/auth/login?iss=https://other.example/`),
-        options
-      )
-    ).rejects.toThrow(InvalidRequestError);
-  });
-
-  it("methods that need the poppy option say so without it", async () => {
-    const auth0 = createClient();
-    const browser = new Browser(auth0);
-
-    await expect(auth0.poppy.getVisitor(browser.request("/"))).rejects.toThrow(
-      /poppy/
-    );
-    await expect(auth0.poppy.verifyConfig()).rejects.toThrow(/poppy/);
   });
 });
