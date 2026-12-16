@@ -20,9 +20,15 @@ const ENGINE_SEPARATOR = ".";
  * Used by the stateless session store and the anonymous store.
  */
 
-// The chunks `name__0` to `name__4` that every save and delete clears at least (`MAX_CHUNKS`).
-// See `clearChunks`.
+// The chunks `name__0` to `name__4` that every save and delete clears at least (`MAX_CHUNKS`),
+// whether or not the request carried them. See `clearChunks`.
 const MAX_CHUNKS = 5;
+
+// The highest index (exclusive) that the sweep walks one by one. The SDK never writes a chunk
+// this high: a chunk is about 3 KB and a request carries 8 to 16 KB of cookies at most. A chunk
+// above it can only have been sent by someone else, and is deleted by its own name instead, so
+// the work follows the number of cookies in the request and not an index in one of their names.
+const MAX_SWEEP = 32;
 
 /**
  * Wraps a cookie handler so that an engine store writes its chunks as `name__<i>`, the names of
@@ -103,27 +109,31 @@ export async function withChunkClearing(
   run: () => Promise<void>
 ): Promise<void> {
   // From the request as it arrived, before the engine changes the request cookies.
-  const clearUpTo = getClearUpTo(name, ctx);
+  const seen = getSeenChunks(name, ctx);
   await run();
   clearChunks(handler, ctx, {
     name,
     from: operation === "set" ? countWrittenChunks(name, ctx) : 0,
-    clearUpTo,
+    seen,
     deleteOptions
   });
 }
 
 /**
- * The exclusive upper bound of the chunks to clear, from the request as it arrived:
- * `max(MAX_CHUNKS, highest index seen + 1)`. Read it before the engine's save or delete changes
- * the request cookies.
+ * The chunks of `name` that the request carries, by their real cookie names and indexes. Read it
+ * before the engine's save or delete changes the request cookies.
+ *
+ * The names come from the browser, so nothing here may loop up to an index in one of them: a
+ * cookie named `name__9999999999` is one entry, not ten billion.
  */
-function getClearUpTo(name: string, ctx?: CookieContext): number {
-  let highestSeen = -1;
-  for (const cookie of ctx?.reqCookies.getAll() ?? []) {
-    highestSeen = Math.max(highestSeen, chunkIndexOf(cookie.name, name) ?? -1);
-  }
-  return Math.max(MAX_CHUNKS, highestSeen + 1);
+function getSeenChunks(
+  name: string,
+  ctx?: CookieContext
+): { cookieName: string; index: number }[] {
+  return (ctx?.reqCookies.getAll() ?? []).flatMap(({ name: cookieName }) => {
+    const index = chunkIndexOf(cookieName, name);
+    return index === undefined ? [] : [{ cookieName, index }];
+  });
 }
 
 /**
@@ -140,11 +150,14 @@ function countWrittenChunks(name: string, ctx?: CookieContext): number {
 }
 
 /**
- * Deletes the chunks `name__<from>` to `name__<clearUpTo - 1>` and the unchunked `name`. The
- * engine only deletes the chunks it finds in the request, so a chunk written by a parallel save
- * (two tabs, a bigger value saved a moment earlier) would stay behind, the pieces would no longer
- * join into a valid value, and the user would lose the session. The browser ignores deletes of
- * cookies it does not have.
+ * Deletes the chunks `name__<from>` up to the highest one the request carried (at least
+ * `name__<MAX_CHUNKS - 1>`, at most `name__<MAX_SWEEP - 1>`), every chunk of `name` from index
+ * `from` up that the request carried by its own name, and the unchunked `name`. The engine only deletes the
+ * chunks it finds in the request, so a chunk written by a parallel save (two tabs, a bigger value
+ * saved a moment earlier) would stay behind, the pieces would no longer join into a valid value,
+ * and the user would lose the session. The browser ignores deletes of cookies it does not have.
+ *
+ * The cost is the number of cookies in the request, never the size of an index in one of them.
  *
  * Pass `from` = the chunks just written after a save, `0` after a delete. A name written in this
  * response is never deleted here: the response keeps one entry per cookie name, so the delete would
@@ -156,20 +169,36 @@ function clearChunks(
   {
     name,
     from,
-    clearUpTo,
+    seen,
     deleteOptions
   }: {
     name: string;
     from: number;
-    clearUpTo: number;
+    seen: { cookieName: string; index: number }[];
     deleteOptions: CookieSerializeOptions;
   }
 ): void {
   if (!ctx) {
     return;
   }
-  for (let index = from; index < clearUpTo; index++) {
-    handler.deleteCookie(chunkCookieName(name, index), ctx, deleteOptions);
+  // Chunks `from` up to the highest the request carried (at least `MAX_CHUNKS`), without gaps: a
+  // parallel save can have written the ones in between. Never past `MAX_SWEEP`.
+  const highestSeen = seen.reduce((max, { index }) => Math.max(max, index), -1);
+  const sweepTo = Math.min(Math.max(MAX_CHUNKS, highestSeen + 1), MAX_SWEEP);
+  const names = new Set<string>();
+  for (let index = from; index < sweepTo; index++) {
+    names.add(chunkCookieName(name, index));
+  }
+  // Every chunk the request carried, by the name the browser sent: `chunkIndexOf` reads
+  // `name__007` as chunk 7, which is not the name of that cookie, and an index above `MAX_SWEEP`
+  // is not walked.
+  for (const { cookieName, index } of seen) {
+    if (index >= from) {
+      names.add(cookieName);
+    }
+  }
+  for (const chunkName of names) {
+    handler.deleteCookie(chunkName, ctx, deleteOptions);
   }
   handler.deleteCookie(name, ctx, deleteOptions);
 }

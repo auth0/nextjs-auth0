@@ -188,6 +188,60 @@ describe("POST /auth/federated-domain", () => {
     });
 
     it.each([
+      ["text/plain", { "content-type": "text/plain" }],
+      ["a form body", { "content-type": "application/x-www-form-urlencoded" }],
+      ["no Content-Type", {}],
+      [
+        "a request from another site",
+        {
+          "content-type": "application/json",
+          "sec-fetch-site": "cross-site"
+        }
+      ],
+      [
+        "a request from the same site but another origin",
+        {
+          "content-type": "application/json",
+          "sec-fetch-site": "same-site"
+        }
+      ]
+    ])(
+      "answers 400 for %s, and does not ask WebFinger",
+      async (_name, headers) => {
+        const calls = webFinger(tenant.domain, { managed: ["acme.com"] });
+        const browser = new Browser(createClient(enterprise()));
+
+        const res = await browser.fetch(ROUTE, {
+          method: "POST",
+          body: JSON.stringify({ email: "jane@acme.com" }),
+          headers
+        });
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "invalid request body" });
+        expect(calls).toEqual([]);
+      }
+    );
+
+    it("accepts a same-origin request and one without Sec-Fetch-Site", async () => {
+      webFinger(tenant.domain, { managed: ["acme.com"] });
+      const browser = new Browser(createClient(enterprise()));
+
+      const sameOrigin = await browser.fetch(ROUTE, {
+        method: "POST",
+        body: JSON.stringify({ email: "jane@acme.com" }),
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "sec-fetch-site": "same-origin"
+        }
+      });
+      const noHeader = await browser.post(ROUTE, { email: "jane@acme.com" });
+
+      expect(await sameOrigin.json()).toEqual({ isFederated: true });
+      expect(await noHeader.json()).toEqual({ isFederated: true });
+    });
+
+    it.each([
       ["no email", {}],
       ["an email that is not a string", { email: 42 }],
       ["a value with no @", { email: "not-an-email" }],

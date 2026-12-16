@@ -467,7 +467,7 @@ MCD is fully backward compatible:
 
 - **Existing apps**: No changes required. `domain: "string"` and `AUTH0_DOMAIN` env var work as before
 - **Pre-MCD sessions**: Sessions without `internal.mcd` metadata continue to work in static mode. In resolver mode, a pre-MCD session is accepted only when the issuer of its ID token matches the domain of the request (see [Session Domain Isolation](#session-domain-isolation))
-- **In-flight transactions**: Transaction cookies without `originDomain`/`originIssuer` are handled gracefully during SDK upgrades. The extra issuer validation is skipped for legacy transactions
+- **In-flight logins**: a login that is in progress when you upgrade cannot be completed afterwards, because the transaction cookie format changed: the callback fails with an invalid state error (the default response is a 500) and the user starts the login again. The same happens when you roll back. Sessions are not affected: sessions created before the upgrade are read and rewritten in the new format
 - **Type safety**: `domain` accepts `string | DomainResolver`: existing string configurations are unchanged
 
 ## Debugging MCD Issues

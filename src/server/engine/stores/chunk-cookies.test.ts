@@ -316,3 +316,90 @@ describe("withChunkClearing", () => {
     expect(handler.deleteCookie).not.toHaveBeenCalled();
   });
 });
+
+// The names of the cookies in a request come from the browser, so the sweep must not follow an
+// index in one of them: a request is not allowed to make the server loop for as long as it likes.
+describe("withChunkClearing with cookie names that someone else chose", () => {
+  const deleteOptions = { path: "/", secure: true, httpOnly: true };
+
+  async function clear(
+    requestCookies: Record<string, string>,
+    operation: "set" | "delete" = "delete",
+    engineRun: (ctx: CookieContext) => void = () => {}
+  ) {
+    const { ctx } = createCookieContext(requestCookies);
+    const handler = createInnerHandler();
+    await withChunkClearing(
+      handler,
+      ctx,
+      { name: "__session", deleteOptions, operation },
+      async () => engineRun(ctx)
+    );
+    return vi.mocked(handler.deleteCookie).mock.calls.map(([name]) => name);
+  }
+
+  it("deletes a chunk with a huge index by its name, and does not walk the indexes below it", async () => {
+    const deleted = await clear({ __session__100000: "x" }, "delete");
+
+    // The sweep limit (chunks 0 to 31), the cookie that was sent, and the unchunked name. The
+    // 99,968 indexes in between are not walked.
+    expect(deleted).toHaveLength(32 + 1 + 1);
+    expect(deleted).toContain("__session__100000");
+    expect(deleted).toContain("__session");
+  });
+
+  it("stays bounded for several huge indexes: the sweep limit and one delete per cookie sent", async () => {
+    const deleted = await clear(
+      {
+        __session__1000000: "a",
+        __session__2000000: "b",
+        __session__3000: "c",
+        __session__9999999999: "d"
+      },
+      "delete"
+    );
+
+    // The sweep limit, one delete per cookie that was sent, and the unchunked name.
+    expect(deleted.length).toBeLessThanOrEqual(32 + 4 + 1);
+    for (const name of [
+      "__session__1000000",
+      "__session__2000000",
+      "__session__3000",
+      "__session__9999999999"
+    ]) {
+      expect(deleted).toContain(name);
+    }
+  });
+
+  it("walks every index up to a realistic highest chunk, gaps included", async () => {
+    const deleted = await clear({ __session__20: "x" }, "delete");
+
+    expect(deleted).toEqual([
+      ...Array.from({ length: 21 }, (_, i) => `__session__${i}`),
+      "__session"
+    ]);
+  });
+
+  it("deletes a chunk written with leading zeros under the name the browser sent", async () => {
+    const deleted = await clear({ __session__007: "x" }, "delete");
+
+    expect(deleted).toContain("__session__007");
+  });
+
+  it("after a save, does not delete the chunks it wrote, and still bounds the rest", async () => {
+    const deleted = await clear(
+      { __session__0: "a", __session__500000: "b" },
+      "set",
+      (ctx) => {
+        ctx.reqCookies.set("__session__0", "new");
+        ctx.reqCookies.set("__session__1", "new");
+      }
+    );
+
+    expect(deleted).not.toContain("__session__0");
+    expect(deleted).not.toContain("__session__1");
+    expect(deleted).toContain("__session__500000");
+    // Chunks 2 to 31, the cookie that was sent, and the unchunked name.
+    expect(deleted.length).toBeLessThanOrEqual(30 + 1 + 1);
+  });
+});

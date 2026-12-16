@@ -10,9 +10,26 @@ import { filterDefaultIdTokenClaims } from "../user.js";
  * What is saved: the `beforeSessionSaved` result, or the session with the default ID token claims.
  * `internal` is always the one the SDK built.
  *
- * `previousSession` is the session as it was stored before this update, given only when an
- * existing session is updated (a refresh, a popup login over a session, an MFA step-up). The hook
- * then gets it as its third argument; otherwise it is called with two.
+ * `previousSession` is the session as it was stored before this update. The hook gets it as its
+ * third argument when it is given, and is called with exactly two arguments otherwise, so an app
+ * can tell the two apart with `previousSession === undefined`.
+ *
+ * Where it comes from:
+ * - A token refresh (`getAccessToken()`, `requestSessionTransferToken()`) and an MFA step-up of the
+ *   same session: the engine reads the stored session just before it merges the new tokens into
+ *   it, and passes a copy as `previousStateData` in the context of its own `beforeSessionSaved`.
+ *   The hooks below convert it and hand it on. A hook that changes it changes nothing: it is a
+ *   copy.
+ * - A popup login over a session: the popup route reads the session itself before the exchange
+ *   (`handlePopupCallback`) and passes it here.
+ * - Any other login builds a new session, so there is no previous one and the hook gets two
+ *   arguments.
+ *
+ * This relies on the engine passing `previousStateData`, which only engine versions that have its
+ * previous-state-data change do. With an engine that does not pass it, the hooks still run and the
+ * session is still saved, but `previousSession` is always `undefined`, with nothing to say so. So
+ * the engine version that `package.json` requires has to be one that passes it. The tests in
+ * `hooks.test.ts`, `access-token.flow.test.ts` and `mfa.flow.test.ts` fail if it is missing.
  */
 export async function finalizeSession(
   config: EngineConfig,
@@ -114,7 +131,9 @@ export interface RefreshHook {
    * filter) runs on the session the engine built. The engine has already merged the new ID token
    * claims into `user` and kept the claims the ID token does not carry (for example the My Org
    * permissions claim, which Auth0 adds only to ID tokens for the My Organization audience).
-   * The hook gets the session as it was stored before the refresh as `previousSession`.
+   * The hook gets the session as it was stored before the refresh as `previousSession`: the engine
+   * passes it as `previousStateData`, and it is `undefined` only when the engine does not pass one
+   * (see {@link finalizeSession}).
    */
   beforeSessionSaved: NonNullable<GetAccessTokenHooks["beforeSessionSaved"]>;
   /**

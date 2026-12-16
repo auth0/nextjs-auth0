@@ -1074,7 +1074,7 @@ describe("token errors", () => {
   });
 
   // Main: 9.5 and "should return 401 when oauth/token returns an error".
-  it("answers 401 with a fixed message when the refresh is refused (invalid_grant)", async () => {
+  it("answers 401 with the OAuth error as JSON when the refresh is refused (invalid_grant)", async () => {
     const browser = await loggedIn();
     tenant.tokenResponse = () =>
       HttpResponse.json(
@@ -1089,13 +1089,16 @@ describe("token errors", () => {
     const res = await browser.get("/me/v1/data", { scope: "read:data" });
 
     expect(res.status).toBe(401);
-    const text = await res.text();
-    expect(text).toBe(MESSAGES.refreshFailed);
-    expect(text).not.toContain("Unknown or invalid refresh token.");
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({
+      error: "invalid_grant",
+      error_description: "Unknown or invalid refresh token."
+    });
+    expect(res.headers.get("cache-control")).toContain("no-store");
     expect(seen).toHaveLength(0);
   });
 
-  it("answers 401 with the same message for any other error of the token endpoint", async () => {
+  it("answers 401 with the OAuth error as JSON for any other error of the token endpoint", async () => {
     const browser = await loggedIn();
     tenant.tokenResponse = () =>
       HttpResponse.json(
@@ -1110,17 +1113,60 @@ describe("token errors", () => {
     const res = await browser.get("/my-org/details", { scope: "foo:bar" });
 
     expect(res.status).toBe(401);
-    expect(await res.text()).toBe(MESSAGES.refreshFailed);
+    expect(await res.json()).toEqual({
+      error: "test_error",
+      error_description: "An error from within the unit test."
+    });
   });
 
-  it("answers 500 when the token endpoint cannot be reached", async () => {
+  it("answers 401 with unmet_authentication_requirements as JSON, so a client can tell it from an invalid_grant", async () => {
+    const browser = await loggedIn();
+    tenant.tokenResponse = () =>
+      HttpResponse.json(
+        {
+          error: "unmet_authentication_requirements",
+          error_description: "The authentication requirements are not met."
+        },
+        { status: 403 }
+      );
+    recordApi(tenant, "get", "/me/v1/data");
+
+    const res = await browser.get("/me/v1/data", { scope: "read:data" });
+
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({
+      error: "unmet_authentication_requirements",
+      error_description: "The authentication requirements are not met."
+    });
+  });
+
+  it("keeps the plain-text 401 when the refresh fails with no OAuth error (network failure)", async () => {
     const browser = await loggedIn();
     tenant.tokenResponse = () => HttpResponse.error();
     const seen = recordApi(tenant, "get", "/me/v1/data");
 
     const res = await browser.get("/me/v1/data", { scope: "read:data" });
 
-    expect([401, 500]).toContain(res.status);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).not.toContain("application/json");
+    expect(await res.text()).toBe(MESSAGES.refreshFailed);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("keeps the plain-text 401 when the refresh fails with a 5xx that is not JSON", async () => {
+    const browser = await loggedIn();
+    tenant.tokenResponse = () =>
+      new HttpResponse("<html>Bad Gateway</html>", {
+        status: 502,
+        headers: { "content-type": "text/html" }
+      });
+    const seen = recordApi(tenant, "get", "/me/v1/data");
+
+    const res = await browser.get("/me/v1/data", { scope: "read:data" });
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).not.toContain("application/json");
+    expect(await res.text()).toBe(MESSAGES.refreshFailed);
     expect(seen).toHaveLength(0);
   });
 

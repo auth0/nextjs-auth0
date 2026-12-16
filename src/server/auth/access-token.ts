@@ -1,11 +1,15 @@
 import type { NextRequest, NextResponse } from "next/server.js";
-import type { TokenSet as EngineTokenSet } from "@auth0/auth0-server-js";
+import type {
+  TokenSet as EngineTokenSet,
+  StateData
+} from "@auth0/auth0-server-js";
 
 import {
   AccessTokenError,
   AccessTokenErrorCode,
   MfaRequiredError,
   SdkError,
+  SessionDomainMismatchError,
   TokenRevocationError,
   TokenRevocationErrorCode
 } from "../../errors/index.js";
@@ -105,8 +109,24 @@ export async function retrieveAccessToken(
   ctx: CookieContext,
   options: GetAccessTokenOptions
 ): Promise<AccessTokenResult> {
+  // The engine reads the session again right away, so the session read here goes to it instead of
+  // a second read of the app's store (see `CookieContext.prefetched`).
+  const { state, error } = await readSession(setup, ctx, { handOff: true });
+  try {
+    return await retrieveWithSession(setup, ctx, options, state, error);
+  } finally {
+    ctx.prefetched = undefined;
+  }
+}
+
+async function retrieveWithSession(
+  setup: EngineSetup,
+  ctx: CookieContext,
+  options: GetAccessTokenOptions,
+  state: StateData | undefined,
+  error: SessionDomainMismatchError | undefined
+): Promise<AccessTokenResult> {
   const { config } = setup;
-  const { state, error } = await readSession(setup, ctx);
   if (error) {
     return { error };
   }
