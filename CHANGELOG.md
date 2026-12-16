@@ -1,5 +1,11 @@
 # Change Log
 
+## [v4.36.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.36.0-beta.0) (2026-12-16)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.35.0...v4.36.0-beta.0)
+
+**Changed**
+- chore: merge main into beta [\#3020](https://github.com/auth0/nextjs-auth0/pull/3020) ([Piyush-85](https://github.com/Piyush-85))
+
 ## [v4.35.0](https://github.com/auth0/nextjs-auth0/tree/v4.35.0) (2026-12-15)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.34.0...v4.35.0)
 
