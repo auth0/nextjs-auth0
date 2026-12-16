@@ -16,17 +16,20 @@
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="getstatusforanonymouserror"><span class="tsd-kind-call-signature">getStatusForAnonymousError</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">code</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><a href="#getstatusforanonymouserror" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>Map an anonymous-session error code to its HTTP status per DESIGN §3.C7.
+<div class="tsd-comment tsd-typography"><p>Map an anonymous-session error code to its HTTP status.
 401 invalid_client; 403 feature_not_enabled / unauthorized_client;
 500 server_error / invalid_response; 400 for every other (client/request) code.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">code</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
-<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
+<li><span><span class="tsd-kind-parameter">code</span>: <span class="tsd-signature-type">string</span></span>
+<div class="tsd-comment tsd-typography"><p>The anonymous-session error code.</p>
+</div></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><p>The HTTP status code for that error code.</p>
+<aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/errors/anonymous-session-errors.ts#L104">src/errors/anonymous-session-errors.ts:104</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/errors/anonymous-session-errors.ts#L107">src/errors/anonymous-session-errors.ts:107</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

@@ -26,7 +26,11 @@ export interface ConnectAccountOptions {
   returnTo?: string;
 }
 
-/** @category Connected Accounts */
+/**
+ * The type of response that the SDK expects from the authorization server for a transaction.
+ *
+ * @category Connected Accounts
+ */
 export enum RESPONSE_TYPES {
   /**
    * Authorization Code flow.

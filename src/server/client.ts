@@ -95,7 +95,11 @@ import {
   TransactionStore
 } from "./transaction-store.js";
 
-/** @category Configuration */
+/**
+ * Options to configure the Auth0 client. Many of them can also be set with environment variables, see each option.
+ *
+ * @category Configuration
+ */
 export interface Auth0ClientOptions {
   // authorization server configuration
   /**
@@ -302,6 +306,15 @@ export interface Auth0ClientOptions {
    */
   noContentProfileResponseWhenUnauthenticated?: boolean;
 
+  /**
+   * Controls whether multiple parallel login transactions are allowed.
+   * When `false`, only one transaction cookie is kept at a time.
+   * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
+   *
+   * Defaults to `true`.
+   *
+   * @default true
+   */
   enableParallelTransactions?: boolean;
 
   /**
@@ -573,9 +586,17 @@ export interface Auth0ClientOptions {
   poppy?: PoppyOptions;
 }
 
-/** @category Session */
+/**
+ * A request of the Pages Router, which is a Node.js incoming message or a Next.js API request.
+ *
+ * @category Session
+ */
 export type PagesRouterRequest = IncomingMessage | NextApiRequest;
-/** @category Session */
+/**
+ * A response of the Pages Router, which is a Node.js server response or a Next.js API response.
+ *
+ * @category Session
+ */
 export type PagesRouterResponse =
   ServerResponse<IncomingMessage> | NextApiResponse;
 
@@ -1410,6 +1431,8 @@ export class Auth0Client {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
@@ -1417,7 +1440,8 @@ export class Auth0Client {
       // if not then filter id_token claims with default rules
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -1804,7 +1828,9 @@ export class Auth0Client {
       // path (e.g. executeGetAccessToken).
       const finalSession = await authClient.finalizeSession(
         refreshedSession,
-        refreshedSession.tokenSet.idToken
+        refreshedSession.tokenSet.idToken,
+        // refreshedSession shares nested data with `session`, so snapshot it
+        session ? structuredClone(session) : undefined
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -2204,12 +2230,15 @@ export class Auth0Client {
     let persistedSession: SessionData = session;
     const sessionChanged = !!sessionChanges;
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       persistedSession = finalSession;
       if (persist) {

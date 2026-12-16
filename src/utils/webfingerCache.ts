@@ -41,7 +41,11 @@ function setCacheEntry(key: string, result: boolean, ttlMs: number): void {
   _cache.set(key, { result, expiresAt: Date.now() + ttlMs });
 }
 
-/** @category Login & Logout */
+/**
+ * Options for checking whether a domain is a federated domain.
+ *
+ * @category Login & Logout
+ */
 export interface IsFederatedDomainOptions {
   /** Override the fetch implementation (e.g. to apply proxy config or telemetry headers). */
   customFetch?: typeof fetch;

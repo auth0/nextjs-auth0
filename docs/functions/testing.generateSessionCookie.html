@@ -16,14 +16,29 @@
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="generatesessioncookie"><span class="tsd-kind-call-signature">generateSessionCookie</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">session</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">config</span><span class="tsd-signature-symbol">:</span> <a href="../types/testing.GenerateSessionCookieConfig.html" class="tsd-signature-type tsd-kind-type-alias">GenerateSessionCookieConfig</a><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span><a href="#generatesessioncookie" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Generates an encrypted session cookie value for tests, so a test can act as
+an authenticated user without going through the login flow.</p>
+<p>This value is meant for the stateless session store. A stateful session
+store reads the <code>id</code> from the cookie payload and looks up a server-side
+record. The helper adds no <code>id</code> and creates no record, so a test for a
+stateful store has to provide both itself.</p>
+<p>If <code>session</code> has no <code>internal</code> property, one is added to it with a fixed
+<code>sid</code> and the current time as <code>createdAt</code>. The cookie expires one hour after
+it is generated.</p>
+</div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">session</span>: <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a><span class="tsd-signature-symbol">&gt;</span></span></li>
-<li><span><span class="tsd-kind-parameter">config</span>: <a href="../types/testing.GenerateSessionCookieConfig.html" class="tsd-signature-type tsd-kind-type-alias">GenerateSessionCookieConfig</a></span></li></ul></div>
-<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
+<li><span><span class="tsd-kind-parameter">session</span>: <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a><span class="tsd-signature-symbol">&gt;</span></span>
+<div class="tsd-comment tsd-typography"><p>The session data to store in the cookie.</p>
+</div></li>
+<li><span><span class="tsd-kind-parameter">config</span>: <a href="../types/testing.GenerateSessionCookieConfig.html" class="tsd-signature-type tsd-kind-type-alias">GenerateSessionCookieConfig</a></span>
+<div class="tsd-comment tsd-typography"><p>The configuration, including the <code>secret</code> that must match the SDK configuration.</p>
+</div></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span></h4><p>The encrypted cookie value.</p>
+<aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/testing/generate-session-cookie.ts#L15">src/testing/generate-session-cookie.ts:15</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/testing/generate-session-cookie.ts#L37">src/testing/generate-session-cookie.ts:37</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

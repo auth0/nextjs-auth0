@@ -7353,6 +7353,96 @@ ca/T0LLtgmbMmxSv/MmzIg==
       });
     });
 
+    describe("when the JWKS contains keys the SDK cannot use", () => {
+      // An `AKP` key and a key with an unknown `kty`, neither of which the SDK uses.
+      const unusableKeys = [
+        {
+          kty: "AKP",
+          alg: "ML-DSA-65",
+          kid: "akp-key",
+          pub: Buffer.alloc(1952, 0xab).toString("base64url")
+        },
+        { kty: "XYZ", kid: "unknown-key", use: "sig" }
+      ] as jose.JWK[];
+
+      // Serves `keys` from the JWKS endpoint (fetched over HTTP, nothing is
+      // pre-seeded in the discovery cache) and delegates every other request
+      // to the default mock authorization server.
+      async function handleBackChannelLogoutWithJwks(keys: jose.JWK[]) {
+        const deleteByLogoutTokenSpy = vi.fn();
+        const authorizationServer = getMockAuthorizationServer();
+        const secret = await generateSecret(32);
+        const authClient = new AuthClient({
+          transactionStore: new TransactionStore({ secret }),
+          sessionStore: new StatefulSessionStore({
+            secret,
+            store: {
+              get: vi.fn(),
+              set: vi.fn(),
+              delete: vi.fn(),
+              deleteByLogoutToken: deleteByLogoutTokenSpy
+            }
+          }),
+
+          domain: DEFAULT.domain,
+          clientId: DEFAULT.clientId,
+          clientSecret: DEFAULT.clientSecret,
+
+          secret,
+          appBaseUrl: DEFAULT.appBaseUrl,
+
+          routes: getDefaultRoutes(),
+
+          fetch: vi.fn(
+            async (
+              input: RequestInfo | URL,
+              init?: RequestInit
+            ): Promise<Response> => {
+              const url = new URL(input instanceof Request ? input.url : input);
+              if (url.pathname === "/.well-known/jwks.json") {
+                return Response.json({ keys });
+              }
+              return authorizationServer(input, init);
+            }
+          )
+        });
+
+        const response = await authClient.handleBackChannelLogout(
+          new NextRequest(
+            new URL("/auth/backchannel-logout", DEFAULT.appBaseUrl),
+            {
+              method: "POST",
+              body: new URLSearchParams({
+                logout_token: await generateLogoutToken({})
+              })
+            }
+          )
+        );
+
+        return { response, deleteByLogoutTokenSpy };
+      }
+
+      it("should accept an RS256 token signed with the RSA key", async () => {
+        const rsaJwk = await jose.exportJWK(DEFAULT.keyPair.publicKey);
+
+        const { response, deleteByLogoutTokenSpy } =
+          await handleBackChannelLogoutWithJwks([...unusableKeys, rsaJwk]);
+
+        expect(response.status).toEqual(204);
+        expect(deleteByLogoutTokenSpy).toHaveBeenCalledWith({
+          sub: DEFAULT.sub,
+          sid: DEFAULT.sid,
+          iss: "https://guabu.us.auth0.com/"
+        });
+      });
+
+      it("should reject the token when the RSA key is not in the JWKS", async () => {
+        await expect(
+          handleBackChannelLogoutWithJwks(unusableKeys)
+        ).rejects.toThrow(jose.errors.JWKSNoMatchingKey);
+      });
+    });
+
     it("should return a 500 if a session store is not configured", async () => {
       const secret = await generateSecret(32);
       const transactionStore = new TransactionStore({

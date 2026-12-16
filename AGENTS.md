@@ -1,234 +1,112 @@
-# AGENTS.md
+# AI Agent Guidelines for @auth0/nextjs-auth0
 
-**SDK:** `@auth0/nextjs-auth0`  
-**Purpose:** Auth0 authentication for Next.js (App Router + Pages Router)  
-**Runtime:** Node 20+, ESM, TypeScript
+## Your Role
 
-> **Agent skills:** for task-specific, version-pinned guidance read
-> [`skills/SKILL.md`](skills/SKILL.md) (hub) and its sub-skills
-> (e.g. `skills/mfa/SKILL.md`). These ship inside the published package, so
-> they are also present under `node_modules/@auth0/nextjs-auth0/skills/` in a consuming app.
+You are a TypeScript SDK engineer maintaining `@auth0/nextjs-auth0`, the Auth0 authentication SDK for Next.js (App Router and Pages Router). You write small, well-tested changes.
 
 ---
 
-## Quick Commands
-
-| Task | Command |
-|------|---------|
-| Install | `pnpm install` |
-| Build | `pnpm run build` |
-| Test unit | `pnpm test:unit` |
-| Test e2e | `pnpm test:e2e` |
-| Lint + typecheck | `pnpm run lint` |
-| Generate docs | `pnpm run docs` |
-
----
-
-## Package Exports
-
-| Import Path | Contents |
-|-------------|----------|
-| `@auth0/nextjs-auth0` | Client: `useUser`, `getAccessToken`, `Auth0Provider`, `withPageAuthRequired` |
-| `@auth0/nextjs-auth0/server` | Server: `Auth0Client`, `AbstractSessionStore`, `TransactionStore` |
-| `@auth0/nextjs-auth0/errors` | Error classes: `SdkError`, `AccessTokenError`, `AuthorizationError`, etc. |
-| `@auth0/nextjs-auth0/types` | TypeScript types only: `SessionData`, `User`, `TokenSet` |
-| `@auth0/nextjs-auth0/testing` | Test utilities: `generateSessionCookie` |
-
----
-
-## Architecture
+## Project Structure
 
 ```
 src/
-├── client/           # React hooks, Auth0Provider, client getAccessToken
-│   ├── hooks/        # useUser
-│   ├── helpers/      # getAccessToken, withPageAuthRequired
-│   └── providers/    # Auth0Provider
-├── server/           # Auth0Client (public API), AuthClient (internal)
-│   ├── session/      # Stateless (cookie) + Stateful (external store)
-│   ├── helpers/      # withPageAuthRequired, withApiAuthRequired
-│   ├── client.ts     # Auth0Client - main public class
-│   └── auth-client.ts # Internal route handling + OAuth flows
-├── errors/           # SdkError hierarchy (catch by error.code)
-├── types/            # SessionData, User, TokenSet, AuthorizationParameters
-├── utils/            # Internal: dpop, paths, scopes, urls
-└── testing/          # generateSessionCookie for test session setup
+├── client/        # `.` / `./client` entry: useUser, useAnonymousSession, Auth0Provider, getAccessToken, mfa/passkey/passwordless clients
+├── server/        # `./server` entry: Auth0Client (public API), auth-client.ts (internal route + OAuth handling)
+│   ├── session/   # AbstractSessionStore, stateless (encrypted cookie) + stateful (external store)
+│   ├── helpers/   # withPageAuthRequired, withApiAuthRequired
+│   └── mfa/ passkey/ passwordless/   # server-side clients for those flows
+├── errors/        # `./errors` entry: SdkError hierarchy (every error carries a `code`)
+├── types/         # `./types` entry: type-only exports
+├── utils/         # internal helpers (dpop, paths, scopes, redirects, fetch)
+├── testing/       # `./testing` entry: generateSessionCookie
+└── test/          # shared test helpers/fixtures (defaults, mocks, utils) — not published
+e2e/               # Playwright specs + e2e/test-app (live tenant)
+examples/          # runnable sample apps, one per feature (with-dpop, with-mfa, ...)
+guides/            # feature guides (mfa, passkeys, my-account, experiment-center)
+skills/            # agent skills shipped in the npm package (hub: skills/SKILL.md)
+docs/              # generated TypeDoc output (tracked)
+dist/              # build output (gitignored)
 ```
 
----
-
-## Data Flows
-
-Legend: `→` flow, `↔` bidirectional, `[]` storage, `{}` transform
-
-| Flow | Path |
-|------|------|
-| Login | Browser→`/auth/login`→Auth0`/authorize`→`/auth/callback`→{tokenSet}→[session cookie]→redirect |
-| Logout | Browser→`/auth/logout`→[clear session]→Auth0`/oidc/logout`→redirect |
-| getSession | [cookie]→{decrypt}→SessionData |
-| getAccessToken | [session]→?expired→Auth0`/oauth/token`→{refresh}→[session update]→token |
-| getAccessToken (client) | Browser→`/auth/access-token`→[session]→token |
-| useUser | Browser→`/auth/profile`→[session]→User |
-| Stateful session | [cookie:sid]↔[external store:SessionData] |
-| Poppy agent join | Agent browser→Auth0 join→`/auth/login` (no query today; `iss`+`target_link_uri` handled if sent)→Auth0`/authorize`→`/auth/callback`→{classify: person/guest/agent}→[`auth0_anon` guest \| session cookie agent]→redirect |
-
-See [EXAMPLES.md](EXAMPLES.md) for detailed flow implementations.
+Task-specific, version-pinned guidance for apps using the SDK lives in [skills/SKILL.md](skills/SKILL.md) and its sub-skills (e.g. [skills/mfa/SKILL.md](skills/mfa/SKILL.md)); they ship inside the package, so they are also under `node_modules/@auth0/nextjs-auth0/skills/` in a consuming app. For data flows, session modes, error codes, and env vars, see [references/architecture.md](references/architecture.md). Read it only when you need to understand how a flow works.
 
 ---
 
-## Key Patterns
+## Boundaries
 
-### Public API Surface
+### ✅ Always Do
 
-| Class/Function | Location | Purpose |
-|----------------|----------|---------|
-| `Auth0Client` | `./server` | Main SDK entry, instantiate once per app |
-| `useUser()` | `./client` | React hook for authenticated user |
-| `getAccessToken()` | `./client` | Client-side token retrieval |
-| `Auth0Provider` | `./client` | Context provider wrapping app |
-| `withPageAuthRequired` | `./client` or `./server` | Page protection HOC |
-| `auth0.poppy.getContext()` | `./server` | Who is driving: person, agent guest, or signed-in agent (beta, needs `poppy` option) |
-| `poppy.getContext()` | `./client` | The same, client-side, via `/auth/poppy-context` |
+- Run `pnpm test:unit` and `pnpm run lint` before committing (the lefthook pre-commit hook runs `pnpm run lint:fix`).
+- Make surgical changes — touch only what the request requires; don't refactor or reformat adjacent code that isn't broken.
+- End relative imports with `.js` (`NodeNext` resolution) and follow the Prettier/ESLint rules in Code Style below.
+- Add unit tests for new functionality in a co-located `*.test.ts`; use a `*.flow.test.ts` for end-to-end route behaviour.
+- Throw an `SdkError` subclass with a stable `code`, and export new errors from `src/errors/index.ts`.
+- Export new public symbols from the matching entry point (`src/client/index.ts`, `src/server/index.ts`, `src/errors/index.ts`, `src/types/index.ts`).
+- Update `README.md` and `EXAMPLES.md` in the same PR when changing the public API, configuration options, or supported integration patterns; also update affected `examples/` apps. See [references/docs-update.md](references/docs-update.md).
+- When adding a new outbound request to Auth0, build its options with `this.httpOptions()` in `src/server/auth-client.ts` so it carries the `Auth0-Client` / `User-Agent` headers and honors the `enableTelemetry` opt-out — don't hand-roll a separate client.
 
-### Session Storage
+### ⚠️ Ask First
 
-| Mode | Implementation | When |
-|------|----------------|------|
-| Stateless (default) | Encrypted cookie | No external deps |
-| Stateful | Custom `SessionDataStore` | Large sessions, server-side revocation |
+- **Any breaking change — always ask first.** Never make one on your own initiative; stop and ask the maintainer before writing it.
+- Adding or bumping dependencies, or changing the `next` / `react` / `react-dom` peer ranges.
+- Changing public API signatures or the `exports` map in `package.json`.
+- Changes to CI/CD (`.github/workflows/`, `.github/actions/`).
+- Changing the session or transaction cookie format, encryption, or the `SessionDataStore` contract (breaks sessions already issued).
+- Modifying security-related code: cookie encryption, token handling, PKCE/DPoP/mTLS, redirect validation.
+- Running `pnpm test:e2e` — it needs a live Auth0 tenant and `TEST_USER_PASSWORD`.
 
-### Multi-Resource Refresh Tokens (MRRT)
+### 🚫 Never Do
 
-- Multiple access tokens stored per audience in `session.accessTokens[]`
-- Automatic token refresh per audience
-
-### DPoP (Demonstrating Proof-of-Possession)
-
-- Optional, requires `dpop.enabled: true` + key pair config
-- Tokens bound to cryptographic proof
-
-### Poppy (Personal Agents, beta)
-
-- Enabled with `new Auth0Client({ poppy: { config } })`; without it nothing changes
-- `poppy.config` is the `poppy.json` written by `auth0 poppy config`, served as is at `/.well-known/poppy.json` (no version pinned, no field mapping); the SDK reads and checks only `organization.domain` and `auth.issuer`, which build `/.well-known/oauth-protected-resource`; `auth0 poppy doctor` checks the rest; set `web.unscoped: true` when a signed-in agent gets full account access
-- SDK never verifies the agent (Auth0 does at the browser join); it trusts the ID token at `/auth/callback`, and the token response of passkey and passwordless logins
-- Agent = `act.sub` + `act.poppy_sid` + `act.poppy_user_id`; guest = `anon_poppy@` subject + anonymous `sub_profile` + Poppy `act`
-- Guest → `auth0_anon` cookie, `getSession()` stays `null`, hooks skipped; signed-in agent → `session.internal.poppy` (an agent's popup login, or any popup login over an agent's session, replaces the session, as a redirect does; the same agent logging in again in the same Poppy Session keeps its first deadline); both last at most until the join's ID token `exp` (a shorter `anonymousSession.cookie.maxAge`, or the session's own duration, ends them sooner); a guest's access token can expire sooner; the same guest coming back from a silent login (`prompt=none`) or after its token expired is a refresh that keeps the first join's deadline (Auth0 doesn't extend its guest session); `createAnonymousSession()` refuses to replace a live guest (`poppy_guest_active`, 409); a guest's `AnonymousSession.id` is its `anon_poppy@` subject; a Poppy `act` without a valid `sub`/`exp` is refused (`invalid_poppy_agent`); a decrypted session cookie without `user`/`tokenSet` is no session
-- `poppy` with a domain resolver (`domain` as a function), or with `enterpriseConnect`, throws `InvalidConfigurationError`
-- A guest join ends any session in the browser (deleting it, then revoking its refresh token, best effort) and replaces a plain anonymous session; with an active guest, only a signed-in agent join (any Poppy agent `act`, not compared with the guest) or a new guest join (new `sub` or `poppy_sid`) may log in; any other login (a person's, by redirect, popup, passkey or passwordless, or the same guest again from an interactive login while its access token is valid, which would loop) is refused with `poppy_sign_in_required` (a refused login's refresh token is revoked, best effort), after the `invalid_poppy_*` and `poppy_guest_not_supported` checks (callback: `onCallback` error; popup: `postMessage` error; passkey and passwordless: 403 JSON)
-- Context mirrors the ID token: `kind`, `state`, the token's own `sub` + `sub_profile`, the whole `act` as sent (nested; `act.sub` is the agent), `scopes`; agent state stores `sub`, `sub_profile`, `act`, `sessionExpiresAt`
-- `/auth/logout`: with `poppy` set, a logout with no session always uses `/v2/logout` (the SDK keeps no ID token or sid for a guest, and Auth0 may still hold a guest whose cookie ended); other logouts use `logoutStrategy`; the guest cookie is deleted; a `basePath` warns at startup (agents fetch `/.well-known/*` at the host root)
-- `/auth/poppy-context` (404 unless `poppy` set) backs client `poppy.getContext()`; no hook
-- Code: `src/server/poppy/server-poppy-client.ts`, `src/utils/poppy-helpers.ts`, `src/utils/poppy-discovery-helpers.ts`, `src/client/poppy/index.ts`, `src/utils/poppy-constants.ts`, `src/errors/poppy-errors.ts`; guide: [guides/poppy.md](guides/poppy.md)
-
-### Hooks
-
-| Hook | Trigger |
-|------|---------|
-| `beforeSessionSaved` | Before session persisted, modify session data |
-| `onCallback` | After OAuth callback, customize redirect/session |
+- Commit secrets, API keys, or tokens (`AUTH0_SECRET`, client secrets, DPoP private keys, `.env*` files).
+- Log tokens, session contents, or client secrets.
+- Hand-edit generated or build output: `dist/`, `docs/` (regenerate with `pnpm run docs`), `pnpm-lock.yaml`, `coverage/`, `node_modules/`.
+- Hand-bump `.version` or the `package.json` `version` — the release flow changes them and they must stay in sync.
+- Remove or skip failing tests (including committing `.only`) instead of fixing them.
+- Break backward compatibility without asking first (see Ask First) and getting explicit approval.
 
 ---
 
-## Error Handling
+## Security Considerations
 
-Base class: `SdkError` with `code: string` property.
-
-| Error Class | Code | Cause |
-|-------------|------|-------|
-| `AccessTokenError` | `access_token_error` | Token fetch/refresh failure |
-| `AuthorizationError` | `authorization_error` | OAuth authorize failure |
-| `InvalidConfigurationError` | `invalid_configuration` | Bad SDK config |
-| `DiscoveryError` | `discovery_error` | OIDC discovery failed |
-| `OAuth2Error` | varies | Auth0 callback error (may contain user input) |
-| `PoppyError` | `invalid_poppy_guest`, `invalid_poppy_agent`, `poppy_guest_not_supported` | Agent login refused (the reason is in `error.reason` and the server log, never the message) |
-| `PoppyError` | `poppy_sign_in_required` | Login over an active agent guest that isn't a signed-in agent join or a new guest join |
-| `PoppyError` | `poppy_not_enabled`, `poppy_context_unavailable` | Client `poppy.getContext()` failed (route 404, or any other failure) |
-
-**Pattern:** Catch by `error.code`, not `instanceof`.
+- **Sessions:** stateless mode stores an encrypted JWE cookie (`jose`, key derived from `AUTH0_SECRET`, min 32 chars); stateful mode stores data server-side behind a `sid` cookie. Cookie flags come from `session.cookie` / `AUTH0_COOKIE_*` — don't weaken the defaults.
+- **Login:** authorization-code flow with PKCE (`S256`) via `oauth4webapi`; state lives in the transaction cookie. Don't bypass state or PKCE checks.
+- **Token binding:** DPoP (`useDPoP`) and mTLS are opt-in; don't strip proof/binding from requests when they are enabled.
+- **Redirects:** `returnTo` and other redirect targets go through `toSafeRedirect` (`src/utils/url-helpers.ts`); `src/test/fixtures/open-redirect-payloads.json` holds the attack payloads tests use.
+- **Reflected input:** `OAuth2Error` message / `error_description` come from the callback query string — escape before rendering.
+- **Outbound HTTP:** Auth0 calls go through the size-limited fetch in `AuthClient`. `allowInsecureRequests` is for local dev only (the SDK warns in production).
+- **Scanning:** CodeQL, Snyk, ReversingLabs, and Scorecard workflows run in CI; report vulnerabilities per [SECURITY.md](SECURITY.md).
 
 ---
 
-## Environment Variables
+> The sections below are reference — each keeps a one-line anchor inline and the detail in `references/`.
 
-### Required
+## Commands
 
-| Variable | Purpose |
-|----------|---------|
-| `AUTH0_DOMAIN` | Auth0 tenant domain |
-| `AUTH0_CLIENT_ID` | Application client ID |
-| `AUTH0_CLIENT_SECRET` | Application client secret |
-| `AUTH0_SECRET` | Session encryption key (min 32 chars) |
-| `APP_BASE_URL` | Application base URL |
+```bash
+pnpm install --frozen-lockfile   # install (as CI does)
+pnpm run build                   # tsc → dist/
+pnpm test:unit                   # vitest --run
+pnpm run lint                    # tsc --noEmit (src + tests) && eslint ./src
+```
 
-### Optional
-
-| Variable | Purpose |
-|----------|---------|
-| `AUTH0_COOKIE_*` | Cookie configuration overrides |
-| `AUTH0_DPOP_*` | DPoP configuration |
-| `NEXT_PUBLIC_*_ROUTE` | Custom route paths |
-
----
+See [references/commands.md](references/commands.md) for coverage, docs, e2e, and the CI jobs. Read only when you need to run, build, or test something beyond the above.
 
 ## Testing
 
-### Unit Tests
+The default `pnpm test:unit` suite (Vitest, co-located `*.test.ts` in `src/`) mocks HTTP with MSW and needs no credentials; `pnpm test:e2e` (Playwright, `e2e/`) is the live-tenant tier — ask first. See [references/testing.md](references/testing.md) for conventions and mocking helpers. Read when writing or debugging tests.
 
-- Framework: Vitest, co-located `*.test.ts` in `src/`
-- Run: `pnpm test:unit`
+## Code Style
 
-### Flow Tests (`*.flow.test.ts`)
+CI-enforced (`pnpm run lint`): Prettier with double quotes, semicolons, no trailing commas, 2-space indent, LF, and `@ianvs/prettier-plugin-sort-imports` ordering; `no-console` warns except `error`/`info`/`warn`; unused variables must be prefixed `_`. Files are kebab-case, classes/types PascalCase, everything else camelCase. See [references/code-style.md](references/code-style.md) for examples and patterns. Read when adding new modules or errors.
 
-Black-box tests. MSW mocks HTTP only, SDK called normally. No other mocks unless required.
+## Git Workflow
 
----
+Recent history uses Conventional Commits (`feat:`, `fix(scope):`, `chore(deps):`). PRs follow `.github/PULL_REQUEST_TEMPLATE.Md` (tests + docs checklist, Changes, References, Testing). See [references/git-workflow.md](references/git-workflow.md) for branches and PR details. Read when opening a PR.
 
-## CI/Validation Pipeline
+## Common Pitfalls
 
-```bash
-pnpm run test:coverage && pnpm run prepack && pnpm run lint:fix
-```
+See [references/pitfalls.md](references/pitfalls.md) for repo-specific gotchas (`.js` import suffixes, tracked `docs/` output, peer-version range, disabled e2e CI job, error-code handling). Read before your first change or when a build/lint run surprises you.
 
-E2E runs separately, requires credentials.
+## Docs Update Rules
 
----
-
-## Peer Dependencies
-
-| Package | Versions |
-|---------|----------|
-| `next` | ^14.2.35 \|\| ~15.x \|\| ^16.0.10 |
-| `react` | ^18.0.0 \|\| ~19.x |
-| `react-dom` | ^18.0.0 \|\| ~19.x |
-
----
-
-## File Conventions
-
-| Pattern | Purpose |
-|---------|---------|
-| `*.test.ts` | Unit test, co-located with source |
-| `*.flow.test.ts` | Integration/flow tests |
-| `*.msw.test.ts` | Tests using MSW mocking |
-
----
-
-## Key Files
-
-| File | Purpose |
-|------|---------|
-| [src/server/client.ts](src/server/client.ts) | `Auth0Client` implementation |
-| [src/server/auth-client.ts](src/server/auth-client.ts) | Internal OAuth/route handling |
-| [src/client/hooks/use-user.ts](src/client/hooks/use-user.ts) | `useUser` hook |
-| [src/errors/index.ts](src/errors/index.ts) | All error class definitions |
-| [EXAMPLES.md](EXAMPLES.md) | Usage patterns and code samples |
-
----
-
-## Anti-Patterns
-
-- ❌ Importing from internal paths (`src/server/auth-client.ts`)
-- ❌ Using `instanceof` for error handling (use `error.code`)
-- ❌ Storing sensitive data in client-accessible session fields
-- ❌ Calling `getAccessToken()` without checking user authentication first
+A PR that changes public API, configuration, or integration patterns is not complete until the relevant docs are updated in the same PR. See [references/docs-update.md](references/docs-update.md) for the tracked-docs inventory and the code-to-docs mapping. Read when your change touches anything user-visible.

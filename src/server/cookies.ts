@@ -134,18 +134,33 @@ export async function sign(
   return `${value}.${signature}`;
 }
 
-/** @category Configuration */
+/**
+ * Options for a cookie set by the SDK.
+ *
+ * @category Configuration
+ */
 export interface CookieOptions {
+  /** Whether the cookie is inaccessible to client-side JavaScript. */
   httpOnly: boolean;
+  /** The `SameSite` attribute of the cookie. */
   sameSite: "lax" | "strict" | "none";
+  /** Whether the cookie is only sent over HTTPS. */
   secure: boolean;
+  /** The path the cookie applies to. */
   path: string;
+  /** The lifetime of the cookie in seconds. Ignored when `transient` is `true`. */
   maxAge?: number;
+  /** The domain the cookie applies to. */
   domain?: string;
+  /** If `true`, the `maxAge` is dropped so the cookie lasts only for the browser session. */
   transient?: boolean;
 }
 
-/** @category Session */
+/**
+ * Request cookies that can be read but not changed. They are the request cookies without the set, clear and delete methods.
+ *
+ * @category Session
+ */
 export type ReadonlyRequestCookies = Omit<
   RequestCookies,
   "set" | "clear" | "delete"
