@@ -758,9 +758,13 @@ describe("the fetch implementation", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`${API}/data`);
     expect(calls[0].headers.get("authorization")).toBe("Bearer access-token-1");
-    expect(tenant.requests.filter((r) => r.includes("example.com"))).toEqual(
-      []
-    );
+    // Entries look like `METHOD url`: none went to the API's host.
+    const apiHost = new URL(API).hostname;
+    expect(
+      tenant.requests.filter(
+        (r) => new URL(r.slice(r.indexOf(" ") + 1)).hostname === apiHost
+      )
+    ).toEqual([]);
   });
 
   it("gives up on an API that is slower than httpTimeout", async () => {

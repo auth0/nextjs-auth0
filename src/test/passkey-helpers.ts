@@ -126,27 +126,28 @@ export function mockPasskeyApi(tenant: FlowServer): PasskeyApiMock {
     const answer = await target.respond(call);
     return answer instanceof Response ? answer : HttpResponse.json(answer);
   };
-  const host = "^https://flow-\\d+\\.auth0\\.com";
+  // Anchored at both ends, so only a flow tenant host and the exact path match.
+  const onTenant = (path: string) =>
+    new RegExp(`^https://flow-\\d+\\.auth0\\.com${path}$`);
 
   tenant.server.use(
-    http.post(new RegExp(`${host}/passkey/register$`), ({ request }) =>
+    http.post(onTenant("/passkey/register"), ({ request }) =>
       serve(mock.register, request)
     ),
-    http.post(new RegExp(`${host}/passkey/challenge$`), ({ request }) =>
+    http.post(onTenant("/passkey/challenge"), ({ request }) =>
       serve(mock.challenge, request)
     ),
-    http.post(new RegExp(`${host}/oauth/token$`), async ({ request }) => {
+    http.post(onTenant("/oauth/token"), async ({ request }) => {
       const call = await record(request);
       // A form body (code exchange, refresh) is for the harness's handler.
       if (!call || call.body.grant_type !== WEBAUTHN_GRANT) return undefined;
       return serve(mock.token, request);
     }),
-    http.post(
-      new RegExp(`${host}/me/v1/authentication-methods$`),
-      ({ request }) => serve(mock.enrollChallenge, request)
+    http.post(onTenant("/me/v1/authentication-methods"), ({ request }) =>
+      serve(mock.enrollChallenge, request)
     ),
     http.post(
-      new RegExp(`${host}/me/v1/authentication-methods/[^/]+/verify$`),
+      onTenant("/me/v1/authentication-methods/[^/]+/verify"),
       ({ request }) => serve(mock.enrollVerify, request)
     )
   );

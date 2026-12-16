@@ -126,10 +126,10 @@ export function setupFlowServer(): FlowServer {
         .sign(keyPair.privateKey)
   };
 
+  const escapeRegExp = (text: string) =>
+    text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
   const onTenant = (path: string) =>
-    new RegExp(
-      `^https://flow-\\d+\\.auth0\\.com${path.replace(/[.]/g, "\\.")}$`
-    );
+    new RegExp(`^https://flow-\\d+\\.auth0\\.com${escapeRegExp(path)}$`);
   const issuerOf = (request: Request) =>
     `https://${new URL(request.url).host}/`;
   const hostOf = (request: Request) => new URL(request.url).host;
