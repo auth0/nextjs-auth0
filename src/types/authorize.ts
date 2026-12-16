@@ -1,4 +1,8 @@
-/** @category Login & Logout */
+/**
+ * Options for starting an interactive login.
+ *
+ * @category Login & Logout
+ */
 export interface StartInteractiveLoginOptions {
   /**
    * Authorization parameters to be passed to the authorization server.
@@ -41,7 +45,11 @@ export interface StartEnterpriseLoginOptions extends Omit<
   email: string;
 }
 
-/** @category Login & Logout */
+/**
+ * Parameters sent to the authorization endpoint of the authorization server, such as the scope and the audience.
+ *
+ * @category Login & Logout
+ */
 export interface AuthorizationParameters {
   /**
    * The scope of the access request, expressed as a list of space-delimited, case-sensitive strings.

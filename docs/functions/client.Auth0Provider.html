@@ -14,7 +14,7 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="auth0provider"><span class="tsd-kind-call-signature">Auth0Provider</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">__namedParameters</span><span class="tsd-signature-symbol">:</span> <a href="../types/client.Auth0ProviderProps.html" class="tsd-signature-type tsd-kind-type-alias">Auth0ProviderProps</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Element</span><a href="#auth0provider" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="auth0provider"><span class="tsd-kind-call-signature">Auth0Provider</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">props</span><span class="tsd-signature-symbol">:</span> <a href="../types/client.Auth0ProviderProps.html" class="tsd-signature-type tsd-kind-type-alias">Auth0ProviderProps</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Element</span><a href="#auth0provider" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>Seeds <code>useUser</code> (and the anonymous session hook) with data fetched on the
 server, so client components render without a loading flash.</p>
@@ -22,10 +22,13 @@ server, so client components render without a loading flash.</p>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">__namedParameters</span>: <a href="../types/client.Auth0ProviderProps.html" class="tsd-signature-type tsd-kind-type-alias">Auth0ProviderProps</a></span></li></ul></div>
-<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Element</span></h4><aside class="tsd-sources">
+<li><span><span class="tsd-kind-parameter">props</span>: <a href="../types/client.Auth0ProviderProps.html" class="tsd-signature-type tsd-kind-type-alias">Auth0ProviderProps</a></span>
+<div class="tsd-comment tsd-typography"><p>The initial <code>user</code> and <code>anonymousSession</code> to seed, optional custom <code>profileRoute</code> and <code>anonymousSessionRoute</code>, and the <code>children</code> to render.</p>
+</div></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Element</span></h4><p>The children wrapped in an SWR configuration that holds the seeded data.</p>
+<aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/client/providers/auth0-provider.tsx#L53">src/client/providers/auth0-provider.tsx:53</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/client/providers/auth0-provider.tsx#L56">src/client/providers/auth0-provider.tsx:56</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

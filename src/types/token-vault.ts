@@ -27,7 +27,11 @@ export enum TOKEN_TYPES {
   SESSION_TRANSFER_TOKEN = "urn:auth0:params:oauth:token-type:session_transfer_token"
 }
 
-/** @category Access Tokens */
+/**
+ * The type of the subject token sent in a token exchange request.
+ *
+ * @category Access Tokens
+ */
 export enum SUBJECT_TOKEN_TYPES {
   /**
    * Indicates that the token is an OAuth 2.0 refresh token issued by the given authorization server.
@@ -72,14 +76,24 @@ export interface AccessTokenForConnectionOptions {
   subject_token_type?: SUBJECT_TOKEN_TYPES;
 }
 
-/** @category Access Tokens */
+/**
+ * An access token for a connection, stored in the session.
+ *
+ * @category Access Tokens
+ */
 export interface ConnectionTokenSet {
+  /** The access token for the connection. */
   accessToken: string;
+  /** The scopes granted for this token. */
   scope?: string;
-  expiresAt: number; // the time at which the access token expires in seconds since epoch
+  /** The time at which the access token expires, in seconds since epoch. */
+  expiresAt: number;
+  /** The name of the connection the token was issued for. */
   connection: string;
-  // The login hint used to obtain this token, if any. Allows multiple accounts
-  // to be connected for the same connection (disambiguated by login hint).
+  /**
+   * The login hint used to obtain this token, if any. Allows multiple accounts
+   * to be connected for the same connection (disambiguated by login hint).
+   */
   loginHint?: string;
   [key: string]: unknown;
 }

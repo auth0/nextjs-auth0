@@ -1,0 +1,9 @@
+# Common Pitfalls
+
+1. **Relative imports need the `.js` suffix.** The package is ESM with `NodeNext` resolution (`"type": "module"`); `from "../errors"` fails to typecheck or resolve at runtime. Use `from "../errors/index.js"`, and `next/server.js` / `next/headers.js` for Next imports, as existing files do.
+2. **`docs/` is tracked generated output.** TypeDoc writes it (`pnpm run docs`, also run as the `postbump` step in `.shiprc`). Don't hand-edit it or include regenerated docs in a feature PR.
+3. **`pnpm run lint` is broader than ESLint.** It typechecks `src` and the test files (`tsconfig.test.json`) before ESLint, which only covers `./src`. Running ESLint alone can pass while the lint job fails.
+4. **Peer ranges are wide, the dev dependency is single.** `next` is supported across 14.2 / 15.x / 16 and `react` across 18 / 19 (see `peerDependencies`), but tests run against the one `next` in `devDependencies`. Avoid APIs that exist only in a newer major, and note the README documents separate middleware setups for Next.js 15 and 16.
+5. **E2E isn't a CI safety net.** `.github/workflows/playwright.yml` has `if: false`, so run `pnpm test:e2e` locally (with a tenant — ask first) when you change route or redirect behaviour.
+6. **Handle errors by `code`, not `instanceof`.** Consumers (and the docs/examples) should branch on `error.code`; codes are unique only within the API you called (see the note in `src/errors/index.ts`). `AccessTokenError` codes come from `AccessTokenErrorCode` (`missing_session`, `missing_refresh_token`, `failed_to_refresh_token`, `session_expired`). Internal SDK code does use `instanceof` in places — follow the surrounding file.
+7. **`examples/` apps are not part of the Vitest run** and each has its own install; only `with-next-intl` and `with-shadcn` are covered by `pnpm run install:examples`.

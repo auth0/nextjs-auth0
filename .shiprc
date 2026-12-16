@@ -1,6 +1,13 @@
 {
     "files": {
-        ".version": []
+        ".version": [],
+        "skills/SKILL.md": [
+            "library_version: {MAJOR}.{MINOR}.{PATCH}",
+            "Targets `@auth0/nextjs-auth0` v{MAJOR}.{MINOR}.{PATCH}."
+        ],
+        "skills/mfa/SKILL.md": ["library_version: {MAJOR}.{MINOR}.{PATCH}"],
+        "skills/organizations/SKILL.md": ["library_version: {MAJOR}.{MINOR}.{PATCH}"],
+        "skills/passkeys/SKILL.md": ["library_version: {MAJOR}.{MINOR}.{PATCH}"]
     },
     "postbump": "pnpm run docs"
 }

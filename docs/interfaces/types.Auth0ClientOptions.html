@@ -11,9 +11,12 @@
 <li><a href="../modules/types.html">types</a></li>
 <li><a href="" aria-current="page">Auth0ClientOptions</a></li></ul>
 <h1>Interface Auth0ClientOptions</h1></div>
+<section class="tsd-panel tsd-comment">
+<div class="tsd-comment tsd-typography"><p>Options to configure the Auth0 client. Many of them can also be set with environment variables, see each option.</p>
+</div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">Auth0ClientOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#allowinsecurerequests">allowInsecureRequests</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#anonymoussession">anonymousSession</a><span class="tsd-signature-symbol">?:</span> <a href="types.AnonymousSessionConfig.html" class="tsd-signature-type tsd-kind-interface">AnonymousSessionConfig</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#appbaseurl">appBaseUrl</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#authorizationparameters">authorizationParameters</a><span class="tsd-signature-symbol">?:</span> <a href="types.AuthorizationParameters.html" class="tsd-signature-type tsd-kind-interface">AuthorizationParameters</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#beforesessionsaved">beforeSessionSaved</a><span class="tsd-signature-symbol">?:</span> <a href="../types/types.BeforeSessionSavedHook.html" class="tsd-signature-type tsd-kind-type-alias">BeforeSessionSavedHook</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#clientassertionsigningalg">clientAssertionSigningAlg</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#clientassertionsigningkey">clientAssertionSigningKey</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">CryptoKey</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#clientid">clientId</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#clientsecret">clientSecret</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#cspnonce">cspNonce</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#customfetch">customFetch</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span><br/>        <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">RequestInfo</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>        <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Request</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#discoverycache">discoveryCache</a><span class="tsd-signature-symbol">?:</span> <a href="types.DiscoveryCacheOptions.html" class="tsd-signature-type tsd-kind-interface">DiscoveryCacheOptions</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#domain">domain</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><br/>    <span class="tsd-signature-symbol">|</span> <a href="../types/types.DomainResolver.html" class="tsd-signature-type tsd-kind-type-alias">DomainResolver</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#dpopkeypair">dpopKeyPair</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DpopKeyPair</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#dpopoptions">dpopOptions</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DpopOptions</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#enableaccesstokenendpoint">enableAccessTokenEndpoint</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#enableconnectaccountendpoint">enableConnectAccountEndpoint</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#enableparalleltransactions">enableParallelTransactions</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#enabletelemetry">enableTelemetry</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#enterpriseconnect">enterpriseConnect</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">true</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#httptimeout">httpTimeout</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#includeidtokenhintinoidclogouturl">includeIdTokenHintInOIDCLogoutUrl</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#logoutstrategy">logoutStrategy</a><span class="tsd-signature-symbol">?:</span> <a href="../types/types.LogoutStrategy.html" class="tsd-signature-type tsd-kind-type-alias">LogoutStrategy</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#mfatokenttl">mfaTokenTtl</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#nocontentprofileresponsewhenunauthenticated">noContentProfileResponseWhenUnauthenticated</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#oncallback">onCallback</a><span class="tsd-signature-symbol">?:</span> <a href="../types/types.OnCallbackHook.html" class="tsd-signature-type tsd-kind-type-alias">OnCallbackHook</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#poppy">poppy</a><span class="tsd-signature-symbol">?:</span> <a href="types.PoppyOptions.html" class="tsd-signature-type tsd-kind-interface">PoppyOptions</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#pushedauthorizationrequests">pushedAuthorizationRequests</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#routes">routes</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="types.Routes.html" class="tsd-signature-type tsd-kind-interface">Routes</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#secret">secret</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#session">session</a><span class="tsd-signature-symbol">?:</span> <a href="types.SessionConfiguration.html" class="tsd-signature-type tsd-kind-interface">SessionConfiguration</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#sessionstore">sessionStore</a><span class="tsd-signature-symbol">?:</span> <a href="types.SessionDataStore.html" class="tsd-signature-type tsd-kind-interface">SessionDataStore</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#signinreturntopath">signInReturnToPath</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#tokenrefreshbuffer">tokenRefreshBuffer</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#transactioncookie">transactionCookie</a><span class="tsd-signature-symbol">?:</span> <a href="types.TransactionCookieOptions.html" class="tsd-signature-type tsd-kind-interface">TransactionCookieOptions</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#usedpop">useDPoP</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#usemtls">useMtls</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L99">src/server/client.ts:99</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L103">src/server/client.ts:103</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -70,7 +73,7 @@ with a mock OIDC provider that does not support TLS, locally.
 This option can only be used when NODE_ENV is not set to <code>production</code>.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L260">src/server/client.ts:260</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L264">src/server/client.ts:264</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="anonymoussession"><code class="tsd-tag">Optional</code><span>anonymous<wbr/>Session</span><a href="#anonymoussession" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">anonymousSession</span><span class="tsd-signature-symbol">?:</span> <a href="types.AnonymousSessionConfig.html" class="tsd-signature-type tsd-kind-interface">AnonymousSessionConfig</a></div>
@@ -79,7 +82,7 @@ When enabled, allows pre-login identity with 1KB metadata.
 Defaults to disabled; when disabled, routes are not mounted and methods return null.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L545">src/server/client.ts:545</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L558">src/server/client.ts:558</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="appbaseurl"><code class="tsd-tag">Optional</code><span>app<wbr/>Base<wbr/>Url</span><a href="#appbaseurl" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">appBaseUrl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span></div>
@@ -93,14 +96,14 @@ Multiple origins can be provided as a comma-separated string (e.g. <code>https:/
 If neither is provided, the SDK will infer it from the request host at runtime.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L160">src/server/client.ts:160</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L164">src/server/client.ts:164</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="authorizationparameters"><code class="tsd-tag">Optional</code><span>authorization<wbr/>Parameters</span><a href="#authorizationparameters" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">authorizationParameters</span><span class="tsd-signature-symbol">?:</span> <a href="types.AuthorizationParameters.html" class="tsd-signature-type tsd-kind-interface">AuthorizationParameters</a></div>
 <div class="tsd-comment tsd-typography"><p>Additional parameters to send to the <code>/authorize</code> endpoint.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L129">src/server/client.ts:129</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L133">src/server/client.ts:133</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="beforesessionsaved"><code class="tsd-tag">Optional</code><span>before<wbr/>Session<wbr/>Saved</span><a href="#beforesessionsaved" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">beforeSessionSaved</span><span class="tsd-signature-symbol">?:</span> <a href="../types/types.BeforeSessionSavedHook.html" class="tsd-signature-type tsd-kind-type-alias">BeforeSessionSavedHook</a></div>
@@ -108,7 +111,7 @@ If neither is provided, the SDK will infer it from the request host at runtime.<
 <p>See <a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#beforesessionsaved">beforeSessionSaved</a> for additional details</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L219">src/server/client.ts:219</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L223">src/server/client.ts:223</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="clientassertionsigningalg"><code class="tsd-tag">Optional</code><span>client<wbr/>Assertion<wbr/>Signing<wbr/>Alg</span><a href="#clientassertionsigningalg" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">clientAssertionSigningAlg</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -118,7 +121,7 @@ If the Authorization Server discovery document does not list <code>token_endpoin
 this property will be required.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L145">src/server/client.ts:145</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L149">src/server/client.ts:149</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="clientassertionsigningkey"><code class="tsd-tag">Optional</code><span>client<wbr/>Assertion<wbr/>Signing<wbr/>Key</span><a href="#clientassertionsigningkey" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">clientAssertionSigningKey</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">CryptoKey</span></div>
@@ -126,7 +129,7 @@ this property will be required.</p>
 This should be a string that is the contents of a PEM file or a CryptoKey.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L138">src/server/client.ts:138</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L142">src/server/client.ts:142</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="clientid"><code class="tsd-tag">Optional</code><span>client<wbr/>Id</span><a href="#clientid" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">clientId</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -134,7 +137,7 @@ This should be a string that is the contents of a PEM file or a CryptoKey.</p>
 <p>If it's not specified, it will be loaded from the <code>AUTH0_CLIENT_ID</code> environment variable.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L119">src/server/client.ts:119</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L123">src/server/client.ts:123</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="clientsecret"><code class="tsd-tag">Optional</code><span>client<wbr/>Secret</span><a href="#clientsecret" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">clientSecret</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -142,7 +145,7 @@ This should be a string that is the contents of a PEM file or a CryptoKey.</p>
 <p>If it's not specified, it will be loaded from the <code>AUTH0_CLIENT_SECRET</code> environment variable.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L125">src/server/client.ts:125</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L129">src/server/client.ts:129</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="cspnonce"><code class="tsd-tag">Optional</code><span>csp<wbr/>Nonce</span><a href="#cspnonce" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">cspNonce</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -158,7 +161,7 @@ injected into the inline <code>&lt;script&gt;</code> tag of the postMessage HTML
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L528">src/server/client.ts:528</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L541">src/server/client.ts:541</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="customfetch"><code class="tsd-tag">Optional</code><span>custom<wbr/>Fetch</span><a href="#customfetch" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">customFetch</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span><br/>    <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">RequestInfo</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Request</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
@@ -201,7 +204,7 @@ headers, or inject test doubles in unit tests.</p>
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L497">src/server/client.ts:497</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L510">src/server/client.ts:510</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="discoverycache"><code class="tsd-tag">Optional</code><span>discovery<wbr/>Cache</span><a href="#discoverycache" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">discoveryCache</span><span class="tsd-signature-symbol">?:</span> <a href="types.DiscoveryCacheOptions.html" class="tsd-signature-type tsd-kind-interface">DiscoveryCacheOptions</a></div>
@@ -217,7 +220,7 @@ Also applies in static mode (single cached entry).</p>
 </ul>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L538">src/server/client.ts:538</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L551">src/server/client.ts:551</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="domain"><code class="tsd-tag">Optional</code><span>domain</span><a href="#domain" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">domain</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <a href="../types/types.DomainResolver.html" class="tsd-signature-type tsd-kind-type-alias">DomainResolver</a></div>
@@ -237,7 +240,7 @@ Enables Multiple Custom Domains (MCD) for B2C multi-brand, B2B SaaS, or domain m
 </ul>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L113">src/server/client.ts:113</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L117">src/server/client.ts:117</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dpopkeypair"><code class="tsd-tag">Optional</code><span>dpop<wbr/>Key<wbr/>Pair</span><a href="#dpopkeypair" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">dpopKeyPair</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DpopKeyPair</span></div>
@@ -264,7 +267,7 @@ Keys must be in PEM format and use the P-256 elliptic curve.</p>
 </ul>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L394">src/server/client.ts:394</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L407">src/server/client.ts:407</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dpopoptions"><code class="tsd-tag">Optional</code><span>dpop<wbr/>Options</span><a href="#dpopoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">dpopOptions</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DpopOptions</span></div>
@@ -287,7 +290,7 @@ nonce errors. Proper configuration is important for both security and reliabilit
 <h4 class="tsd-anchor-link" id="see-3">See<a href="#see-3" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>DpopOptions for detailed option descriptions</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L428">src/server/client.ts:428</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L441">src/server/client.ts:441</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="enableaccesstokenendpoint"><code class="tsd-tag">Optional</code><span>enable<wbr/>Access<wbr/>Token<wbr/>Endpoint</span><a href="#enableaccesstokenendpoint" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">enableAccessTokenEndpoint</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -298,19 +301,30 @@ nonce errors. Proper configuration is important for both security and reliabilit
 <p>See: <a href="https://datatracker.ietf.org/doc/html/draft-ietf-oauth-browser-based-apps#name-token-mediating-backend">https://datatracker.ietf.org/doc/html/draft-ietf-oauth-browser-based-apps#name-token-mediating-backend</a></p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L285">src/server/client.ts:285</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L289">src/server/client.ts:289</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="enableconnectaccountendpoint"><code class="tsd-tag">Optional</code><span>enable<wbr/>Connect<wbr/>Account<wbr/>Endpoint</span><a href="#enableconnectaccountendpoint" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">enableConnectAccountEndpoint</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>If true, the <code>/auth/connect</code> endpoint will be mounted to enable users to connect additional accounts.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L310">src/server/client.ts:310</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L323">src/server/client.ts:323</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="enableparalleltransactions"><code class="tsd-tag">Optional</code><span>enable<wbr/>Parallel<wbr/>Transactions</span><a href="#enableparalleltransactions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<div class="tsd-signature"><span class="tsd-kind-property">enableParallelTransactions</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div><aside class="tsd-sources">
+<div class="tsd-signature"><span class="tsd-kind-property">enableParallelTransactions</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
+<div class="tsd-comment tsd-typography"><p>Controls whether multiple parallel login transactions are allowed.
+When <code>false</code>, only one transaction cookie is kept at a time.
+When <code>true</code>, multiple transaction cookies can coexist, which supports multiple tabs.</p>
+<p>Defaults to <code>true</code>.</p>
+</div>
+<div class="tsd-comment tsd-typography">
+<div class="tsd-tag-default">
+<h4 class="tsd-anchor-link" id="default">Default<a href="#default" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">true</span>
+</code><button type="button">Copy</button></pre>
+
+</div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L305">src/server/client.ts:305</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L318">src/server/client.ts:318</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="enabletelemetry"><code class="tsd-tag">Optional</code><span>enable<wbr/>Telemetry</span><a href="#enabletelemetry" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">enableTelemetry</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -318,7 +332,7 @@ nonce errors. Proper configuration is important for both security and reliabilit
 via the <code>Auth0-Client</code> header. Defaults to <code>true</code>.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L272">src/server/client.ts:272</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L276">src/server/client.ts:276</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="enterpriseconnect"><code class="tsd-tag">Optional</code><span>enterprise<wbr/>Connect</span><a href="#enterpriseconnect" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">enterpriseConnect</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">true</span></div>
@@ -334,7 +348,7 @@ scope, static <code>organization</code>) is reported at initialization.</p>
 <h4 class="tsd-anchor-link" id="see-4">See<a href="#see-4" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p><a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#enterprise-connect-b2b-integration">Enterprise Connect</a> for additional details</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L238">src/server/client.ts:238</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L242">src/server/client.ts:242</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="httptimeout"><code class="tsd-tag">Optional</code><span>http<wbr/>Timeout</span><a href="#httptimeout" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">httpTimeout</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -342,7 +356,7 @@ scope, static <code>organization</code>) is reported at initialization.</p>
 Defaults to <code>5000</code> ms.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L266">src/server/client.ts:266</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L270">src/server/client.ts:270</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="includeidtokenhintinoidclogouturl"><code class="tsd-tag">Optional</code><span>include<wbr/>Id<wbr/>Token<wbr/>Hint<wbr/>In<wbr/>OIDC<wbr/>Logout<wbr/>Url</span><a href="#includeidtokenhintinoidclogouturl" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">includeIdTokenHintInOIDCLogoutUrl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -359,12 +373,12 @@ and <code>post_logout_redirect_uri</code> are sent.</p>
 <h4 class="tsd-anchor-link" id="see-5">See<a href="#see-5" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p><a href="https://auth0.com/docs/authenticate/login/logout/log-users-out-of-auth0#oidc-logout-endpoint-parameters">https://auth0.com/docs/authenticate/login/logout/log-users-out-of-auth0#oidc-logout-endpoint-parameters</a></p>
 </div>
 <div class="tsd-tag-default">
-<h4 class="tsd-anchor-link" id="default">Default<a href="#default" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">true</span><span class="hl-1"> (</span><span class="hl-6">recommended</span><span class="hl-1"> </span><span class="hl-6">and</span><span class="hl-1"> </span><span class="hl-6">backwards</span><span class="hl-1"> </span><span class="hl-6">compatible</span><span class="hl-1">)</span>
+<h4 class="tsd-anchor-link" id="default-1">Default<a href="#default-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">true</span><span class="hl-1"> (</span><span class="hl-6">recommended</span><span class="hl-1"> </span><span class="hl-6">and</span><span class="hl-1"> </span><span class="hl-6">backwards</span><span class="hl-1"> </span><span class="hl-6">compatible</span><span class="hl-1">)</span>
 </code><button type="button">Copy</button></pre>
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L211">src/server/client.ts:211</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L215">src/server/client.ts:215</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="logoutstrategy"><code class="tsd-tag">Optional</code><span>logout<wbr/>Strategy</span><a href="#logoutstrategy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">logoutStrategy</span><span class="tsd-signature-symbol">?:</span> <a href="../types/types.LogoutStrategy.html" class="tsd-signature-type tsd-kind-type-alias">LogoutStrategy</a></div>
@@ -376,7 +390,7 @@ and <code>post_logout_redirect_uri</code> are sent.</p>
 </ul>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L194">src/server/client.ts:194</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L198">src/server/client.ts:198</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="mfatokenttl"><code class="tsd-tag">Optional</code><span>mfa<wbr/>Token<wbr/>Ttl</span><a href="#mfatokenttl" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mfaTokenTtl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -391,7 +405,7 @@ Default: 300 (5 minutes, matching Auth0's mfa_token expiration)</p>
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L512">src/server/client.ts:512</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L525">src/server/client.ts:525</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="nocontentprofileresponsewhenunauthenticated"><code class="tsd-tag">Optional</code><span>no<wbr/>Content<wbr/>Profile<wbr/>Response<wbr/>When<wbr/>Unauthenticated</span><a href="#nocontentprofileresponsewhenunauthenticated" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">noContentProfileResponseWhenUnauthenticated</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -400,7 +414,7 @@ instead of returning a 401 Unauthorized response.</p>
 <p>Defaults to <code>false</code>.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L303">src/server/client.ts:303</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L307">src/server/client.ts:307</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="oncallback"><code class="tsd-tag">Optional</code><span>on<wbr/>Callback</span><a href="#oncallback" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">onCallback</span><span class="tsd-signature-symbol">?:</span> <a href="../types/types.OnCallbackHook.html" class="tsd-signature-type tsd-kind-type-alias">OnCallbackHook</a></div>
@@ -408,7 +422,7 @@ instead of returning a 401 Unauthorized response.</p>
 <p>See <a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#oncallback">onCallback</a> for additional details</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L225">src/server/client.ts:225</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L229">src/server/client.ts:229</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="poppy"><code class="tsd-tag">Optional</code><span>poppy</span><a href="#poppy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">poppy</span><span class="tsd-signature-symbol">?:</span> <a href="types.PoppyOptions.html" class="tsd-signature-type tsd-kind-interface">PoppyOptions</a></div>
@@ -434,14 +448,14 @@ served to agents. Check the rest of the file with <code>auth0 poppy doctor</code
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L573">src/server/client.ts:573</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L586">src/server/client.ts:586</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pushedauthorizationrequests"><code class="tsd-tag">Optional</code><span>pushed<wbr/>Authorization<wbr/>Requests</span><a href="#pushedauthorizationrequests" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">pushedAuthorizationRequests</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>If enabled, the SDK will use the Pushed Authorization Requests (PAR) protocol when communicating with the authorization server.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L133">src/server/client.ts:133</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L137">src/server/client.ts:137</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="routes"><code class="tsd-tag">Optional</code><span>routes</span><a href="#routes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">routes</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="types.Routes.html" class="tsd-signature-type tsd-kind-interface">Routes</a><span class="tsd-signature-symbol">&gt;</span></div>
@@ -449,7 +463,7 @@ served to agents. Check the rest of the file with <code>auth0 poppy doctor</code
 <p>See <a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#custom-routes">Custom routes</a> for additional details.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L253">src/server/client.ts:253</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L257">src/server/client.ts:257</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="secret"><code class="tsd-tag">Optional</code><span>secret</span><a href="#secret" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">secret</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -457,7 +471,7 @@ served to agents. Check the rest of the file with <code>auth0 poppy doctor</code
 <p>If it's not specified, it will be loaded from the <code>AUTH0_SECRET</code> environment variable.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L166">src/server/client.ts:166</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L170">src/server/client.ts:170</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="session"><code class="tsd-tag">Optional</code><span>session</span><a href="#session" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">session</span><span class="tsd-signature-symbol">?:</span> <a href="types.SessionConfiguration.html" class="tsd-signature-type tsd-kind-interface">SessionConfiguration</a></div>
@@ -465,7 +479,7 @@ served to agents. Check the rest of the file with <code>auth0 poppy doctor</code
 <p>See <a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#session-configuration">Session configuration</a> for additional details.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L178">src/server/client.ts:178</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L182">src/server/client.ts:182</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="sessionstore"><code class="tsd-tag">Optional</code><span>session<wbr/>Store</span><a href="#sessionstore" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">sessionStore</span><span class="tsd-signature-symbol">?:</span> <a href="types.SessionDataStore.html" class="tsd-signature-type tsd-kind-interface">SessionDataStore</a></div>
@@ -473,14 +487,14 @@ served to agents. Check the rest of the file with <code>auth0 poppy doctor</code
 <p>See <a href="https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#database-sessions">Database sessions</a> for additional details.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L246">src/server/client.ts:246</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L250">src/server/client.ts:250</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="signinreturntopath"><code class="tsd-tag">Optional</code><span>sign<wbr/>In<wbr/>Return<wbr/>To<wbr/>Path</span><a href="#signinreturntopath" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">signInReturnToPath</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>The path to redirect the user to after successfully authenticating. Defaults to <code>/</code>.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L170">src/server/client.ts:170</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L174">src/server/client.ts:174</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="tokenrefreshbuffer"><code class="tsd-tag">Optional</code><span>token<wbr/>Refresh<wbr/>Buffer</span><a href="#tokenrefreshbuffer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">tokenRefreshBuffer</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -491,14 +505,14 @@ refreshed proactively when a refresh token is available.</p>
 <p>Defaults to <code>0</code> (no early refresh).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L295">src/server/client.ts:295</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L299">src/server/client.ts:299</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="transactioncookie"><code class="tsd-tag">Optional</code><span>transaction<wbr/>Cookie</span><a href="#transactioncookie" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">transactionCookie</span><span class="tsd-signature-symbol">?:</span> <a href="types.TransactionCookieOptions.html" class="tsd-signature-type tsd-kind-interface">TransactionCookieOptions</a></div>
 <div class="tsd-comment tsd-typography"><p>Configure the transaction cookie used to store the state of the authentication transaction.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L184">src/server/client.ts:184</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L188">src/server/client.ts:188</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="usedpop"><code class="tsd-tag">Optional</code><span>use<wbr/>D<wbr/>Po<wbr/>P</span><a href="#usedpop" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">useDPoP</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -515,7 +529,7 @@ or loaded from environment variables <code>AUTH0_DPOP_PUBLIC_KEY</code> and <cod
 </div>
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-default">
-<h4 class="tsd-anchor-link" id="default-1">Default<a href="#default-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">false</span>
+<h4 class="tsd-anchor-link" id="default-2">Default<a href="#default-2" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">false</span>
 </code><button type="button">Copy</button></pre>
 
 </div>
@@ -533,7 +547,7 @@ or loaded from environment variables <code>AUTH0_DPOP_PUBLIC_KEY</code> and <cod
 <h4 class="tsd-anchor-link" id="see-6">See<a href="#see-6" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p><a href="https://datatracker.ietf.org/doc/html/rfc9449">RFC 9449: OAuth 2.0 Demonstrating Proof-of-Possession at the Application Layer (DPoP)</a></p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L353">src/server/client.ts:353</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L366">src/server/client.ts:366</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="usemtls"><code class="tsd-tag">Optional</code><span>use<wbr/>Mtls</span><a href="#usemtls" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">useMtls</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -554,7 +568,7 @@ when <code>useMtls</code> is <code>true</code> — the certificate is the sole c
 </div>
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-default">
-<h4 class="tsd-anchor-link" id="default-2">Default<a href="#default-2" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">false</span>
+<h4 class="tsd-anchor-link" id="default-3">Default<a href="#default-3" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="ts"><span class="hl-3">false</span>
 </code><button type="button">Copy</button></pre>
 
 </div>
@@ -567,7 +581,7 @@ when <code>useMtls</code> is <code>true</code> — the certificate is the sole c
 <h4 class="tsd-anchor-link" id="see-7">See<a href="#see-7" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p><a href="https://datatracker.ietf.org/doc/html/rfc8705">RFC 8705: OAuth 2.0 Mutual-TLS Client Authentication</a></p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/ff718e5181dcd4772cdf501402d0404fadcde629/src/server/client.ts#L472">src/server/client.ts:472</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/c7d1934a184345d5fb9f7ed092173ae8a754aaf2/src/server/client.ts#L485">src/server/client.ts:485</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

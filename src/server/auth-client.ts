@@ -260,15 +260,39 @@ import {
   TransactionState,
   TransactionStore
 } from "./transaction-store.js";
-import { filterDefaultIdTokenClaims } from "./user.js";
+import {
+  filterDefaultIdTokenClaims,
+  isSameUserAndOrg,
+  MY_ORG_PERMISSIONS_CLAIM
+} from "./user.js";
 
-/** @category Configuration */
+/**
+ * Called right before the session is persisted.
+ *
+ * `previousSession` is a snapshot of the session as it was stored before this
+ * update. It is provided when an existing session is updated, for example after
+ * a token refresh for another audience, and is `undefined` when a new session
+ * is created (login).
+ *
+ * Do not assume that `previousSession` means the ID token claims were replaced:
+ * a refresh that returns no ID token leaves `session.user` unchanged, and popup
+ * updates merge the new claims into the existing user. When the new ID token
+ * replaced `session.user`, use `previousSession.user` to carry over claims it
+ * does not include.
+ *
+ * @category Configuration
+ */
 export type BeforeSessionSavedHook = (
   session: SessionData,
-  idToken: string | null
+  idToken: string | null,
+  previousSession?: SessionData
 ) => Promise<SessionData>;
 
-/** @category Configuration */
+/**
+ * Context that the callback hook receives about the callback being handled.
+ *
+ * @category Configuration
+ */
 export type OnCallbackContext = {
   /**
    * The type of response expected from the authorization server.
@@ -302,7 +326,13 @@ export type OnCallbackContext = {
    */
   anonymousSessionLinked?: boolean;
 };
-/** @category Configuration */
+/**
+ * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
+ *
+ * In popup flows (`challengeMode` of `popup`), the SDK calls the hook for successful completions, and for a session that has already expired, but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent. Some popup errors, such as a session from another domain in multiple custom domains mode or an expired session without an ID token, return before the hook runs, so do not rely on the hook to observe every popup error.
+ *
+ * @category Configuration
+ */
 export type OnCallbackHook = (
   error: SdkError | null,
   ctx: OnCallbackContext,
@@ -342,7 +372,11 @@ const GRANT_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
 const REQUESTED_TOKEN_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
   "http://auth0.com/oauth/token-type/federated-connection-access-token";
 
-/** @category Configuration */
+/**
+ * The paths of the routes that the SDK handles, such as login, callback and profile.
+ *
+ * @category Configuration
+ */
 export interface Routes {
   login: string;
   logout: string;
@@ -370,7 +404,11 @@ export interface Routes {
   /** Returns who is driving the request. Answers 404 unless `poppy` is set. */
   poppyContext?: string;
 }
-/** @category Configuration */
+/**
+ * The routes to override. A route that is omitted keeps its default path. Omit the property to keep the default, because a property set to `undefined` replaces the default and that route is no longer handled.
+ *
+ * @category Configuration
+ */
 export type RoutesOptions = Partial<Routes>;
 
 /**
@@ -1821,15 +1859,19 @@ export class AuthClient {
       }
 
       if (existingSession) {
+        // snapshot before the merge, which updates the session in place
+        const previousSession = structuredClone(existingSession);
         mergePopupTokenIntoSession(
           existingSession,
           oidcRes,
           transactionState,
-          idTokenClaims
+          idTokenClaims,
+          { domain: this.domain, issuer: this.issuer }
         );
         const mergedSession = await this.finalizeSession(
           existingSession,
-          oidcRes.id_token
+          oidcRes.id_token,
+          previousSession
         );
 
         // Call onCallback after finalization with the actual saved session
@@ -5890,16 +5932,60 @@ export class AuthClient {
    * If a `beforeSessionSaved` callback is configured, it will be invoked to allow
    * custom processing of the session and ID token. Otherwise, default filtering
    * will be applied to remove standard ID token claims from the user object.
+   *
+   * When an existing session is updated (`previousSession` is set), the My
+   * Organization permissions claim already stored on it is kept, because Auth0
+   * only adds it to ID tokens for the My Organization audience and a refresh for
+   * another audience would otherwise drop it. A value carried by the new ID token
+   * always wins; the stored one is only a fallback when the new token has none.
+   * It is not kept when the stored and the new user have different `sub` or
+   * `org_id` values (e.g. a popup login for another organization), or when the
+   * stored session was created for a different domain or issuer (MCD). This
+   * runs before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
-    idToken?: string
+    idToken?: string,
+    previousSession?: SessionData
   ): Promise<SessionData> {
+    const previousUser = previousSession?.user;
+    const previousPermissions = previousUser?.[MY_ORG_PERMISSIONS_CLAIM];
+    // Only keep the stored permissions when they belong to the same user and
+    // organization. A value missing on either side is not treated as a mismatch.
+    const sameIdentity = isSameUserAndOrg(previousUser, session.user);
+    // In resolver (MCD) mode the stored session records the domain and issuer it
+    // was created for. Permissions from another domain/issuer must not carry over.
+    const previousMcd = previousSession?.internal?.mcd;
+    const sameDomainAndIssuer =
+      !previousMcd ||
+      (previousMcd.domain === this.domain &&
+        previousMcd.issuer === this.issuer);
+    if (
+      previousPermissions !== undefined &&
+      session.user?.[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+      sameIdentity &&
+      sameDomainAndIssuer
+    ) {
+      session = {
+        ...session,
+        user: {
+          ...session.user,
+          // copy, so a hook mutating it does not change `previousSession`
+          [MY_ORG_PERMISSIONS_CLAIM]: structuredClone(previousPermissions)
+        }
+      };
+    }
+
     if (this.beforeSessionSaved) {
-      const updatedSession = await this.beforeSessionSaved(
-        session,
-        idToken ?? null
-      );
+      // only pass `previousSession` when updating an existing session so the
+      // hook is called exactly as before on login
+      const updatedSession = previousSession
+        ? await this.beforeSessionSaved(
+            session,
+            idToken ?? null,
+            previousSession
+          )
+        : await this.beforeSessionSaved(session, idToken ?? null);
       session = {
         ...updatedSession,
         internal: session.internal
@@ -8531,7 +8617,27 @@ export class AuthClient {
       // Return 401 for any error returned by getTokenSet() (e.g. missing,
       // stale or revoked refresh token), matching handleAccessToken.
       if (tokenSetError && e === tokenSetError) {
-        const errorRes = new NextResponse(e.message, { status: 401 });
+        // A failed refresh carries the OAuth error (e.g. `invalid_grant`,
+        // `unmet_authentication_requirements`). Return it as JSON so clients can
+        // tell the failures apart; other token errors keep the plain-text body.
+        // `unknown_error` is the fallback code used when the authorization
+        // server reported no OAuth error (e.g. a network failure or a non-JSON
+        // 5xx), so those keep the plain-text body too.
+        const oauthError =
+          e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN &&
+          e.cause?.code !== "unknown_error"
+            ? e.cause
+            : undefined;
+        const errorRes = oauthError
+          ? NextResponse.json(
+              { error: oauthError.code, error_description: oauthError.message },
+              { status: 401 }
+            )
+          : new NextResponse(e.message, { status: 401 });
+
+        if (oauthError) {
+          addCacheControlHeadersForSession(errorRes);
+        }
 
         if (e.code === AccessTokenErrorCode.SESSION_EXPIRED) {
           await this.sessionStore.delete(req.cookies, errorRes.cookies);
@@ -8580,6 +8686,8 @@ export class AuthClient {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (tokenSetResponse.idTokenClaims) {
         session.user = tokenSetResponse.idTokenClaims as User;
       }
@@ -8590,7 +8698,8 @@ export class AuthClient {
           ...session,
           ...sessionChanges
         },
-        tokenSetResponse.tokenSet.idToken
+        tokenSetResponse.tokenSet.idToken,
+        previousSession
       );
       await this.sessionStore.set(req.cookies, res.cookies, finalSession);
       addCacheControlHeadersForSession(res);

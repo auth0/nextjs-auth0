@@ -51,6 +51,9 @@ async function fetchAnonymousSession(
  * Uses SWR key: resolved route (option, env var, or default "/auth/anonymous-session")
  * Fetcher: standard fetch, returns null on 204 status, throws on !ok
  *
+ * @param options - Optional settings, such as a custom `route` for the anonymous session endpoint.
+ * @returns An object with `anonymous` (the anonymous session, or `null`), `isLoading`, `error` and `invalidate()` which refetches the session.
+ *
  * @category Session
  */
 export function useAnonymousSession(options: UseAnonymousSessionOptions = {}): {

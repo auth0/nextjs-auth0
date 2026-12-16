@@ -529,6 +529,45 @@ describe("Auth0Client", () => {
       expect(accessToken).toBe("new_access_token");
     });
 
+    it("should pass the pre-update session to finalizeSession when the ID token claims are replaced", async () => {
+      vi.spyOn(client as any, "saveToSession").mockResolvedValue(undefined);
+      const originalUser = { ...mockSession.user };
+      const mockAuthClient = {
+        getSessionWithDomainCheck: vi.fn().mockResolvedValue({
+          session: mockSession,
+          error: null
+        }),
+        getTokenSet: vi.fn().mockResolvedValue([
+          null,
+          {
+            tokenSet: mockRefreshedTokenSet,
+            idTokenClaims: { sub: "user_123", refreshed: true }
+          }
+        ]),
+        finalizeSession: vi.fn<
+          (
+            session: SessionData,
+            idToken?: string,
+            previousSession?: SessionData
+          ) => Promise<SessionData>
+        >(async (session) => session)
+      };
+      vi.spyOn(client["provider"] as any, "forRequest").mockResolvedValue(
+        mockAuthClient
+      );
+
+      await client.getAccessToken(
+        new Request("https://myapp.test/api/test") as any,
+        new NextResponse(),
+        { refresh: true }
+      );
+
+      const [session, , previousSession] =
+        mockAuthClient.finalizeSession.mock.calls[0];
+      expect(session.user).toEqual({ sub: "user_123", refreshed: true });
+      expect(previousSession?.user).toEqual(originalUser);
+    });
+
     it("should honor changes made to the tokenSet in beforeSessionSaved hook", async () => {
       const beforeSessionSavedCallback = async (session: SessionData) => {
         return {
@@ -2474,8 +2513,11 @@ describe("Auth0Client", () => {
 
       expect(finalizeSession).toHaveBeenCalledWith(
         refreshedSession,
-        refreshedSession.tokenSet.idToken
+        refreshedSession.tokenSet.idToken,
+        mockSession
       );
+      // a snapshot, not the live session
+      expect(finalizeSession.mock.calls[0][2]).not.toBe(mockSession);
       expect(saveToSession).toHaveBeenCalledWith(
         finalizedSession,
         undefined,
