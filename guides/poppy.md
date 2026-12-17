@@ -251,7 +251,7 @@ There is no hook: `useUser()` stays `null` for a guest, because a guest is not a
 | `onCallback`, `beforeSessionSaved` | **Not called** | **Not called**: the SDK saves the session itself |
 | Agent state | Inside the guest cookie | In `session.internal.poppy`, which the SDK reads from the `act` claim of `session.user`. It is never stored twice, and a value you put there is ignored |
 
-**A guest is shown as an anonymous session.** Server-side `getAnonymousSession()` returns the guest without `anonymousSession` enabled. The browser-side `/auth/anonymous-session` route and the `useAnonymousSession()` hook need `anonymousSession` enabled; once it is, the route returns the guest's access token to every script on your origin. `/auth/anonymous-session/logout` doesn't end a guest: `/auth/logout` does. `createAnonymousSession()` refuses to replace a live guest, with an `AnonymousSessionError` (code `poppy_guest_active`, status `409`), even when the guest's access token has expired.
+**A guest is shown as an anonymous session.** Server-side `getAnonymousSession()` returns the guest without `anonymousSession` enabled. The browser-side `/auth/anonymous-session` route and the `useAnonymousSession()` hook need `anonymousSession` enabled; once it is, the route returns the guest's access token to every script on your origin. `/auth/anonymous-session/logout` doesn't end a guest: `/auth/logout` does. `createAnonymousSession()` refuses to replace a live guest, with an `AnonymousSessionError` (code `poppy_guest_active`), even when the guest's access token has expired.
 
 When the customer approves the agent and it joins again, the SDK replaces the guest with the customer's session and deletes the guest cookie.
 

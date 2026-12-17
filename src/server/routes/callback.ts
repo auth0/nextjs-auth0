@@ -41,7 +41,7 @@ import { sessionDomainOf } from "../engine/adapters/session-mapper.js";
 import type { Engine, EngineSetup } from "../engine/create-engine.js";
 import { toTokenSet } from "../fetcher/create-fetcher.js";
 import type { OnCallbackContext, OnCallbackHook } from "../types/hooks.js";
-import { isSameUserAndOrg, MY_ORG_PERMISSIONS_CLAIM } from "../user.js";
+import { isSameUserAndOrg } from "../user.js";
 import { addCacheControlHeadersForSession } from "../utils/cache-control.js";
 
 type InteractiveLoginResult = Awaited<
@@ -557,8 +557,8 @@ async function handlePopupCallback(
 
 /**
  * Whether the login belongs to the stored session. It does not when the user (`sub`) or the
- * organization differs (`isSameUserAndOrg`, as for the My Org permissions claim: a value missing
- * on either side is not a difference), when the issuer differs, or, with the `poppy` option, when
+ * organization differs (`isSameUserAndOrg`: a value missing on either side is not a
+ * difference), when the issuer differs, or, with the `poppy` option, when
  * the stored user is a signed-in agent: a person's login must not inherit the agent. The session
  * is then not merged into: the engine has built a new one from this login.
  */
@@ -596,8 +596,8 @@ function holdsAgentAct(user: Record<string, unknown> | undefined): boolean {
 /**
  * The popup merge on the engine's state: `existing` is the session read before the exchange,
  * `stateData` the one the engine built from it. The new token is the entry the engine added; it
- * is found by its access token, as a merge can append, replace or (on a change of user or
- * organization) start over.
+ * is found by its access token, as the engine can append it, replace one, or start over when only
+ * one side has an `org_id` (a difference to the engine, not to `isSameOwner`).
  */
 function mergePopupState(
   existing: StateData,
@@ -622,15 +622,6 @@ function mergePopupState(
   const user = { ...existing.user, ...idTokenClaims } as NonNullable<
     StateData["user"]
   >;
-  // The spread would carry the stored My Org permissions onto a different user or organization
-  // when the new ID token has none of its own, so they are removed. A session stored for
-  // another domain never gets here: the popup refuses it.
-  if (
-    idTokenClaims[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
-    !isSameUserAndOrg(existing.user, idTokenClaims)
-  ) {
-    delete user[MY_ORG_PERMISSIONS_CLAIM];
-  }
 
   return {
     ...existing,

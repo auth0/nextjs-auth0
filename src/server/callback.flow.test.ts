@@ -2386,6 +2386,36 @@ describe("GET /auth/callback", () => {
       expect(spy.mock.calls[0][2]).toBeUndefined();
     });
 
+    it("saves a new session for a login of the same user from another issuer", async () => {
+      numberedTokens();
+      // `iss` is not kept by default; the first login adds it, as an app that keeps it would.
+      let first = true;
+      const browser = new Browser(
+        createClient({
+          beforeSessionSaved: (async (session: SessionData) => {
+            if (!first) return session;
+            first = false;
+            return {
+              ...session,
+              user: { ...session.user, iss: "https://other.example.com/" }
+            };
+          }) as never
+        })
+      );
+      await login(browser);
+      expect((await sessionOf(browser))!.user.iss).toBe(
+        "https://other.example.com/"
+      );
+
+      await popupLogin(browser, { audience: "https://api.example.com" });
+
+      const session = (await sessionOf(browser))!;
+      expect(session.user.sub).toBe(FLOW.sub);
+      expect(session.user.iss).not.toBe("https://other.example.com/");
+      expect(session.tokenSet.accessToken).toBe("access-token-2");
+      expect(session.accessTokens).toBeUndefined();
+    });
+
     it("deletes the transaction and writes the session cookie on the page", async () => {
       const browser = new Browser(createClient());
       const state = await startLogin(browser, { challengeMode: "popup" });
