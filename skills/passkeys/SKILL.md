@@ -8,7 +8,7 @@ description: >-
 metadata:
   type: sub-skill
   library: nextjs-auth0
-  library_version: 4.36.0
+  library_version: 4.37.0
 requires:
   - nextjs-auth0
 ---
