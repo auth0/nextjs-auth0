@@ -3,8 +3,41 @@
 ## [v4.37.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.37.0-beta.0) (2026-12-17)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.36.0-beta.0...v4.37.0-beta.0)
 
+[\#3025](https://github.com/auth0/nextjs-auth0/pull/3025) ([Piyush-85](https://github.com/Piyush-85))
+
+**⚠️ BREAKING CHANGES**
+
+The server side now runs on `@auth0/auth0-server-js`. The public API, routes and entry points are unchanged. Please refer to the [V4 on auth0-server-js guide](./V4_AUTH0_SERVER_IMPORT.md) before upgrading.
+
+- New session and anonymous session cookie formats. Earlier cookies are read and rewritten, but earlier versions can't read the new ones, so switch every instance at once. The session cookie is always named `__session__0`, and code that decrypts it itself must change.
+- Routes that read a JSON body require `Content-Type: application/json` and a same-site request.
+- `httpTimeout` defaults to 30000 ms (was 5000) and covers every request the SDK makes.
+- The login sends no `nonce`, and no `state` with `enableParallelTransactions: false`. A login with an organization fails when the ID token's `org_id` or `org_name` does not match it. `organization: null` no longer removes the configured organization.
+- A popup login of another user or organization starts a new session instead of merging into the stored one.
+- `getAccessToken({ refresh: true })` throws `missing_refresh_token` when the session has no refresh token.
+- Custom session fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved.
+- Smaller changes to `customTokenExchange()`, MFA step-up, passwordless `authParams`, the logout hint, `transient` with a custom session store, sessions after a `domain` change, `token_type` casing and error messages.
+
 **Added**
-- feat: rebuild the server on @auth0/auth0-server-js [\#3025](https://github.com/auth0/nextjs-auth0/pull/3025) ([Piyush-85](https://github.com/Piyush-85))
+- Feature guides in `guides/`, a reorganized README and EXAMPLES, and `AGENTS.md` for contributors.
+
+**Changed**
+- `beforeSessionSaved` gets `previousSession` on a refresh and an MFA step-up, runs on every refresh that saves the session, and a refresh merges the new ID token claims into `session.user`.
+- A custom `sessionStore` is read more often on a refresh. Implement `update()`.
+- `authorizationParameters.nonce`, `response_type`, `state` and `dpopOptions.retry` are deprecated.
+- Poppy keeps the API of `4.36.0-beta.0`, with its own guest cookie and no hooks for a signed-in agent.
+
+**Fixed**
+- The `session_expiry` ceiling applies to every login and ends the session cookie.
+- Tokens refreshed by the Fetcher, the proxy and connected accounts are saved to the session.
+- Access token audience and scope handling, scope maps and MFA step-up.
+- Passkey, passwordless, MFA verify and anonymous session fixes.
+- Server Actions, Enterprise Connect and resolver mode fixes.
+
+**Security**
+- The session cookie chunk sweep is bounded.
+- A `returnTo` that normalizes to `//` falls back to the default.
+- A missing, empty or whitespace-only cookie secret is refused.
 
 ## [v4.36.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.36.0-beta.0) (2026-12-16)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.35.0...v4.36.0-beta.0)
