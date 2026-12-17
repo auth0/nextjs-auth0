@@ -7,7 +7,7 @@
 
 **⚠️ BREAKING CHANGES**
 
-The server side now runs on `@auth0/auth0-server-js`. The public API, routes and entry points are unchanged. Please refer to the [V4 on auth0-server-js guide](./V4_AUTH0_SERVER_IMPORT.md) before upgrading.
+The server side now runs on `@auth0/auth0-server-js`. The public API, routes and entry points are unchanged. Please refer to the [V4 on auth0-server-js guide](https://github.com/auth0/nextjs-auth0/blob/beta/V4_AUTH0_SERVER_IMPORT.md) before upgrading.
 
 - New session and anonymous session cookie formats. Earlier cookies are read and rewritten, but earlier versions can't read the new ones, so switch every instance at once. The session cookie is always named `__session__0`, and code that decrypts it itself must change.
 - Routes that read a JSON body require `Content-Type: application/json` and a same-site request.
