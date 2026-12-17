@@ -14,9 +14,9 @@
 <section class="tsd-panel tsd-comment">
 <div class="tsd-comment tsd-typography"><p>Enroll OOB authenticator using factorType.</p>
 </div></section>
-<div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">EnrollFactorTypeOobOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#email">email</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#factortype">factorType</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;email&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;voice&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;push&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;sms&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#mfatoken">mfaToken</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#phonenumber">phoneNumber</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
+<div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">EnrollFactorTypeOobOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#email">email</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#factortype">factorType</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;email&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;voice&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;sms&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;push&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#mfatoken">mfaToken</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#phonenumber">phoneNumber</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L222">src/types/mfa.ts:222</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L222">src/types/mfa.ts:222</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -38,28 +38,28 @@
 <div class="tsd-comment tsd-typography"><p>Email address (optional for email channel - uses user's email if not provided)</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L230">src/types/mfa.ts:230</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L230">src/types/mfa.ts:230</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="factortype"><span>factor<wbr/>Type</span><a href="#factortype" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<div class="tsd-signature"><span class="tsd-kind-property">factorType</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;email&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;voice&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;push&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;sms&quot;</span></div>
+<div class="tsd-signature"><span class="tsd-kind-property">factorType</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;email&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;voice&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;sms&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;push&quot;</span></div>
 <div class="tsd-comment tsd-typography"><p>Factor type discriminator</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L226">src/types/mfa.ts:226</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L226">src/types/mfa.ts:226</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="mfatoken"><span>mfa<wbr/>Token</span><a href="#mfatoken" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mfaToken</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Encrypted MFA token</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L224">src/types/mfa.ts:224</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L224">src/types/mfa.ts:224</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="phonenumber"><code class="tsd-tag">Optional</code><span>phone<wbr/>Number</span><a href="#phonenumber" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">phoneNumber</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Phone number in E.164 format (required for sms/voice)</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L228">src/types/mfa.ts:228</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L228">src/types/mfa.ts:228</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

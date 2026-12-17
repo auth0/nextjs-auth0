@@ -128,11 +128,29 @@ export function extractPathParam(pathname: string, paramName: string): string {
 /**
  * Parses JSON from request body with error handling.
  *
+ * The routes that read a JSON body start a login or change the session from the browser's
+ * cookies, so a page on another site must not be able to submit one for the visitor. A form on
+ * another site can send a body of its own choosing as `text/plain` without a preflight, but it
+ * cannot send `application/json` that way, and the browser says in `Sec-Fetch-Site` where a
+ * request comes from. So the body has to be `application/json`, and a request that the browser
+ * marks as coming from another origin is refused. A request without `Sec-Fetch-Site` (a server
+ * calling the route, or an older browser) is judged by its content type alone.
+ *
  * @param req - NextRequest to parse
  * @returns Parsed JSON body
- * @throws {InvalidRequestError} If JSON is malformed
+ * @throws {InvalidRequestError} If the request is not `application/json` or comes from another
+ * origin, or the JSON is malformed
  */
 export async function parseJsonBody(req: NextRequest): Promise<unknown> {
+  const contentType = req.headers.get("content-type");
+  if (!contentType || !/^application\/json\s*(;|$)/i.test(contentType.trim())) {
+    throw new InvalidRequestError("Content-Type must be application/json");
+  }
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    throw new InvalidRequestError("The request must come from the same origin");
+  }
+
   try {
     return await req.json();
   } catch (parseError) {

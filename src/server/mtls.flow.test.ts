@@ -1,154 +1,97 @@
-/**
- * mTLS Flow Tests (SDK-8638)
- *
- * Black-box tests that verify the end-to-end mTLS behaviour using MSW to
- * intercept HTTP requests at the network layer. The SDK is called normally
- * (no internal mocking); only outbound HTTP is stubbed.
- *
- * Key assertions:
- *   1. Token requests are routed to the mTLS alias endpoint
- *      (`mtls_endpoint_aliases.token_endpoint`) when `useMtls=true`.
- *   2. The custom fetch implementation is invoked for every request,
- *      confirming the TLS-aware transport is used end-to-end.
- *   3. The `client_secret` field is absent from the token request body —
- *      TLS client authentication only needs `client_id`.
- *   4. With `useMtls=false` (default), the standard token endpoint is used.
- */
-
-import * as jose from "jose";
+import { NextResponse } from "next/server.js";
 import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
-import * as oauth from "oauth4webapi";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MtlsError, MtlsErrorCode } from "../errors/mtls-errors.js";
-import { getDefaultRoutes, setupMswLifecycle } from "../test/defaults.js";
-import { generateSecret } from "../test/utils.js";
-import type { SessionData } from "../types/index.js";
-import { AuthClient } from "./auth-client.js";
-import { StatelessSessionStore } from "./session/stateless-session-store.js";
-import { TransactionStore } from "./transaction-store.js";
+import { MtlsErrorCode } from "../errors/index.js";
+import {
+  Browser,
+  createClient,
+  FLOW,
+  isolateEnvironment,
+  login,
+  setupFlowServer,
+  type TokenEndpointCall
+} from "../test/flow-harness.js";
 
-// ---------------------------------------------------------------------------
-// Test constants
-// ---------------------------------------------------------------------------
+vi.mock("next/headers.js", () => ({
+  headers: vi.fn().mockResolvedValue(new Headers()),
+  cookies: vi.fn().mockResolvedValue({ getAll: () => [] })
+}));
 
-const DOMAIN = "auth0.local";
-const CLIENT_ID = "test-client-id";
-const APP_BASE_URL = "https://example.com";
-const ALG = "RS256";
+const tenant = setupFlowServer();
+isolateEnvironment();
+afterEach(() => vi.useRealTimers());
 
-const STANDARD_TOKEN_ENDPOINT = `https://${DOMAIN}/oauth/token`;
-const MTLS_TOKEN_ENDPOINT = `https://mtls.${DOMAIN}/oauth/token`;
-const BC_AUTHORIZE_ENDPOINT = `https://${DOMAIN}/bc-authorize`;
+/**
+ * A TLS client certificate cannot be simulated here. The `customFetch` stands for the TLS-aware
+ * transport: it records every URL it is asked for and then calls the (mocked) network. What is
+ * tested is which URL the SDK asks it for and what the request carries.
+ */
+function recordingFetch() {
+  const urls: string[] = [];
+  const customFetch = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url
+      );
+      return fetch(input, init);
+    }
+  );
+  return { urls, customFetch: customFetch as unknown as typeof fetch };
+}
 
-// ---------------------------------------------------------------------------
-// Discovery metadata (with and without mTLS aliases)
-// ---------------------------------------------------------------------------
+interface MtlsTenantOptions {
+  /** Fields of `mtls_endpoint_aliases` in discovery (`null`: none at all). */
+  aliases?: Record<string, string> | null;
+  ciba?: boolean;
+}
 
-function makeDiscoveryMetadata(
-  includeMtlsAliases: boolean,
-  includeCiba = false
-) {
-  const base = {
-    issuer: `https://${DOMAIN}/`,
-    authorization_endpoint: `https://${DOMAIN}/authorize`,
-    token_endpoint: STANDARD_TOKEN_ENDPOINT,
-    userinfo_endpoint: `https://${DOMAIN}/userinfo`,
-    jwks_uri: `https://${DOMAIN}/.well-known/jwks.json`,
-    end_session_endpoint: `https://${DOMAIN}/oidc/logout`,
-    response_types_supported: ["code"],
-    subject_types_supported: ["public"],
-    id_token_signing_alg_values_supported: [ALG],
-    ...(includeCiba && {
-      backchannel_authentication_endpoint: BC_AUTHORIZE_ENDPOINT,
+/**
+ * Makes the tenant advertise mTLS aliases on the `mtls.` host (the token endpoint answers as the
+ * standard one does) and records what reaches them.
+ */
+function mtlsTenant({ aliases, ciba = false }: MtlsTenantOptions = {}) {
+  const host = `mtls.${tenant.domain}`;
+  const tokenCalls: (TokenEndpointCall & { url: string })[] = [];
+  const revocations: URLSearchParams[] = [];
+  const advertised =
+    aliases === undefined
+      ? {
+          token_endpoint: `https://${host}/oauth/token`,
+          revocation_endpoint: `https://${host}/oauth/revoke`,
+          userinfo_endpoint: `https://${host}/userinfo`
+        }
+      : aliases;
+  tenant.metadata = {
+    ...(advertised && { mtls_endpoint_aliases: advertised }),
+    ...(ciba && {
+      backchannel_authentication_endpoint: `https://${tenant.domain}/bc-authorize`,
       backchannel_token_delivery_modes_supported: ["poll"]
     })
   };
-
-  if (!includeMtlsAliases) return base;
-
-  return {
-    ...base,
-    mtls_endpoint_aliases: {
-      token_endpoint: MTLS_TOKEN_ENDPOINT,
-      userinfo_endpoint: `https://mtls.${DOMAIN}/userinfo`
-    }
+  const answer = async ({ request }: { request: Request }) => {
+    const call = {
+      body: new URLSearchParams(await request.clone().text()),
+      headers: request.headers
+    };
+    tokenCalls.push({ ...call, url: request.url });
+    const result = await tenant.tokenResponse(call);
+    return result instanceof Response ? result : HttpResponse.json(result);
   };
-}
-
-// ---------------------------------------------------------------------------
-// JWT helpers
-// ---------------------------------------------------------------------------
-
-let keyPair: jose.GenerateKeyPairResult;
-
-async function makeIdToken(sub: string): Promise<string> {
-  return new jose.SignJWT({ sub, iss: `https://${DOMAIN}/`, aud: CLIENT_ID })
-    .setProtectedHeader({ alg: ALG })
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(keyPair.privateKey);
-}
-
-// ---------------------------------------------------------------------------
-// MSW server
-// ---------------------------------------------------------------------------
-
-const server = setupServer();
-setupMswLifecycle(server);
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function setupHandlers(
-  {
-    includeMtlsAliases,
-    includeCiba,
-    onTokenRequest
-  }: {
-    includeMtlsAliases: boolean;
-    includeCiba?: boolean;
-    onTokenRequest?: (url: string, body: URLSearchParams) => void;
-  } = { includeMtlsAliases: true }
-) {
-  const metadata = makeDiscoveryMetadata(includeMtlsAliases, includeCiba);
-
-  const tokenHandler = async ({
-    request
-  }: {
-    request: Request;
-  }): Promise<Response> => {
-    const body = new URLSearchParams(await request.text());
-    onTokenRequest?.(request.url, body);
-
-    const idToken = await makeIdToken("user-123");
-    return HttpResponse.json({
-      access_token: "at_new",
-      refresh_token: "rt_new",
-      id_token: idToken,
-      token_type: "Bearer",
-      expires_in: 86400
-    } as oauth.TokenEndpointResponse);
-  };
-
-  server.use(
-    http.get(`https://${DOMAIN}/.well-known/openid-configuration`, () =>
-      HttpResponse.json(metadata)
-    ),
-    http.get(`https://${DOMAIN}/.well-known/jwks.json`, async () => {
-      const jwk = await jose.exportJWK(keyPair.publicKey);
-      return HttpResponse.json({
-        keys: [{ ...jwk, kid: "test-key", use: "sig" }]
-      });
+  tenant.server.use(
+    // The alias the discovery document advertises, wherever it points.
+    ...(advertised?.token_endpoint
+      ? [http.post(advertised.token_endpoint, answer)]
+      : []),
+    http.post(`https://${host}/oauth/revoke`, async ({ request }) => {
+      revocations.push(new URLSearchParams(await request.clone().text()));
+      return new HttpResponse(null);
     }),
-    // Standard token endpoint (should NOT be called when useMtls=true)
-    http.post(STANDARD_TOKEN_ENDPOINT, tokenHandler),
-    // mTLS alias endpoint (should be called when useMtls=true)
-    http.post(MTLS_TOKEN_ENDPOINT, tokenHandler),
-    // CIBA bc-authorize endpoint
-    http.post(BC_AUTHORIZE_ENDPOINT, () =>
+    http.post(`https://${tenant.domain}/bc-authorize`, () =>
       HttpResponse.json({
         auth_req_id: "test-auth-req-id",
         expires_in: 120,
@@ -156,300 +99,330 @@ function setupHandlers(
       })
     )
   );
+  return { host, tokenCalls, revocations };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+/** A client that authenticates with its certificate: no secret, a `customFetch`. */
+function mtlsClient(
+  customFetch: typeof fetch,
+  options: Parameters<typeof createClient>[0] = {}
+) {
+  return createClient({
+    useMtls: true,
+    clientSecret: undefined,
+    customFetch,
+    ...options
+  });
+}
 
-describe("mTLS flow tests", () => {
-  let secret: string;
+const standardTokenCalls = () =>
+  tenant.requests.filter(
+    (request) => request === `POST https://${tenant.domain}/oauth/token`
+  );
 
-  beforeEach(async () => {
-    if (!keyPair) {
-      keyPair = await jose.generateKeyPair(ALG);
+/** Moves the clock (only `Date`) forward, as time passing. */
+function advance(seconds: number) {
+  if (!vi.isFakeTimers()) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  }
+  vi.setSystemTime(Date.now() + seconds * 1000);
+}
+
+describe("mTLS: the token endpoint alias", () => {
+  it("sends the code exchange to mtls_endpoint_aliases.token_endpoint", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+
+    const { callbackRes } = await login(browser);
+
+    expect(callbackRes.status).toBe(307);
+    expect(mtls.tokenCalls).toHaveLength(1);
+    expect(mtls.tokenCalls[0].url).toBe(`https://${mtls.host}/oauth/token`);
+    expect(mtls.tokenCalls[0].body.get("grant_type")).toBe(
+      "authorization_code"
+    );
+    expect(mtls.tokenCalls[0].body.get("code")).toBe("auth-code-1");
+    // Nothing went to the plain endpoint.
+    expect(tenant.tokenCalls).toHaveLength(0);
+    expect(standardTokenCalls()).toEqual([]);
+  });
+
+  it("uses the alias the discovery document advertises, not one it derives", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant({
+      aliases: {
+        token_endpoint: `https://mtls-gateway.${tenant.domain}/certs/token`
+      }
+    });
+    const browser = new Browser(mtlsClient(customFetch));
+
+    const { callbackRes } = await login(browser);
+
+    expect(callbackRes.status).toBe(307);
+    expect(mtls.tokenCalls).toHaveLength(1);
+    expect(mtls.tokenCalls[0].url).toBe(
+      `https://mtls-gateway.${tenant.domain}/certs/token`
+    );
+    expect(tenant.tokenCalls).toHaveLength(0);
+  });
+
+  it("sends the refresh to the alias too", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    const base = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) =>
+      call.body.get("grant_type") === "refresh_token"
+        ? {
+            access_token: "at-refreshed",
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: "openid profile email offline_access"
+          }
+        : { ...(await base(call)), expires_in: 600 };
+    const browser = new Browser(mtlsClient(customFetch));
+    await login(browser);
+    advance(700);
+
+    const res = await browser.get("/auth/access-token");
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).token).toBe("at-refreshed");
+    const refresh = mtls.tokenCalls.filter(
+      (call) => call.body.get("grant_type") === "refresh_token"
+    );
+    expect(refresh).toHaveLength(1);
+    expect(refresh[0].url).toBe(`https://${mtls.host}/oauth/token`);
+    expect(tenant.tokenCalls).toHaveLength(0);
+  });
+
+  it("sends the CIBA token poll to the alias", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant({ ciba: true });
+    const base = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) => ({
+      ...(await base(call)),
+      id_token: await tenant.idToken({ sub: FLOW.sub })
+    });
+    const client = mtlsClient(customFetch);
+
+    const result = await client.getTokenByBackchannelAuth({
+      bindingMessage: "test-binding-msg",
+      loginHint: { sub: "user-123" }
+    });
+
+    expect(result.tokenSet.accessToken).toBe("access-token-1");
+    expect(mtls.tokenCalls).toHaveLength(1);
+    expect(mtls.tokenCalls[0].body.get("grant_type")).toBe(
+      "urn:openid:params:grant-type:ciba"
+    );
+    expect(tenant.tokenCalls).toHaveLength(0);
+  });
+
+  it("sends the refresh token revocation of a logout to the revocation alias", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+    await login(browser);
+
+    await browser.get("/auth/logout");
+
+    expect(mtls.revocations).toHaveLength(1);
+    expect(mtls.revocations[0].get("token")).toBe("refresh-token-1");
+    expect(tenant.requests.filter((r) => r.endsWith("/oauth/revoke"))).toEqual([
+      `POST https://${mtls.host}/oauth/revoke`
+    ]);
+  });
+
+  it("is switched on by AUTH0_MTLS", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    vi.stubEnv("AUTH0_MTLS", "true");
+    const browser = new Browser(
+      createClient({ clientSecret: undefined, customFetch })
+    );
+
+    const { callbackRes } = await login(browser);
+
+    expect(callbackRes.status).toBe(307);
+    expect(mtls.tokenCalls).toHaveLength(1);
+    expect(tenant.tokenCalls).toHaveLength(0);
+  });
+
+  it("uses the plain token endpoint when mTLS is off, even if discovery has aliases", async () => {
+    const mtls = mtlsTenant();
+    const browser = new Browser(createClient());
+
+    const { callbackRes } = await login(browser);
+
+    expect(callbackRes.status).toBe(307);
+    expect(tenant.tokenCalls).toHaveLength(1);
+    expect(mtls.tokenCalls).toHaveLength(0);
+  });
+});
+
+describe("mTLS: client authentication", () => {
+  it("sends only client_id: no client_secret, no assertion, no Authorization header", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+
+    await login(browser);
+
+    const [call] = mtls.tokenCalls;
+    expect(call.body.get("client_id")).toBe(FLOW.clientId);
+    expect(call.body.has("client_secret")).toBe(false);
+    expect(call.body.has("client_assertion")).toBe(false);
+    expect(call.body.has("client_assertion_type")).toBe(false);
+    expect(call.headers.has("authorization")).toBe(false);
+  });
+
+  it("sends the client secret when mTLS is off", async () => {
+    mtlsTenant();
+    const browser = new Browser(createClient());
+
+    await login(browser);
+
+    expect(tenant.tokenCalls[0].body.get("client_secret")).toBe(
+      FLOW.clientSecret
+    );
+  });
+
+  it("sends no DPoP proof to the alias", async () => {
+    const { customFetch } = recordingFetch();
+    const mtls = mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+
+    await login(browser);
+
+    expect(mtls.tokenCalls[0].headers.has("dpop")).toBe(false);
+  });
+});
+
+describe("mTLS: the custom fetch", () => {
+  it("carries the discovery, the token request and the revocation", async () => {
+    const { customFetch, urls } = recordingFetch();
+    const mtls = mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+
+    await login(browser);
+    await browser.get("/auth/logout");
+
+    expect(urls).toContain(
+      `https://${tenant.domain}/.well-known/openid-configuration`
+    );
+    expect(urls).toContain(`https://${mtls.host}/oauth/token`);
+    expect(urls).toContain(`https://${mtls.host}/oauth/revoke`);
+    // Every request of the SDK went through it: MSW saw nothing else.
+    const seenByNetwork = tenant.requests.map((r) => r.split(" ")[1]);
+    expect(urls.sort()).toEqual(seenByNetwork.sort());
+  });
+
+  it("carries only requests to the tenant", async () => {
+    const { customFetch, urls } = recordingFetch();
+    mtlsTenant();
+    const browser = new Browser(mtlsClient(customFetch));
+
+    await login(browser);
+
+    for (const url of urls) {
+      expect([tenant.domain, `mtls.${tenant.domain}`]).toContain(
+        new URL(url).host
+      );
     }
-    secret = await generateSecret(32);
   });
 
-  function makeStores() {
-    const transactionStore = new TransactionStore({ secret });
-    const sessionStore = new StatelessSessionStore({ secret });
-    return { transactionStore, sessionStore };
+  it("is used for the token request when mTLS is off too", async () => {
+    const { customFetch, urls } = recordingFetch();
+    const browser = new Browser(createClient({ customFetch }));
+
+    await login(browser);
+
+    expect(urls).toContain(`https://${tenant.domain}/oauth/token`);
+    expect(urls).toContain(
+      `https://${tenant.domain}/.well-known/openid-configuration`
+    );
+  });
+});
+
+describe("mTLS: discovery without an alias", () => {
+  /** A browser signed in by a client that does not use mTLS, handed to an mTLS client. */
+  async function signedInWithoutMtls() {
+    const base = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) => ({
+      ...((await base(call)) as Record<string, unknown>),
+      expires_in: 600
+    });
+    const plain = new Browser(createClient());
+    await login(plain);
+    return plain;
   }
 
-  async function makeExpiredSession(): Promise<SessionData> {
-    return {
-      user: { sub: "user-123" },
-      tokenSet: {
-        accessToken: "at_old",
-        refreshToken: "rt_old",
-        expiresAt: Math.floor(Date.now() / 1000) - 3600 // expired 1 hour ago
-      },
-      internal: {
-        sid: "test-sid",
-        createdAt: Math.floor(Date.now() / 1000) - 7200
-      }
-    };
-  }
+  it("refuses to start a login", async () => {
+    const { customFetch } = recordingFetch();
+    mtlsTenant({ aliases: null });
+    const browser = new Browser(mtlsClient(customFetch));
 
-  // -------------------------------------------------------------------------
-  // 1. mTLS alias routing
-  // -------------------------------------------------------------------------
+    const res = await browser.get("/auth/login");
 
-  describe("token endpoint routing", () => {
-    it("uses the mTLS alias endpoint when useMtls=true", async () => {
-      const requestedUrls: string[] = [];
-      setupHandlers({
-        includeMtlsAliases: true,
-        onTokenRequest: (url) => requestedUrls.push(url)
-      });
-
-      const { transactionStore, sessionStore } = makeStores();
-
-      // Track which URLs the custom fetch is called with
-      const customFetch = vi.fn(
-        async (input: RequestInfo | URL, init?: RequestInit) => {
-          return fetch(input, init);
-        }
-      );
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: customFetch as typeof fetch
-      });
-
-      const session = await makeExpiredSession();
-      const [error] = await authClient.getTokenSet(session, {});
-
-      expect(error).toBeNull();
-      // The MSW handler for the mTLS endpoint should have been hit
-      expect(requestedUrls).toContain(MTLS_TOKEN_ENDPOINT);
-      // The standard endpoint should NOT have been called
-      expect(requestedUrls).not.toContain(STANDARD_TOKEN_ENDPOINT);
-    });
-
-    it("uses the standard token endpoint when useMtls=false (default)", async () => {
-      const requestedUrls: string[] = [];
-      setupHandlers({
-        includeMtlsAliases: true,
-        onTokenRequest: (url) => requestedUrls.push(url)
-      });
-
-      const { transactionStore, sessionStore } = makeStores();
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        clientSecret: "client-secret",
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes()
-        // useMtls defaults to false
-      });
-
-      const session = await makeExpiredSession();
-      const [error] = await authClient.getTokenSet(session, {});
-
-      expect(error).toBeNull();
-      expect(requestedUrls).toContain(STANDARD_TOKEN_ENDPOINT);
-      expect(requestedUrls).not.toContain(MTLS_TOKEN_ENDPOINT);
-    });
+    expect(res.status).toBe(500);
+    expect(res.headers.get("location")).toBeNull();
+    expect(tenant.tokenCalls).toHaveLength(0);
   });
 
-  // -------------------------------------------------------------------------
-  // 2. No client_secret in token request body
-  // -------------------------------------------------------------------------
-
-  describe("client authentication", () => {
-    it("does not include client_secret in the token request body when useMtls=true", async () => {
-      let capturedBody: URLSearchParams | undefined;
-      setupHandlers({
-        includeMtlsAliases: true,
-        onTokenRequest: (_, body) => {
-          capturedBody = body;
-        }
-      });
-
-      const { transactionStore, sessionStore } = makeStores();
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: fetch as typeof fetch
-      });
-
-      const session = await makeExpiredSession();
-      await authClient.getTokenSet(session, {});
-
-      expect(capturedBody).toBeDefined();
-      // TLS client auth: only client_id should be present, never client_secret
-      expect(capturedBody!.has("client_id")).toBe(true);
-      expect(capturedBody!.has("client_secret")).toBe(false);
-    });
-
-    it("includes client_secret in the token request body when useMtls=false", async () => {
-      let capturedBody: URLSearchParams | undefined;
-      setupHandlers({
-        includeMtlsAliases: true,
-        onTokenRequest: (_, body) => {
-          capturedBody = body;
-        }
-      });
-
-      const { transactionStore, sessionStore } = makeStores();
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        clientSecret: "my-secret",
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes()
-      });
-
-      const session = await makeExpiredSession();
-      await authClient.getTokenSet(session, {});
-
-      expect(capturedBody).toBeDefined();
-      expect(capturedBody!.has("client_secret")).toBe(true);
-      expect(capturedBody!.get("client_secret")).toBe("my-secret");
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // 3. Custom fetch is invoked
-  // -------------------------------------------------------------------------
-
-  describe("custom fetch injection", () => {
-    it("calls the custom fetch implementation for all Auth0 requests when useMtls=true", async () => {
-      setupHandlers({ includeMtlsAliases: true });
-
-      const { transactionStore, sessionStore } = makeStores();
-
-      const customFetch = vi.fn(
-        async (input: RequestInfo | URL, init?: RequestInit) =>
-          fetch(input, init)
-      );
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: customFetch as typeof fetch
-      });
-
-      const session = await makeExpiredSession();
-      await authClient.getTokenSet(session, {});
-
-      // customFetch must have been called at least once (discovery + token)
-      expect(customFetch).toHaveBeenCalled();
-
-      // All calls should be to Auth0 endpoints
-      for (const [input] of customFetch.mock.calls) {
-        const url =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : (input as Request).url;
-        expect(url).toMatch(new RegExp(`^https://(mtls\\.)?${DOMAIN}/`));
+  it("refuses to start a login when the aliases have no token_endpoint", async () => {
+    const { customFetch } = recordingFetch();
+    mtlsTenant({
+      aliases: {
+        revocation_endpoint: `https://mtls.${tenant.domain}/oauth/revoke`
       }
     });
+    const browser = new Browser(mtlsClient(customFetch));
+
+    const res = await browser.get("/auth/login");
+
+    expect(res.status).toBe(500);
+    expect(res.headers.get("location")).toBeNull();
   });
 
-  // -------------------------------------------------------------------------
-  // 4. CIBA token poll routes to the mTLS alias endpoint
-  // -------------------------------------------------------------------------
+  it("refuses a refresh with the code mtls_endpoint_aliases_missing and sends no token request", async () => {
+    const { customFetch } = recordingFetch();
+    const plain = await signedInWithoutMtls();
+    mtlsTenant({ aliases: null });
+    const browser = new Browser(mtlsClient(customFetch));
+    for (const [name, value] of plain.cookies) {
+      browser.cookies.set(name, value);
+    }
+    const callsAfterLogin = tenant.tokenCalls.length;
+    advance(700);
 
-  describe("CIBA under mTLS", () => {
-    it("routes the CIBA token poll to the mTLS alias endpoint when useMtls=true", async () => {
-      const requestedUrls: string[] = [];
-      setupHandlers({
-        includeMtlsAliases: true,
-        includeCiba: true,
-        onTokenRequest: (url) => requestedUrls.push(url)
-      });
+    const error = await browser.client
+      .getAccessToken(browser.request("/"), NextResponse.next(), {
+        refresh: true
+      })
+      .catch((e) => e);
 
-      const { transactionStore, sessionStore } = makeStores();
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: fetch as typeof fetch
-      });
-
-      const [error] = await authClient.backchannelAuthentication({
-        bindingMessage: "test-binding-msg",
-        loginHint: { sub: "user-123" }
-      });
-
-      expect(error).toBeNull();
-      // The CIBA token poll must go to the mTLS alias, not the standard endpoint
-      expect(requestedUrls).toContain(MTLS_TOKEN_ENDPOINT);
-      expect(requestedUrls).not.toContain(STANDARD_TOKEN_ENDPOINT);
-    });
+    expect(error.code).toBe(MtlsErrorCode.MTLS_ENDPOINT_ALIASES_MISSING);
+    expect(tenant.tokenCalls).toHaveLength(callsAfterLogin);
   });
 
-  // -------------------------------------------------------------------------
-  // 5. Fail-closed when no mtls_endpoint_aliases in discovery
-  // -------------------------------------------------------------------------
+  // EM-10 a discovery document without the mTLS token endpoint alias gives a MtlsError, as on main.
+  it("throws a MtlsError, not the engine's NotSupportedError", async () => {
+    const { customFetch } = recordingFetch();
+    const plain = await signedInWithoutMtls();
+    const browser = new Browser(mtlsClient(customFetch));
+    for (const [name, value] of plain.cookies) {
+      browser.cookies.set(name, value);
+    }
+    advance(700);
 
-  describe("missing mtls_endpoint_aliases", () => {
-    it("returns MtlsError when useMtls=true and discovery has no mtls_endpoint_aliases", async () => {
-      setupHandlers({
-        includeMtlsAliases: false
-      });
+    const error = await browser.client
+      .getAccessToken(browser.request("/"), NextResponse.next(), {
+        refresh: true
+      })
+      .catch((e) => e);
 
-      const { transactionStore, sessionStore } = makeStores();
-
-      const authClient = new AuthClient({
-        transactionStore,
-        sessionStore,
-        domain: DOMAIN,
-        clientId: CLIENT_ID,
-        appBaseUrl: APP_BASE_URL,
-        secret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: fetch as typeof fetch
-      });
-
-      const session = await makeExpiredSession();
-      const [error] = await authClient.getTokenSet(session, {});
-
-      expect(error).toBeInstanceOf(MtlsError);
-      expect((error as MtlsError).code).toBe(
-        MtlsErrorCode.MTLS_ENDPOINT_ALIASES_MISSING
-      );
-    });
+    expect(error.name).toBe("MtlsError");
+    expect(error.code).toBe(MtlsErrorCode.MTLS_ENDPOINT_ALIASES_MISSING);
   });
 });

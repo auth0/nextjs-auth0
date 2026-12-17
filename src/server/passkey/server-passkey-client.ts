@@ -1,4 +1,3 @@
-import { cookies as getCookies } from "next/headers.js";
 import { NextRequest, NextResponse } from "next/server.js";
 
 import type {
@@ -13,12 +12,21 @@ import type {
   PasskeyRegisterOptions,
   PasskeyRegisterResponse
 } from "../../types/index.js";
-import type { AuthClientProvider } from "../auth-client-provider.js";
-import type { AuthClient } from "../auth-client.js";
+import { withCallContext } from "../engine/adapters/call-context.js";
+import { readContext } from "../engine/adapters/context.js";
+import type { EngineSetup } from "../engine/create-engine.js";
+import {
+  challengePasskey,
+  enrollmentChallenge,
+  enrollmentVerify,
+  getPasskeyToken,
+  registerPasskey
+} from "./passkey-operations.js";
 
 /**
  * Server-side passkey authentication API.
- * Delegates all operations to AuthClient business logic.
+ * The engine sends the signup, login and token requests and saves the session; enrollment uses
+ * the MyAccount API directly.
  * Provides overload support for App Router and Pages Router.
  *
  * Authentication flow (signup / login):
@@ -48,13 +56,13 @@ import type { AuthClient } from "../auth-client.js";
  * ```
  */
 export class ServerPasskeyClient implements PasskeyClient {
-  constructor(private provider: AuthClientProvider) {}
+  #setup: EngineSetup;
 
-  private async getAuthClient(req?: NextRequest): Promise<AuthClient> {
-    const { headers } = await import("next/headers.js");
-    const reqHeaders = req ? req.headers : await headers();
-    const url = req?.nextUrl;
-    return this.provider.forRequest(reqHeaders, url);
+  /**
+   * @internal Reached through `Auth0Client.passkey`.
+   */
+  constructor(setup: EngineSetup) {
+    this.#setup = setup;
   }
 
   // ---------------------------------------------------------------------------
@@ -76,12 +84,10 @@ export class ServerPasskeyClient implements PasskeyClient {
     arg1?: PasskeyRegisterOptions | NextRequest,
     arg2?: PasskeyRegisterOptions
   ): Promise<PasskeyRegisterResponse> {
-    if (arg1 instanceof NextRequest) {
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passkeyRegister(arg2);
-    }
-    const authClient = await this.getAuthClient();
-    return authClient.passkeyRegister(arg1);
+    const [req, options] =
+      arg1 instanceof NextRequest ? [arg1, arg2] : [undefined, arg1];
+    const { ctx } = await readContext(req);
+    return registerPasskey(this.#setup, ctx, options);
   }
 
   // ---------------------------------------------------------------------------
@@ -103,12 +109,10 @@ export class ServerPasskeyClient implements PasskeyClient {
     arg1?: PasskeyChallengeOptions | NextRequest,
     arg2?: PasskeyChallengeOptions
   ): Promise<PasskeyChallengeResponse> {
-    if (arg1 instanceof NextRequest) {
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passkeyChallenge(arg2);
-    }
-    const authClient = await this.getAuthClient();
-    return authClient.passkeyChallenge(arg1);
+    const [req, options] =
+      arg1 instanceof NextRequest ? [arg1, arg2] : [undefined, arg1];
+    const { ctx } = await readContext(req);
+    return challengePasskey(this.#setup, ctx, options);
   }
 
   // ---------------------------------------------------------------------------
@@ -130,24 +134,34 @@ export class ServerPasskeyClient implements PasskeyClient {
     arg2?: NextResponse,
     arg3?: PasskeyGetTokenOptions
   ): Promise<void> {
+    let req: NextRequest | undefined;
+    let res: NextResponse | undefined;
+    let options: PasskeyGetTokenOptions;
     if (arg1 instanceof NextRequest) {
+      // Middleware: getToken(req, res, options); the session is written to `res`.
       if (!arg2 || !arg3) {
         throw new TypeError(
           "getToken(req, res, options): All three arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      await authClient.passkeyGetToken(arg3, arg1.cookies, arg2.cookies);
+      [req, res, options] = [arg1, arg2, arg3];
     } else {
+      // App Router: getToken(options); the session is written to `cookies()`.
       if (arg2 !== undefined || arg3 !== undefined) {
         throw new TypeError(
           "getToken(options): Only one argument allowed for App Router"
         );
       }
-      const authClient = await this.getAuthClient();
-      const cookiesLib = await getCookies();
-      await authClient.passkeyGetToken(arg1, cookiesLib, cookiesLib);
+      options = arg1;
     }
+
+    // A write Next.js refuses (a Server Component) throws: the credential is spent.
+    await withCallContext(
+      req,
+      res,
+      (ctx) => getPasskeyToken(this.#setup, ctx, options),
+      { ignoreWriteErrors: false }
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -169,13 +183,12 @@ export class ServerPasskeyClient implements PasskeyClient {
     arg1?: PasskeyEnrollmentChallengeOptions | NextRequest,
     arg2?: PasskeyEnrollmentChallengeOptions
   ): Promise<PasskeyEnrollmentChallengeResponse> {
-    if (arg1 instanceof NextRequest) {
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passkeyEnrollmentChallenge(arg1.cookies, arg2);
-    }
-    const authClient = await this.getAuthClient();
-    const cookiesLib = await getCookies();
-    return authClient.passkeyEnrollmentChallenge(cookiesLib as any, arg1);
+    const [req, options] =
+      arg1 instanceof NextRequest ? [arg1, arg2] : [undefined, arg1];
+    // A refreshed MyAccount token is saved where the call form allows.
+    return withCallContext(req, undefined, (ctx) =>
+      enrollmentChallenge(this.#setup, ctx, options)
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -197,17 +210,21 @@ export class ServerPasskeyClient implements PasskeyClient {
     arg1: PasskeyEnrollmentVerifyOptions | NextRequest,
     arg2?: PasskeyEnrollmentVerifyOptions
   ): Promise<PasskeyEnrollmentVerifyResponse> {
+    let req: NextRequest | undefined;
+    let options: PasskeyEnrollmentVerifyOptions;
     if (arg1 instanceof NextRequest) {
       if (!arg2) {
         throw new TypeError(
           "enrollmentVerify(req, options): Both arguments required for Pages Router"
         );
       }
-      const authClient = await this.getAuthClient(arg1);
-      return authClient.passkeyEnrollmentVerify(arg2, arg1.cookies);
+      [req, options] = [arg1, arg2];
+    } else {
+      options = arg1;
     }
-    const authClient = await this.getAuthClient();
-    const cookiesLib = await getCookies();
-    return authClient.passkeyEnrollmentVerify(arg1, cookiesLib as any);
+    // A refreshed MyAccount token is saved where the call form allows.
+    return withCallContext(req, undefined, (ctx) =>
+      enrollmentVerify(this.#setup, ctx, options)
+    );
   }
 }

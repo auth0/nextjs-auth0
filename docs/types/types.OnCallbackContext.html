@@ -11,12 +11,9 @@
 <li><a href="../modules/types.html">types</a></li>
 <li><a href="" aria-current="page">OnCallbackContext</a></li></ul>
 <h1>Type Alias OnCallbackContext</h1></div>
-<section class="tsd-panel tsd-comment">
-<div class="tsd-comment tsd-typography"><p>Context that the callback hook receives about the callback being handled.</p>
-</div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">type</span> <span class="tsd-kind-type-alias">OnCallbackContext</span> <span class="tsd-signature-symbol">=</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#anonymoussessionlinked">anonymousSessionLinked</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#appbaseurl">appBaseUrl</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#challengemode">challengeMode</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">&quot;redirect&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;popup&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#connectedaccount">connectedAccount</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">CompleteConnectAccountResponse</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#responsetype">responseType</a><span class="tsd-signature-symbol">?:</span> <a href="../enums/types.RESPONSE_TYPES.html" class="tsd-signature-type tsd-kind-enum">RESPONSE_TYPES</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#returnto">returnTo</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L296">src/server/auth-client.ts:296</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L28">src/server/types/hooks.ts:28</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -43,14 +40,14 @@ When false, the app SHOULD NOT treat the anonymous session as successfully linke
 When true, onCallback hook can trigger migration logic (e.g., move cart to authenticated user).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L327">src/server/auth-client.ts:327</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L59">src/server/types/hooks.ts:59</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="appbaseurl"><code class="tsd-tag">Optional</code><span>app<wbr/>Base<wbr/>Url</span><a href="#appbaseurl" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">appBaseUrl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>The resolved base URL for the current request, used to build safe redirects.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L305">src/server/auth-client.ts:305</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L37">src/server/types/hooks.ts:37</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="challengemode"><code class="tsd-tag">Optional</code><span>challenge<wbr/>Mode</span><a href="#challengemode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">challengeMode</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">&quot;redirect&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;popup&quot;</span></div>
@@ -62,14 +59,14 @@ Hook authors can use this to detect popup flows and adapt behavior.</li>
 </ul>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L320">src/server/auth-client.ts:320</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L52">src/server/types/hooks.ts:52</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="connectedaccount"><code class="tsd-tag">Optional</code><span>connected<wbr/>Account</span><a href="#connectedaccount" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">connectedAccount</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">CompleteConnectAccountResponse</span></div>
 <div class="tsd-comment tsd-typography"><p>The connected account information when the responseType is <a href="../enums/types.RESPONSE_TYPES.html#connect_code" class="tsd-kind-enum-member">RESPONSE_TYPES.CONNECT_CODE</a></p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L313">src/server/auth-client.ts:313</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L45">src/server/types/hooks.ts:45</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="responsetype"><code class="tsd-tag">Optional</code><span>response<wbr/>Type</span><a href="#responsetype" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">responseType</span><span class="tsd-signature-symbol">?:</span> <a href="../enums/types.RESPONSE_TYPES.html" class="tsd-signature-type tsd-kind-enum">RESPONSE_TYPES</a></div>
@@ -77,14 +74,14 @@ Hook authors can use this to detect popup flows and adapt behavior.</li>
 One of <a href="../enums/types.RESPONSE_TYPES.html" class="tsd-kind-enum">RESPONSE_TYPES</a></p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L301">src/server/auth-client.ts:301</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L33">src/server/types/hooks.ts:33</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="returnto"><code class="tsd-tag">Optional</code><span>return<wbr/>To</span><a href="#returnto" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">returnTo</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>The URL or path the user should be redirected to after completing the transaction.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L309">src/server/auth-client.ts:309</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L41">src/server/types/hooks.ts:41</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

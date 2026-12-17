@@ -12,9 +12,6 @@
 <li><a href="" aria-current="page">OnCallbackHook</a></li></ul>
 <h1>Type Alias OnCallbackHook</h1></div>
 <div class="tsd-signature"><span class="tsd-kind-type-alias">OnCallbackHook</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">error</span><span class="tsd-signature-symbol">:</span> <a href="../classes/errors.SdkError.html" class="tsd-signature-type tsd-kind-class">SdkError</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <a href="types.OnCallbackContext.html" class="tsd-signature-type tsd-kind-type-alias">OnCallbackContext</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">session</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">NextResponse</span><span class="tsd-signature-symbol">&gt;</span></div>
-<div class="tsd-comment tsd-typography"><p>Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.</p>
-<p>In popup flows (<code>challengeMode</code> of <code>popup</code>), the SDK calls the hook for successful completions, and for a session that has already expired, but ignores the response it returns and sends its own <code>postMessage</code> response, so headers or cookies added to the hook response are not sent. Some popup errors, such as a session from another domain in multiple custom domains mode or an expired session without an ID token, return before the hook runs, so do not rely on the hook to observe every popup error.</p>
-</div>
 <div class="tsd-type-declaration">
 <h4>Type Declaration</h4>
 <ul class="tsd-parameters">
@@ -30,7 +27,7 @@
 <li><span><span class="tsd-kind-parameter">session</span>: <a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">NextResponse</span><span class="tsd-signature-symbol">&gt;</span></h4></li></ul></li></ul></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L336">src/server/auth-client.ts:336</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L62">src/server/types/hooks.ts:62</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

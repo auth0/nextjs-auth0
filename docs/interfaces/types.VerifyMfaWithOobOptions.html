@@ -16,19 +16,19 @@
 </div>
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-example">
-<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-8">// After calling challenge()</span><br/><span class="hl-3">const</span><span class="hl-1"> </span><span class="hl-7">challengeResponse</span><span class="hl-1"> = </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">challenge</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">mfaToken</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">challengeType:</span><span class="hl-1"> </span><span class="hl-2">&#39;oob&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">authenticatorId:</span><span class="hl-1"> </span><span class="hl-2">&#39;sms|dev_abc123&#39;</span><br/><span class="hl-1">});</span><br/><br/><span class="hl-8">// User receives code &quot;543210&quot;</span><br/><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">verify</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">mfaToken</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">oobCode:</span><span class="hl-1"> </span><span class="hl-6">challengeResponse</span><span class="hl-1">.</span><span class="hl-6">oobCode</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">bindingCode:</span><span class="hl-1"> </span><span class="hl-2">&#39;543210&#39;</span><br/><span class="hl-1">});</span>
+<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-9">// After calling challenge()</span><br/><span class="hl-3">const</span><span class="hl-1"> </span><span class="hl-7">challengeResponse</span><span class="hl-1"> = </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">challenge</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">mfaToken</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">challengeType:</span><span class="hl-1"> </span><span class="hl-2">&#39;oob&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">authenticatorId:</span><span class="hl-1"> </span><span class="hl-2">&#39;sms|dev_abc123&#39;</span><br/><span class="hl-1">});</span><br/><br/><span class="hl-9">// User receives code &quot;543210&quot;</span><br/><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">verify</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">mfaToken</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">oobCode:</span><span class="hl-1"> </span><span class="hl-6">challengeResponse</span><span class="hl-1">.</span><span class="hl-6">oobCode</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">bindingCode:</span><span class="hl-1"> </span><span class="hl-2">&#39;543210&#39;</span><br/><span class="hl-1">});</span>
 </code><button type="button">Copy</button></pre>
 
 </div></div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">VerifyMfaWithOobOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#bindingcode">bindingCode</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#mfatoken">mfaToken</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#oobcode">oobCode</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
-<section class="tsd-panel tsd-hierarchy" data-refl="1254">
+<section class="tsd-panel tsd-hierarchy" data-refl="1182">
 <h4>Hierarchy (<a href="../hierarchy.html#types.VerifyMfaWithOobOptions">View Summary</a>)</h4>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><a href="types.VerifyMfaOptionsBase.html" class="tsd-signature-type tsd-kind-interface">VerifyMfaOptionsBase</a>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">VerifyMfaWithOobOptions</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L486">src/types/mfa.ts:486</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L486">src/types/mfa.ts:486</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -47,7 +47,7 @@
 <h3 class="tsd-anchor-link" id="bindingcode"><span>binding<wbr/>Code</span><a href="#bindingcode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">bindingCode</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L488">src/types/mfa.ts:488</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L488">src/types/mfa.ts:488</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="mfatoken"><span>mfa<wbr/>Token</span><a href="#mfatoken" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mfaToken</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
@@ -55,12 +55,12 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="types.VerifyMfaOptionsBase.html">VerifyMfaOptionsBase</a>.<a href="types.VerifyMfaOptionsBase.html#mfatoken">mfaToken</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L434">src/types/mfa.ts:434</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L434">src/types/mfa.ts:434</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="oobcode"><span>oob<wbr/>Code</span><a href="#oobcode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">oobCode</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mfa.ts#L487">src/types/mfa.ts:487</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mfa.ts#L487">src/types/mfa.ts:487</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

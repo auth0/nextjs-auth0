@@ -13,7 +13,7 @@ Config: `eslint.config.mjs`, `prettier.config.mjs`, `tsconfig.base.json` (`stric
 
 ## Naming
 
-- Files: kebab-case (`auth-client.ts`, `stateless-session-store.ts`); some older utils are camelCase (`dpopUtils.ts`, `pathUtils.ts`).
+- Files: kebab-case (`create-engine.ts`, `stateless-state-store.ts`); some older utils are camelCase (`dpopUtils.ts`, `pathUtils.ts`).
 - Classes, types, interfaces: PascalCase. Functions, variables, options: camelCase.
 - Error `code` strings: snake_case (`"discovery_error"`, `"missing_state"`).
 - Public error classes carry a TypeDoc `@category` tag and set `this.name`.
@@ -56,7 +56,7 @@ import { AccessTokenError } from "../errors";
 
 ## Patterns
 
-- `Auth0Client` (`src/server/client.ts`) is the public façade, instantiated once per app; `AuthClient` (`src/server/auth-client.ts`) is internal and does route handling and OAuth flows. Don't import `AuthClient` from app code.
+- `Auth0Client` (`src/server/client.ts`) is the public façade, instantiated once per app. Route handling is in `src/server/routes/` and the OAuth flows run in the engine (`src/server/engine/create-engine.ts`). Don't import from those internal paths in app code.
 - Session persistence goes through `AbstractSessionStore` (`StatelessSessionStore`, `StatefulSessionStore`); transient login state through `TransactionStore`.
 - Extension points are hooks on `Auth0Client` options (`beforeSessionSaved`, `onCallback`), not subclassing.
 - Errors extend `SdkError` and expose `code`; where a family of codes exists it is an enum (e.g. `AccessTokenErrorCode`).

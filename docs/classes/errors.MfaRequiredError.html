@@ -28,7 +28,7 @@ The raw token from Auth0 is never exposed to application code.</p>
 </ol>
 </div>
 <div class="tsd-tag-example">
-<h4 class="tsd-anchor-link" id="example-handling-mfa-required-in-a-route-handler">Example: Handling MFA required in a route handler<a href="#example-handling-mfa-required-in-a-route-handler" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-5">import</span><span class="hl-1"> { </span><span class="hl-6">getAccessToken</span><span class="hl-1">, </span><span class="hl-6">MfaRequiredError</span><span class="hl-1"> } </span><span class="hl-5">from</span><span class="hl-1"> </span><span class="hl-2">&quot;@auth0/nextjs-auth0/server&quot;</span><span class="hl-1">;</span><br/><br/><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-3">const</span><span class="hl-1"> { </span><span class="hl-7">token</span><span class="hl-1"> } = </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-0">getAccessToken</span><span class="hl-1">({ </span><span class="hl-6">audience:</span><span class="hl-1"> </span><span class="hl-2">&quot;https://api.example.com&quot;</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1"> </span><span class="hl-3">instanceof</span><span class="hl-1"> </span><span class="hl-9">MfaRequiredError</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-8">// Redirect to MFA challenge page</span><br/><span class="hl-1">    </span><span class="hl-0">redirect</span><span class="hl-1">(</span><span class="hl-2">`/mfa?token=</span><span class="hl-3">${</span><span class="hl-6">error</span><span class="hl-13">.</span><span class="hl-6">mfa_token</span><span class="hl-3">}</span><span class="hl-2">`</span><span class="hl-1">);</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">  </span><span class="hl-5">throw</span><span class="hl-1"> </span><span class="hl-6">error</span><span class="hl-1">;</span><br/><span class="hl-1">}</span>
+<h4 class="tsd-anchor-link" id="example-handling-mfa-required-in-a-route-handler">Example: Handling MFA required in a route handler<a href="#example-handling-mfa-required-in-a-route-handler" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-5">import</span><span class="hl-1"> { </span><span class="hl-6">getAccessToken</span><span class="hl-1">, </span><span class="hl-6">MfaRequiredError</span><span class="hl-1"> } </span><span class="hl-5">from</span><span class="hl-1"> </span><span class="hl-2">&quot;@auth0/nextjs-auth0/server&quot;</span><span class="hl-1">;</span><br/><br/><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-3">const</span><span class="hl-1"> { </span><span class="hl-7">token</span><span class="hl-1"> } = </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-0">getAccessToken</span><span class="hl-1">({ </span><span class="hl-6">audience:</span><span class="hl-1"> </span><span class="hl-2">&quot;https://api.example.com&quot;</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1"> </span><span class="hl-3">instanceof</span><span class="hl-1"> </span><span class="hl-8">MfaRequiredError</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-9">// Redirect to MFA challenge page</span><br/><span class="hl-1">    </span><span class="hl-0">redirect</span><span class="hl-1">(</span><span class="hl-2">`/mfa?token=</span><span class="hl-3">${</span><span class="hl-6">error</span><span class="hl-13">.</span><span class="hl-6">mfa_token</span><span class="hl-3">}</span><span class="hl-2">`</span><span class="hl-1">);</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">  </span><span class="hl-5">throw</span><span class="hl-1"> </span><span class="hl-6">error</span><span class="hl-1">;</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
 
 </div>
@@ -42,7 +42,7 @@ The raw token from Auth0 is never exposed to application code.</p>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">MfaRequiredError</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L302">src/errors/mfa-errors.ts:302</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L302">src/errors/mfa-errors.ts:302</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -98,7 +98,7 @@ mfa_requirements) to match Auth0 API response format.</p>
 </div></div><aside class="tsd-sources">
 <p>Overrides <a href="errors.SdkError.html">SdkError</a>.<a href="errors.SdkError.html#constructor">constructor</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L332">src/errors/mfa-errors.ts:332</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L332">src/errors/mfa-errors.ts:332</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-1">Properties<a href="#properties-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -106,41 +106,41 @@ mfa_requirements) to match Auth0 API response format.</p>
 <h3 class="tsd-anchor-link" id="cause"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>cause</span><a href="#cause" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">cause</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">Error</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L319">src/errors/mfa-errors.ts:319</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L319">src/errors/mfa-errors.ts:319</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="code"><code class="tsd-tag">Readonly</code><span>code</span><a href="#code" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">code</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol"> = &quot;mfa_required&quot;</span></div><aside class="tsd-sources">
 <p>Overrides <a href="errors.SdkError.html">SdkError</a>.<a href="errors.SdkError.html#code">code</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L303">src/errors/mfa-errors.ts:303</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L303">src/errors/mfa-errors.ts:303</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="error"><code class="tsd-tag">Readonly</code><span>error</span><a href="#error" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">error</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol"> = &quot;mfa_required&quot;</span></div>
 <div class="tsd-comment tsd-typography"><p>Original Auth0 error code</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L311">src/errors/mfa-errors.ts:311</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L311">src/errors/mfa-errors.ts:311</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="error_description"><code class="tsd-tag">Readonly</code><span>error_<wbr/>description</span><a href="#error_description" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">error_description</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Original Auth0 error description</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L314">src/errors/mfa-errors.ts:314</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L314">src/errors/mfa-errors.ts:314</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="mfa_requirements"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>mfa_<wbr/>requirements</span><a href="#mfa_requirements" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mfa_requirements</span><span class="tsd-signature-symbol">?:</span> <a href="../interfaces/errors.MfaRequirements.html" class="tsd-signature-type tsd-kind-interface">MfaRequirements</a></div>
 <div class="tsd-comment tsd-typography"><p>MFA requirements indicating available challenge/enrollment methods</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L317">src/errors/mfa-errors.ts:317</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L317">src/errors/mfa-errors.ts:317</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="mfa_token"><code class="tsd-tag">Readonly</code><span>mfa_<wbr/>token</span><a href="#mfa_token" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mfa_token</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Encrypted MFA token to pass to MFA API methods.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L308">src/errors/mfa-errors.ts:308</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L308">src/errors/mfa-errors.ts:308</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -156,7 +156,7 @@ Ensures both SDK and HTTP API consumers get identical shape.</p>
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-symbol">{</span><br/>    <span class="tsd-kind-property">error</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">error_description</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">mfa_requirements</span><span class="tsd-signature-symbol">?:</span> <a href="../interfaces/errors.MfaRequirements.html" class="tsd-signature-type tsd-kind-interface">MfaRequirements</a><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">mfa_token</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L351">src/errors/mfa-errors.ts:351</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L351">src/errors/mfa-errors.ts:351</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

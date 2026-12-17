@@ -15,13 +15,12 @@
 <div class="tsd-comment tsd-typography"><p>Called right before the session is persisted.</p>
 <p><code>previousSession</code> is a snapshot of the session as it was stored before this
 update. It is provided when an existing session is updated, for example after
-a token refresh for another audience, and is <code>undefined</code> when a new session
-is created (login).</p>
-<p>Do not assume that <code>previousSession</code> means the ID token claims were replaced:
-a refresh that returns no ID token leaves <code>session.user</code> unchanged, and popup
-updates merge the new claims into the existing user. When the new ID token
-replaced <code>session.user</code>, use <code>previousSession.user</code> to carry over claims it
-does not include.</p>
+a token refresh for another audience or an MFA step-up, and is <code>undefined</code>
+when a new session is created (login).</p>
+<p>On a refresh, <code>session.user</code> already holds the claims of the new ID token,
+with the claims it does not carry kept from the stored user. Popup logins
+merge the new claims into the existing user. Use <code>previousSession.user</code> to
+compare with, or to carry over values the new session should keep.</p>
 </div>
 <div class="tsd-type-declaration">
 <h4>Type Declaration</h4>
@@ -38,7 +37,7 @@ does not include.</p>
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">previousSession</span>: <a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/types.SessionData.html" class="tsd-signature-type tsd-kind-interface">SessionData</a><span class="tsd-signature-symbol">&gt;</span></h4></li></ul></li></ul></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/server/auth-client.ts#L285">src/server/auth-client.ts:285</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/server/types/hooks.ts#L22">src/server/types/hooks.ts:22</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

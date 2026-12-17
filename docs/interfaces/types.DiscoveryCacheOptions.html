@@ -17,13 +17,13 @@ Applies in both static and resolver modes.</p>
 </div>
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-example">
-<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-3">const</span><span class="hl-1"> </span><span class="hl-7">auth0</span><span class="hl-1"> = </span><span class="hl-3">new</span><span class="hl-1"> </span><span class="hl-0">Auth0Client</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">domain:</span><span class="hl-1"> </span><span class="hl-6">myDomainResolver</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">discoveryCache:</span><span class="hl-1"> {</span><br/><span class="hl-1">    </span><span class="hl-6">ttl:</span><span class="hl-1"> </span><span class="hl-4">300</span><span class="hl-1">,        </span><span class="hl-8">// 5-minute TTL</span><br/><span class="hl-1">    </span><span class="hl-6">maxEntries:</span><span class="hl-1"> </span><span class="hl-4">50</span><span class="hl-1">,  </span><span class="hl-8">// Cache up to 50 issuers</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">});</span>
+<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-3">const</span><span class="hl-1"> </span><span class="hl-7">auth0</span><span class="hl-1"> = </span><span class="hl-3">new</span><span class="hl-1"> </span><span class="hl-0">Auth0Client</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-6">domain:</span><span class="hl-1"> </span><span class="hl-6">myDomainResolver</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-6">discoveryCache:</span><span class="hl-1"> {</span><br/><span class="hl-1">    </span><span class="hl-6">ttl:</span><span class="hl-1"> </span><span class="hl-4">300</span><span class="hl-1">,        </span><span class="hl-9">// 5-minute TTL</span><br/><span class="hl-1">    </span><span class="hl-6">maxEntries:</span><span class="hl-1"> </span><span class="hl-4">50</span><span class="hl-1">,  </span><span class="hl-9">// Cache up to 50 issuers</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">});</span>
 </code><button type="button">Copy</button></pre>
 
 </div></div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">DiscoveryCacheOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#maxentries">maxEntries</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#ttl">ttl</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mcd.ts#L89">src/types/mcd.ts:89</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mcd.ts#L89">src/types/mcd.ts:89</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -43,14 +43,14 @@ Applies in both static and resolver modes.</p>
 <div class="tsd-comment tsd-typography"><p>Maximum number of cached issuers. Default: 100. LRU eviction.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mcd.ts#L91">src/types/mcd.ts:91</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mcd.ts#L91">src/types/mcd.ts:91</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="ttl"><code class="tsd-tag">Optional</code><span>ttl</span><a href="#ttl" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">ttl</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>Time-to-live for cached discovery metadata in seconds. Default: 600 (10 minutes).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/types/mcd.ts#L90">src/types/mcd.ts:90</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/types/mcd.ts#L90">src/types/mcd.ts:90</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

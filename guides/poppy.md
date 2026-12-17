@@ -80,9 +80,16 @@ export const auth0 = new Auth0Client({
 });
 ```
 
-The config is passed as an object, not a path, so it also works in Edge middleware. An invalid `organization.domain` or `auth.issuer` throws `InvalidConfigurationError` when the client is created, with the fix in the message. For example: `auth.issuer must match Auth0's issuer exactly, including the trailing slash`.
+The config is passed as an object, not a path, so it also works in Edge middleware. An invalid `organization.domain` or `auth.issuer` throws `InvalidConfigurationError` when the client is created, with the fix in the message. For example: `config.auth.issuer must match Auth0's issuer for the ServerClient domain exactly, trailing slash included. Expected: https://auth.fernway.com/`.
 
-`poppy.guestSubjectPrefix` sets the subject prefix of an agent guest. It defaults to `anon_poppy@`, which is what Auth0 sends; change it only if Auth0 tells you to. A guest must also carry the anonymous `sub_profile`.
+Two more options are optional:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `poppy.agentSessionMaxAge` | `7200` (2 hours) | The longest an agent's session lasts, a guest's and a signed-in agent's, in seconds. A shorter token expiry ends it sooner. A whole number above 30 |
+| `poppy.protectedResource` | Inferred from `config` | Your own members for `/.well-known/oauth-protected-resource`. A value you give is served as it is. |
+
+`poppy.guestSubjectPrefix` is deprecated. Poppy guests always have an `anon_poppy@` subject, so leave the option out: any other value throws `InvalidConfigurationError` when the client is created. A guest must also carry the anonymous `sub_profile`.
 
 Agents fetch the files at the host root, so if your app has a `basePath`, serve them at the root another way; the SDK warns at startup. Your middleware matcher has to let `/.well-known/*` through to the SDK:
 
@@ -237,16 +244,16 @@ There is no hook: `useUser()` stays `null` for a guest, because a guest is not a
 
 | | Agent guest (signed out) | Signed-in agent |
 | --- | --- | --- |
-| Stored in | The anonymous session cookie (`auth0_anon`). `anonymousSession` doesn't need to be enabled | The normal session cookie |
+| Stored in | Its own encrypted cookie, `__Host-a0_poppy.<n>` (`__a0_poppy.<n>` when `appBaseUrl` is `http`). `anonymousSession` doesn't need to be enabled | The normal session cookie |
 | `getSession()` | **`null`**, so code that only checks "logged in" never treats a guest as a customer | The customer's session |
-| `getAnonymousSession()` | The guest: `{ id, accessToken, expiresAt }`, with `id` set to the guest's `anon_poppy@…` subject rather than an `anon@{uuid}` | `null` |
-| Lifetime | At most until the join's ID token expires (Auth0 caps it at 2 hours), or sooner if `anonymousSession.cookie.maxAge` is shorter. Its access token can expire sooner: `getAnonymousSession()` is then `null` until a silent login renews it | At most until the join's ID token expires, or sooner under the session's own duration. Rolling can't extend it past that |
-| `onCallback`, `beforeSessionSaved` | **Not called**: both receive a user session, so a hook written for people could treat the guest as a customer | Called as usual |
-| Agent state | Inside the guest cookie | In `session.internal.poppy`. `beforeSessionSaved` and `updateSession` can't remove it |
+| `getAnonymousSession()` | The guest: `{ id, accessToken, expiresAt }`, with `id` set to the guest's `anon_poppy@…` subject rather than an `anon@{uuid}`. It works without `anonymousSession` enabled | `null` |
+| Lifetime | At most until the join's ID token expires (Auth0 caps it at 2 hours), or `poppy.agentSessionMaxAge`, whichever is first. Its access token can expire sooner: `getAnonymousSession()` is then `null` until a silent login renews it | The same. Rolling can't extend it past that, and there is no refresh token |
+| `onCallback`, `beforeSessionSaved` | **Not called** | **Not called**: the SDK saves the session itself |
+| Agent state | Inside the guest cookie | In `session.internal.poppy`, which the SDK reads from the `act` claim of `session.user`. It is never stored twice, and a value you put there is ignored |
 
-**A guest shares the anonymous session cookie.** Server-side `getAnonymousSession()` returns the guest without `anonymousSession` enabled. The browser-side `/auth/anonymous-session` route and the `useAnonymousSession()` hook need `anonymousSession` enabled; once it is, the route returns the guest's access token to every script on your origin. `/auth/anonymous-session/logout` doesn't end a guest: `/auth/logout` does. `createAnonymousSession()` refuses to replace a live guest, with an `AnonymousSessionError` (code `poppy_guest_active`, status `409`), even when the guest's access token has expired.
+**A guest is shown as an anonymous session.** Server-side `getAnonymousSession()` returns the guest without `anonymousSession` enabled. The browser-side `/auth/anonymous-session` route and the `useAnonymousSession()` hook need `anonymousSession` enabled; once it is, the route returns the guest's access token to every script on your origin. `/auth/anonymous-session/logout` doesn't end a guest: `/auth/logout` does. `createAnonymousSession()` refuses to replace a live guest, with an `AnonymousSessionError` (code `poppy_guest_active`), even when the guest's access token has expired.
 
-When the customer approves the agent and it joins again, the SDK replaces the guest with the customer's session and deletes the guest cookie, even if `clearAnonymousSessionOnLogin` is `false`.
+When the customer approves the agent and it joins again, the SDK replaces the guest with the customer's session and deletes the guest cookie.
 
 **A guest join replaces any session it finds in the browser.** Auth0 refuses a guest join in a browser signed in to an account: it shows a `session_conflict` error page on its own domain, so the join never reaches your site. A guest join over an earlier guest replaces it. If a guest join still finds a session in your app, for example because your app's session outlived the Auth0 session, the SDK ends that session, a person's or a signed-in agent's, so the agent never acts with an account it wasn't approved for. It revokes the session's refresh token first, as logout does, and ends the session even if the revocation fails. Logins that complete at the same time can still leave both; `getContext()` then reports the agent. The Poppy spec says a join SHOULD keep the browser's own login; the SDK ends it for that reason.
 
@@ -254,30 +261,9 @@ When the customer approves the agent and it joins again, the SDK replaces the gu
 
 **A signed-in agent's session is its own.** An agent's popup login, and any popup login over a signed-in agent's session, replaces the session rather than merging into it, as a redirect login does. A signed-in agent that logs in again in the same Poppy Session, for example with a silent login, keeps its first deadline.
 
-**A guest join replaces an anonymous session.** The guest is stored in the anonymous session cookie, so it replaces any anonymous session already in that browser. An agent's browser shouldn't have one: the agent joins only a browser it controls.
+**A guest join replaces an anonymous session.** After an agent login, a guest's too, the SDK clears the regular anonymous session, so a guest never sits next to one. `anonymousSession.clearAnonymousSessionOnLogin` is `true` by default. Only when you set it to `false` do a guest and an anonymous session coexist, and `getAnonymousSession()` then returns the guest first. An agent's browser shouldn't have an anonymous session: the agent joins only a browser it controls.
 
-**`beforeSessionSaved` and claims.** Without the hook, the SDK keeps the default ID token claims for a signed-in agent, plus `sub_profile` and `client_profile` if the token carries them (Auth0's signed-in joins send neither today). Setting the hook turns that filtering off for every login, and your hook receives every claim. To keep the same claims:
-
-```ts
-import { filterDefaultIdTokenClaims } from "@auth0/nextjs-auth0/server";
-
-export const auth0 = new Auth0Client({
-  poppy: { config: poppyConfig },
-  async beforeSessionSaved(session) {
-    const { sub_profile, client_profile } = session.user;
-    return {
-      ...session,
-      user: {
-        ...filterDefaultIdTokenClaims(session.user),
-        ...(sub_profile !== undefined && { sub_profile }),
-        ...(client_profile !== undefined && { client_profile })
-      }
-    };
-  }
-});
-```
-
-The agent state is kept outside `session.user`, so the hook can't remove it either way.
+**Hooks and claims.** `onCallback` and `beforeSessionSaved` run for people only. Both receive a user session, and a hook written for people could treat the agent as a customer. For a signed-in agent the session holds the claims of the ID token as Auth0 sent them, `act` included, because the SDK reads the agent from there: no hook or `updateSession` call runs on it that could remove them. The browser goes to the login's `returnTo`, as the default `onCallback` sends it.
 
 ## Logging out
 
@@ -344,7 +330,7 @@ To run a real agent join, you need a tenant with Poppy enabled, an agent registe
 | --- | --- |
 | `/.well-known/*` returns 404 | The `poppy` option isn't set, or the middleware matcher excludes `/.well-known/*` |
 | A startup warning about `basePath`, or agents can't find the files | Agents fetch `/.well-known/*` at the host root, which an app with a `basePath` never receives. Serve the files at the root another way, such as a rewrite or a proxy |
-| 500 at startup with `Invalid poppy.config: …` or `Invalid poppy option: …` | `poppy.config` (your `poppy.json`) or another `poppy` option is invalid. The message names the fix |
+| 500 at startup with `Invalid poppy configuration: …` or `Invalid poppy option: …` | `poppy.config` (your `poppy.json`) or another `poppy` option is invalid. The message names the fix |
 | Agents ignore the site | `issuer` doesn't match Auth0's character for character, or the site isn't on a public HTTPS host |
 | `/auth/login` fails with "An error occurred while trying to initiate the login request." | The server can't reach your tenant. Check the server log for the underlying error |
 | Log in, or a protected page, ends on "An agent guest is driving this browser…" | A guest is in the browser, and only a signed-in agent join can replace it. Log out (`/auth/logout`) to end the guest, then log in. On Auth0 the guest's own login comes back as the same guest, which the SDK stops instead of looping |
@@ -354,4 +340,4 @@ To run a real agent join, you need a tenant with Poppy enabled, an agent registe
 | `/auth/login` answers `400` with "Invalid iss query param" | The join's `iss` isn't your `auth.issuer` or your tenant's issuer. Check `auth.issuer` in `poppy.json` |
 | `poppy.getContext()` throws `poppy_not_enabled` | The `poppy` option isn't set, or `routes.poppyContext` is set to a path other than `NEXT_PUBLIC_POPPY_CONTEXT_ROUTE` |
 | A signed-in agent's join fails at the callback | Auth0 needed to show a prompt, such as MFA, which an agent can't complete. Skip the prompt for these logins, for example in an Action |
-| A guest isn't kept in the browser | The guest cookie is `Secure` by default, so serve the site over HTTPS |
+| A guest isn't kept in the browser | The guest cookie is `Secure` (named `__Host-a0_poppy.<n>`) when your `appBaseUrl` is `https`, and a browser drops a `Secure` cookie on a plain `http` page. Serve the site over HTTPS, or set `appBaseUrl` to the `http` URL while developing |

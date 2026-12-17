@@ -23,7 +23,7 @@ for the provided encrypted mfa_token.</p>
 </div>
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-example">
-<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">verify</span><span class="hl-1">({ </span><span class="hl-6">mfaToken</span><span class="hl-1">, </span><span class="hl-6">otp:</span><span class="hl-1"> </span><span class="hl-6">code</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">?.</span><span class="hl-6">code</span><span class="hl-1"> === </span><span class="hl-2">&quot;mfa_token_expired&quot;</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-8">// Restart MFA flow - context was lost</span><br/><span class="hl-1">    </span><span class="hl-0">redirect</span><span class="hl-1">(</span><span class="hl-2">&quot;/auth/login?prompt=mfa&quot;</span><span class="hl-1">);</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">}</span>
+<h4 class="tsd-anchor-link" id="example">Example<a href="#example" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><pre><code class="typescript"><span class="hl-5">try</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-5">await</span><span class="hl-1"> </span><span class="hl-6">mfa</span><span class="hl-1">.</span><span class="hl-0">verify</span><span class="hl-1">({ </span><span class="hl-6">mfaToken</span><span class="hl-1">, </span><span class="hl-6">otp:</span><span class="hl-1"> </span><span class="hl-6">code</span><span class="hl-1"> });</span><br/><span class="hl-1">} </span><span class="hl-5">catch</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">) {</span><br/><span class="hl-1">  </span><span class="hl-5">if</span><span class="hl-1"> (</span><span class="hl-6">error</span><span class="hl-1">?.</span><span class="hl-6">code</span><span class="hl-1"> === </span><span class="hl-2">&quot;mfa_token_expired&quot;</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-9">// Restart MFA flow - context was lost</span><br/><span class="hl-1">    </span><span class="hl-0">redirect</span><span class="hl-1">(</span><span class="hl-2">&quot;/auth/login?prompt=mfa&quot;</span><span class="hl-1">);</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
 
 </div></div></section>
@@ -34,7 +34,7 @@ for the provided encrypted mfa_token.</p>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">MfaTokenExpiredError</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L389">src/errors/mfa-errors.ts:389</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L389">src/errors/mfa-errors.ts:389</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -60,7 +60,7 @@ for the provided encrypted mfa_token.</p>
 <h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">MfaTokenExpiredError</a></h4><aside class="tsd-sources">
 <p>Overrides <a href="errors.SdkError.html">SdkError</a>.<a href="errors.SdkError.html#constructor">constructor</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L392">src/errors/mfa-errors.ts:392</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L392">src/errors/mfa-errors.ts:392</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-1">Properties<a href="#properties-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -69,7 +69,7 @@ for the provided encrypted mfa_token.</p>
 <div class="tsd-signature"><span class="tsd-kind-property">code</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol"> = &quot;mfa_token_expired&quot;</span></div><aside class="tsd-sources">
 <p>Overrides <a href="errors.SdkError.html">SdkError</a>.<a href="errors.SdkError.html#code">code</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/9248cb62153650caa58ea9747841fc71fedb003e/src/errors/mfa-errors.ts#L390">src/errors/mfa-errors.ts:390</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/auth0/nextjs-auth0/blob/82065f25ad500d41276dfeb4aff99d27d957e1e1/src/errors/mfa-errors.ts#L390">src/errors/mfa-errors.ts:390</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

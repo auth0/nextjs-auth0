@@ -1,7 +1,10 @@
 import type { NextRequest } from "next/server.js";
 
-import type { PoppyContext } from "../../types/poppy.js";
-import type { PagesRouterRequest } from "../client.js";
+import type { PoppyContext } from "../../types/index.js";
+import { readContext } from "../engine/adapters/context.js";
+import type { EngineSetup } from "../engine/create-engine.js";
+import type { PagesRouterRequest } from "../types/index.js";
+import { getPoppyContext } from "./poppy-operations.js";
 
 /**
  * Server-side Poppy (Personal Agent Protocol) API, available as
@@ -19,12 +22,12 @@ import type { PagesRouterRequest } from "../client.js";
  * @category Session
  */
 export class ServerPoppyClient {
-  /** @internal */
-  constructor(
-    private readonly resolveContext: (
-      req?: Request | PagesRouterRequest | NextRequest
-    ) => Promise<PoppyContext>
-  ) {}
+  #setup: EngineSetup;
+
+  /** @internal Reached through `Auth0Client.poppy`. */
+  constructor(setup: EngineSetup) {
+    this.#setup = setup;
+  }
 
   /**
    * getContext says who is driving the current request: a person, or a
@@ -49,6 +52,7 @@ export class ServerPoppyClient {
   async getContext(
     req?: Request | PagesRouterRequest | NextRequest
   ): Promise<PoppyContext> {
-    return this.resolveContext(req);
+    const { ctx } = await readContext(req);
+    return getPoppyContext(this.#setup, ctx);
   }
 }

@@ -229,7 +229,7 @@ AUTH0_BEARER_SCOPE='openid profile email offline_access'
 
 This example demonstrates DPoP integration with the [Auth0 Next.js SDK](https://github.com/auth0/nextjs-auth0). DPoP is a security extension that provides cryptographic proof that the client making a request is in possession of a private key. This helps prevent token theft and replay attacks.
 
-> **📚 Complete Documentation**: For comprehensive DPoP documentation, configuration options, and advanced usage patterns, see the [DPoP Examples](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#dpop-demonstrating-proof-of-possession) in the main SDK documentation.
+> **📚 Complete Documentation**: For comprehensive DPoP documentation, configuration options, and advanced usage patterns, see the [DPoP Examples](https://github.com/auth0/nextjs-auth0/blob/main/guides/dpop.md) in the main SDK documentation.
 
 ## ⚠️ Important: Token Audience Validation with Multiple APIs
 
@@ -454,7 +454,7 @@ This example demonstrates **server-side only** DPoP implementation:
 - **Automatic Fallback**: Gracefully falls back to Bearer authentication when DPoP is disabled
 - **Real-World Patterns**: Shows production-ready error handling and retry logic
 
-For more advanced usage patterns, production considerations, and troubleshooting, see the [SDK DPoP Documentation](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#dpop-demonstrating-proof-of-possession).
+For more advanced usage patterns, production considerations, and troubleshooting, see the [SDK DPoP Documentation](https://github.com/auth0/nextjs-auth0/blob/main/guides/dpop.md).
 
 ## Run the sample
 

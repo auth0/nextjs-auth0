@@ -119,7 +119,7 @@ export type AccessTokenResponse = {
   expires_at?: number;
   /** Time-to-live in seconds from the time of issuance. */
   expires_in?: number;
-  /** Token type, typically `"Bearer"`. */
+  /** Token type in lowercase, typically `"bearer"` or `"dpop"`. */
   token_type?: string;
 };
 
