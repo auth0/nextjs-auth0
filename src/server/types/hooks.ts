@@ -17,6 +17,8 @@ import type { RESPONSE_TYPES, SessionData } from "../../types/index.js";
  * merge the new claims into the existing user. Use `previousSession.user` to
  * compare with, or to carry over values the new session should keep.
  *
+ * Custom top-level fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`.
+ *
  * @category Configuration
  */
 export type BeforeSessionSavedHook = (

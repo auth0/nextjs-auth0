@@ -386,6 +386,47 @@ describe("GET /auth/login", () => {
     });
   });
 
+  describe("a blank organization", () => {
+    it("is left out of the redirect, with no organization configured", async () => {
+      const res = await new Browser(createClient()).get(
+        "/auth/login?organization="
+      );
+
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.has("organization")).toBe(false);
+    });
+
+    it.each(["", " "])(
+      "gives the configured organization for %j in the query",
+      async (blank) => {
+        const client = createClient({
+          authorizationParameters: { organization: "org_cfg" }
+        });
+
+        const res = await new Browser(client).get(
+          `/auth/login?organization=${encodeURIComponent(blank)}`
+        );
+
+        expect(res.status).toBe(307);
+        expect(locationOf(res).searchParams.get("organization")).toBe(
+          "org_cfg"
+        );
+      }
+    );
+
+    it("is left out when startInteractiveLogin is called with it", async () => {
+      const browser = new Browser(createClient());
+
+      const res = await browser.client.startInteractiveLogin(
+        { authorizationParameters: { organization: "" } },
+        browser.request("/auth/login")
+      );
+
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.has("organization")).toBe(false);
+    });
+  });
+
   describe("max_age", () => {
     it("forwards a valid value, including 0", async () => {
       const browser = new Browser(createClient());
@@ -591,12 +632,17 @@ describe("GET /auth/login", () => {
 
     it("answers 500 when the tenant has no PAR endpoint", async () => {
       const client = createClient({ pushedAuthorizationRequests: true });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
       const res = await new Browser(client).get("/auth/login");
 
       expect(res.status).toBe(500);
       expect(await res.text()).toBe(
         "An error occurred while trying to initiate the login request."
+      );
+      expect(error).toHaveBeenCalledWith(
+        "[nextjs-auth0] Failed to start the login:",
+        expect.anything()
       );
     });
 
@@ -610,10 +656,15 @@ describe("GET /auth/login", () => {
         )
       );
       const client = createClient({ pushedAuthorizationRequests: true });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
       const res = await new Browser(client).get("/auth/login");
 
       expect(res.status).toBe(500);
+      expect(error).toHaveBeenCalledWith(
+        "[nextjs-auth0] Failed to start the login:",
+        expect.anything()
+      );
     });
   });
 
@@ -626,11 +677,17 @@ describe("GET /auth/login", () => {
         )
       );
 
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
       const res = await new Browser(createClient()).get("/auth/login");
 
       expect(res.status).toBe(500);
       expect(await res.text()).toBe(
         "An error occurred while trying to initiate the login request."
+      );
+      expect(error).toHaveBeenCalledWith(
+        "[nextjs-auth0] Failed to start the login:",
+        expect.anything()
       );
     });
 

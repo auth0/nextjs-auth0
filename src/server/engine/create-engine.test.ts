@@ -196,6 +196,14 @@ describe("createEngine", () => {
       expect(lastEngineOptions().httpTimeout).toBe(DEFAULT_HTTP_TIMEOUT_MS);
     });
 
+    // The default is a documented number (README, changelog), so the test does not read it back
+    // from the constant: changing it must fail here.
+    it("defaults httpTimeout to 30 seconds", () => {
+      createEngine(valid);
+
+      expect(lastEngineOptions().httpTimeout).toBe(30_000);
+    });
+
     it("passes the discovery cache and enterprise connect options", () => {
       const discoveryCache = { ttl: 1 } as never;
       const enterpriseConnect = { enabled: true } as never;

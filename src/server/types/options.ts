@@ -136,7 +136,7 @@ export interface Auth0ClientOptions {
 
   // hooks
   /**
-   * A method to manipulate the session before persisting it.
+   * A method to manipulate the session before persisting it. Custom top-level fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`.
    *
    * See [beforeSessionSaved](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#beforesessionsaved) for additional details
    */

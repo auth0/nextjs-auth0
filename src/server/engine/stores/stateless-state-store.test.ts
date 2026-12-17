@@ -657,6 +657,19 @@ describe("NextStatelessStateStore", () => {
       ).rejects.toBeInstanceOf(InvalidConfigurationError);
     });
 
+    it("throws InvalidConfigurationError when it reads a cookie encrypted with the blank secret", async () => {
+      // A store with no check writes it, as the engine alone would: the engine derives a key from
+      // an empty or blank secret without complaint.
+      const writer = createStore({ ...blank, requireSecret: () => {} }).store;
+      const { ctx, res } = createCookieContext();
+      await writer.set(SESSION, createStateData(), false, ctx);
+      const { store } = createStore(blank);
+
+      await expect(
+        store.get(SESSION, createCookieContext(writtenCookies(res)).ctx)
+      ).rejects.toBeInstanceOf(InvalidConfigurationError);
+    });
+
     it("still round-trips with a valid secret", async () => {
       const { store } = createStore();
       const { ctx, res } = createCookieContext();

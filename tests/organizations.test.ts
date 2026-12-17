@@ -74,15 +74,16 @@ describe("Organizations", () => {
       expect(locationOf(res).searchParams.has("organization")).toBe(false);
     });
 
-    // Differs from main: LG-4 `main` sent `organization=` (blank); the engine refuses a blank
-    // organization before it redirects, and the middleware answers 500.
-    it("refuses a blank organization", async () => {
+    // Differs from main: `main` sent `organization=` (blank); a blank organization is left out.
+    it("leaves a blank organization out of the redirect", async () => {
       const res = await new Browser(createClient()).get(
         "/auth/login?organization="
       );
 
-      expect(res.status).toBe(500);
-      expect(res.headers.get("location")).toBeNull();
+      expect(res.status).toBe(307);
+      expect(
+        new URL(res.headers.get("location")!).searchParams.has("organization")
+      ).toBe(false);
     });
   });
 

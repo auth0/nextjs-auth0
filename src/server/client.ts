@@ -696,6 +696,8 @@ export class Auth0Client {
    *
    * This method can be used in middleware and `getServerSideProps`, API routes, and middleware in the **Pages Router**.
    *
+   * Custom top-level fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`.
+   *
    * @category Session
    */
   async updateSession(
@@ -708,6 +710,8 @@ export class Auth0Client {
    * updateSession updates the session of the currently authenticated user. If the user does not have a session, an error is thrown.
    *
    * This method can be used in Server Actions and Route Handlers in the **App Router**.
+   *
+   * Custom top-level fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`.
    */
   async updateSession(session: SessionData): Promise<void>;
 

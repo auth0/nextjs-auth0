@@ -6,6 +6,7 @@ import {
   nextHeadersMock,
   tokenBody
 } from "../test/access-token-helpers.js";
+import { withBrowser } from "../test/connected-accounts-helpers.js";
 import {
   Browser,
   createClient,
@@ -117,6 +118,34 @@ describe("reads of a stateful session store", () => {
     await auth0.getSession(browser.request("/"));
 
     expect(counts.get).toBe(1);
+  });
+
+  it("reads the session once to serve a connection token from it", async () => {
+    const { auth0, browser, counts, reset } = await signedIn();
+    const connectionToken = () =>
+      withBrowser(browser, (req, res) =>
+        auth0.getAccessTokenForConnection(
+          { connection: "google-oauth2" },
+          req,
+          res
+        )
+      );
+    await connectionToken();
+    reset();
+
+    await connectionToken();
+
+    expect(counts.get).toBe(1);
+    expect(counts.set).toBe(0);
+  });
+
+  it("reads the session once to log out, and deletes it", async () => {
+    const { browser, counts } = await signedIn();
+
+    const res = await browser.get("/auth/logout");
+
+    expect(res.status).toBe(307);
+    expect(counts).toEqual({ get: 1, set: 0, update: 0, delete: 1 });
   });
 
   it("reads it once per call for several calls in a row, and sees what the store holds each time", async () => {

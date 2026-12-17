@@ -41,6 +41,11 @@ const MAX_SWEEP = 32;
  * Two families side by side make the `Cookie` header about twice the cookie size, which can
  * exceed proxy limits (`431 Request Header Fields Too Large`).
  *
+ * This is about the names only. The value is in the engine's format, and an earlier version reads
+ * it as no session. So in a rolling deploy or behind a canary, a user can be signed in on a
+ * request that reaches a new instance and signed out on one that reaches an old instance, until
+ * every instance runs the new version. After a rollback, the user is signed out once.
+ *
  * - `getCookies()` lists `name__<i>` as `name.<i>`, and hides cookies really named `name.<i>`
  *   (v3 `appSession.<i>` when the session name is `appSession`), so they are never joined into
  *   the value.

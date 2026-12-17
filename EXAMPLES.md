@@ -2130,11 +2130,15 @@ export const auth0 = new Auth0Client({
 
 Do realize that this has an impact on the size of the cookie being issued, so it's best to limit the claims to only those that are necessary for your application.
 
+Custom top-level session fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`. The same applies to `updateSession()`.
+
 #### Keeping claims from the previous session
 
 When an existing session is updated (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), the hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
 
-Do not assume that `previousSession` means the ID token claims were replaced. A refresh that returns no ID token leaves `session.user` unchanged, and popup updates merge the new claims into the existing user. Compare `session.user` with `previousSession.user` instead of relying on its presence.
+Do not assume that `previousSession` means the ID token claims were replaced. On a refresh and on popup updates, the claims of the new ID token are merged into the existing user: a claim the new ID token carries gets the new value, and a claim it no longer carries stays in `session.user`. On a refresh, the claims that describe the login (`sid`, `auth_time`, `amr`, `acr`, `nonce`, `session_expiry` and `act`) keep the values of the login. A refresh that returns no ID token leaves `session.user` unchanged. Compare `session.user` with `previousSession.user` instead of relying on its presence.
+
+A refresh only happens when the access token expires, so do not rely on it to remove a claim (for example an `is_admin` set by an Action). Revoking the user's refresh token makes the next refresh fail, but the session stays until it expires or the user logs out, and `getSession()` keeps returning the stored claims. To end the session when something changes at Auth0, use [Back-Channel Logout](#back-channel-logout), which needs a session store with `deleteByLogoutToken()`.
 
 Use it to carry over claims that the new ID token does not include. (`urn:auth0:my_org_current_user_permissions` is already kept by the SDK, see [Reading Organization Permissions](guides/proxy-handler.md#reading-organization-permissions).)
 

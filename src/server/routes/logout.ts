@@ -31,7 +31,9 @@ export async function handleLogout(
   const scratch = NextResponse.next();
   const ctx = middlewareContext(req, scratch);
 
-  const { state, error } = await readSession(setup, ctx);
+  // The engine reads the session again to log it out, so the session read here goes to it
+  // instead of a second read of the app's store (see `CookieContext.prefetched`).
+  const { state, error } = await readSession(setup, ctx, { handOff: true });
   const domainMismatch = !!error;
 
   const { searchParams } = req.nextUrl;
@@ -98,6 +100,8 @@ export async function handleLogout(
     setup.transactionStore.deleteAll(ctx);
     transferCookies(scratch, res);
     return res;
+  } finally {
+    ctx.prefetched = undefined;
   }
 
   if (config.logoutStrategy === "auto" && logoutUrl.pathname === "/v2/logout") {

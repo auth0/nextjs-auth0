@@ -64,7 +64,8 @@ export async function startLogin(
   // out a `null` or `undefined`, so a call can remove a configured value such as `audience`. Not
   // `scope` or `organization`: for those the engine uses the configured value when the call's is
   // `null`, and it refuses a blank organization. What it cannot do is ours: ignore the parameters
-  // it does not honor, resolve a scope map for the audience of this login, and check `max_age`.
+  // it does not honor, resolve a scope map for the audience of this login, leave out a blank
+  // organization, and check `max_age`.
   const { audience, scope, max_age } = {
     ...config.authorizationParameters,
     ...options.authorizationParameters
@@ -75,6 +76,14 @@ export async function startLogin(
   };
   if (typeof scope === "object" && scope !== null) {
     authorizationParams.scope = getScopeForAudience(scope, audience);
+  }
+  // A blank organization is no organization: the engine refuses it. The configured one, if any,
+  // is used.
+  if (
+    typeof authorizationParams.organization === "string" &&
+    !authorizationParams.organization.trim()
+  ) {
+    delete authorizationParams.organization;
   }
 
   if (
@@ -115,6 +124,8 @@ export async function startLogin(
     if (e instanceof SdkError) {
       throw e;
     }
+    // The response keeps the cause away from the browser; the server log has it.
+    console.error("[nextjs-auth0] Failed to start the login:", e);
     return new NextResponse(
       "An error occurred while trying to initiate the login request.",
       { status: 500 }

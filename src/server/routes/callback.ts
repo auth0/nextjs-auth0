@@ -378,8 +378,9 @@ async function handleConnectCallback(
  *   audience; the login token, `internal` (so `createdAt` and the session ceiling) and the other
  *   fields are kept; the new ID token (and a new refresh token, when there is one) replaces the
  *   old one, and its claims are added to `user`.
- * - without a session (it ended while the window was open): the session the engine built, as for
- *   a normal login.
+ * - without a session (it ended while the window was open), or when the login is not the stored
+ *   session's (another user, issuer or organization, or the stored user is a signed-in agent): the
+ *   session the engine built, as for a normal login.
  * - a session stored for another domain (resolver mode): nothing is saved.
  * - an answer without an ID token: the exchange fails.
  * `beforeSessionSaved` runs on the merged session (with the session read before the exchange as
@@ -451,16 +452,22 @@ async function handlePopupCallback(
             );
           }
           try {
-            const merged = existing
-              ? mergePopupState(existing, stateData, idTokenClaims)
+            // Another owner gets the session the engine built from this login alone.
+            const continued =
+              existing &&
+              isSameOwner(existing, idTokenClaims, !!config.options.poppy)
+                ? existing
+                : undefined;
+            const merged = continued
+              ? mergePopupState(continued, stateData, idTokenClaims)
               : stateData;
             const final = await finalizeSession(
               config,
               setup.sessionMapper.toSessionData(merged),
               stateData.idToken,
-              // A copy: the merged session shares objects with `existing`.
-              existing &&
-                setup.sessionMapper.toSessionData(structuredClone(existing))
+              // A copy: the merged session shares objects with `continued`.
+              continued &&
+                setup.sessionMapper.toSessionData(structuredClone(continued))
             );
             await onCallback(null, callbackCtx(anonymousSessionLinked), final);
             saved = final;
@@ -546,6 +553,44 @@ async function handlePopupCallback(
   transferCookies(scratch, res);
   addCacheControlHeadersForSession(res);
   return res;
+}
+
+/**
+ * Whether the login belongs to the stored session. It does not when the user (`sub`) or the
+ * organization differs (`isSameUserAndOrg`, as for the My Org permissions claim: a value missing
+ * on either side is not a difference), when the issuer differs, or, with the `poppy` option, when
+ * the stored user is a signed-in agent: a person's login must not inherit the agent. The session
+ * is then not merged into: the engine has built a new one from this login.
+ */
+function isSameOwner(
+  existing: StateData,
+  idTokenClaims: Record<string, unknown>,
+  poppy: boolean
+): boolean {
+  const user = existing.user as Record<string, unknown> | undefined;
+  const otherIssuer =
+    idTokenClaims.iss !== undefined &&
+    user?.iss !== undefined &&
+    idTokenClaims.iss !== user.iss;
+  return (
+    isSameUserAndOrg(user, idTokenClaims) &&
+    !otherIssuer &&
+    !(poppy && holdsAgentAct(user))
+  );
+}
+
+/**
+ * Whether the user is a signed-in agent, by the engine's rule: its `act` is an object with a
+ * `poppy_sid`. Any other `act` (a token exchange actor, for example) is a person's.
+ */
+function holdsAgentAct(user: Record<string, unknown> | undefined): boolean {
+  const act = user?.act;
+  return (
+    typeof act === "object" &&
+    act !== null &&
+    !Array.isArray(act) &&
+    Object.prototype.hasOwnProperty.call(act, "poppy_sid")
+  );
 }
 
 /**

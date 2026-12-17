@@ -2339,7 +2339,7 @@ describe("GET /auth/callback", () => {
       });
     });
 
-    it("keeps the session when another organization comes back, and merges the claims", async () => {
+    it("saves a new session when another organization comes back", async () => {
       numberedTokens();
       tenant.idTokenClaims = { org_id: "org_a" };
       const browser = new Browser(createClient());
@@ -2350,8 +2350,8 @@ describe("GET /auth/callback", () => {
 
       const session = (await sessionOf(browser))!;
       expect(session.user.org_id).toBe("org_b");
-      expect(session.tokenSet.accessToken).toBe("access-token-1");
-      expect(session.accessTokens).toHaveLength(1);
+      expect(session.tokenSet.accessToken).toBe("access-token-2");
+      expect(session.accessTokens).toBeUndefined();
     });
 
     it("replaces the ID token with the one of the popup login", async () => {
@@ -2367,20 +2367,23 @@ describe("GET /auth/callback", () => {
       expect(claimsOf(session.tokenSet.idToken!).custom_claim).toBe("second");
     });
 
-    it("merges a login of another user into the session that exists, as for the same user", async () => {
+    it("saves a new session for a login of another user, and runs beforeSessionSaved without a previousSession", async () => {
       numberedTokens();
-      const browser = new Browser(createClient());
+      const spy = vi.fn(async (...args: unknown[]) => args[0] as SessionData);
+      const browser = new Browser(
+        createClient({ beforeSessionSaved: spy as never })
+      );
       await login(browser);
+      spy.mockClear();
       tenant.idTokenClaims = { sub: "auth0|user_2" };
 
       await popupLogin(browser, { audience: "https://api.example.com" });
 
       const session = (await sessionOf(browser))!;
-      expect(session.tokenSet.accessToken).toBe("access-token-1");
-      expect(session.accessTokens).toEqual([
-        expect.objectContaining({ accessToken: "access-token-2" })
-      ]);
       expect(session.user.sub).toBe("auth0|user_2");
+      expect(session.tokenSet.accessToken).toBe("access-token-2");
+      expect(session.accessTokens).toBeUndefined();
+      expect(spy.mock.calls[0][2]).toBeUndefined();
     });
 
     it("deletes the transaction and writes the session cookie on the page", async () => {

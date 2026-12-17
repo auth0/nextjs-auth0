@@ -453,6 +453,65 @@ describe("Poppy: agent guest", () => {
 });
 
 describe("Poppy: signed-in agent", () => {
+  it("does not merge a person's popup login into a signed-in agent's session", async () => {
+    let n = 0;
+    const base = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) => {
+      n += 1;
+      return {
+        ...((await base(call)) as Record<string, unknown>),
+        access_token: `access-token-${n}`
+      };
+    };
+    const { auth0, browser } = newBrowser();
+    await loginAs(browser, signedInClaims());
+    const agentToken = (await sessionOf(browser))!.tokenSet.accessToken;
+
+    // The same customer approves in a popup: the claims carry no `act`.
+    tenant.idTokenClaims = { sub: "auth0|customer" };
+    await login(browser, { query: { challengeMode: "popup" } });
+
+    const session = (await sessionOf(browser))!;
+    expect(session.user).not.toHaveProperty("act");
+    expect(session.internal).not.toHaveProperty("poppy");
+    expect(session.accessTokens).toBeUndefined();
+    expect(session.tokenSet.accessToken).not.toBe(agentToken);
+    expect(await contextOf(auth0, browser)).toEqual({ kind: "human" });
+  });
+
+  it("merges a person's popup login into a session whose act is not a Poppy agent's", async () => {
+    let n = 0;
+    const base = tenant.tokenResponse;
+    tenant.tokenResponse = async (call) => {
+      n += 1;
+      return {
+        ...((await base(call)) as Record<string, unknown>),
+        access_token: `access-token-${n}`
+      };
+    };
+    const beforeSessionSaved = vi.fn(async (...args: unknown[]) => args[0]);
+    const { browser } = newBrowser({
+      beforeSessionSaved: beforeSessionSaved as never
+    });
+    // A token exchange actor, with no `poppy_sid`: not an agent, as for the engine.
+    const act = { sub: "https://exchange.example/actor" };
+    await loginAs(browser, { sub: "auth0|customer", act });
+    expect((await sessionOf(browser))!.user.act).toEqual(act);
+    beforeSessionSaved.mockClear();
+
+    tenant.idTokenClaims = { sub: "auth0|customer" };
+    await login(browser, {
+      query: { challengeMode: "popup", audience: "https://api.example.com" }
+    });
+
+    const session = (await sessionOf(browser))!;
+    expect(session.tokenSet.accessToken).toBe("access-token-1");
+    expect(session.accessTokens).toEqual([
+      expect.objectContaining({ accessToken: "access-token-2" })
+    ]);
+    expect(beforeSessionSaved.mock.calls[0][2]).toBeDefined();
+  });
+
   it("saves the customer's session and reports a signed-in agent with its scopes", async () => {
     const { auth0, browser } = newBrowser();
 

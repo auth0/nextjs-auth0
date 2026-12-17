@@ -50,6 +50,8 @@ export interface AccessTokenSet {
  * Data stored in the session: the user profile, the token set and any
  * per-audience access tokens.
  *
+ * The index signature allows custom top-level fields. Custom top-level fields named `domain`, `idToken`, `refreshToken`, `tokenSets` or `sessionExpiresAt` are not saved, because the SDK uses those names for its own session fields. Use another name, or keep the data in `session.user`.
+ *
  * @category Session
  */
 export interface SessionData {

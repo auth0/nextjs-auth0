@@ -36,41 +36,48 @@ export async function getAccessTokenForConnection(
   res: PagesRouterResponse | NextResponse | undefined
 ): Promise<{ token: string; expiresAt: number; scope?: string }> {
   return withCallContext(req, res, async (ctx) => {
+    // The engine reads the session again right away, so the session read here goes to it instead
+    // of a second read of the app's store (see `CookieContext.prefetched`).
     const { state, error } = await readSession(setup, ctx, {
-      skipCeilingCheck: true
+      skipCeilingCheck: true,
+      handOff: true
     });
-    if (error) {
-      throw error;
-    }
-    if (!state) {
-      throw new AccessTokenForConnectionError(
-        AccessTokenForConnectionErrorCode.MISSING_SESSION,
-        MISSING_SESSION_MESSAGE
+    try {
+      if (error) {
+        throw error;
+      }
+      if (!state) {
+        throw new AccessTokenForConnectionError(
+          AccessTokenForConnectionErrorCode.MISSING_SESSION,
+          MISSING_SESSION_MESSAGE
+        );
+      }
+
+      const requestOptions = await getDpopRequestOptions(setup.config);
+      const tokenSet = await setup.errors.callEngine(
+        "connectionToken",
+        async () =>
+          (await setup.getEngine()).getAccessTokenForConnection(
+            {
+              connection: options.connection,
+              loginHint: options.login_hint || undefined,
+              ...(options.subject_token_type ===
+                SUBJECT_TOKEN_TYPES.SUBJECT_TYPE_ACCESS_TOKEN && {
+                subjectTokenType: SUBJECT_TOKEN_TYPES.SUBJECT_TYPE_ACCESS_TOKEN
+              })
+            },
+            ctx,
+            requestOptions
+          )
       );
+
+      return {
+        token: tokenSet.accessToken,
+        scope: tokenSet.scope,
+        expiresAt: tokenSet.expiresAt
+      };
+    } finally {
+      ctx.prefetched = undefined;
     }
-
-    const requestOptions = await getDpopRequestOptions(setup.config);
-    const tokenSet = await setup.errors.callEngine(
-      "connectionToken",
-      async () =>
-        (await setup.getEngine()).getAccessTokenForConnection(
-          {
-            connection: options.connection,
-            loginHint: options.login_hint || undefined,
-            ...(options.subject_token_type ===
-              SUBJECT_TOKEN_TYPES.SUBJECT_TYPE_ACCESS_TOKEN && {
-              subjectTokenType: SUBJECT_TOKEN_TYPES.SUBJECT_TYPE_ACCESS_TOKEN
-            })
-          },
-          ctx,
-          requestOptions
-        )
-    );
-
-    return {
-      token: tokenSet.accessToken,
-      scope: tokenSet.scope,
-      expiresAt: tokenSet.expiresAt
-    };
   });
 }
