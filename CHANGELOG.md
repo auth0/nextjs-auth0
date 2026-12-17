@@ -1,5 +1,11 @@
 # Change Log
 
+## [v4.37.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.37.0-beta.0) (2026-12-17)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.36.0-beta.0...v4.37.0-beta.0)
+
+**Added**
+- feat: rebuild the server on @auth0/auth0-server-js [\#3025](https://github.com/auth0/nextjs-auth0/pull/3025) ([Piyush-85](https://github.com/Piyush-85))
+
 ## [v4.36.0-beta.0](https://github.com/auth0/nextjs-auth0/tree/v4.36.0-beta.0) (2026-12-16)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.35.0...v4.36.0-beta.0)
 
