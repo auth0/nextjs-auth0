@@ -277,7 +277,7 @@ export interface SessionTransferTokenResult {
   issuedTokenType: TOKEN_TYPES.SESSION_TRANSFER_TOKEN | string;
   /** Token lifetime in seconds as reported by the server. Undefined when the server omits it. */
   expiresIn?: number;
-  /** `"N_A"` — informational only. Never branch on this. */
+  /** `"n_a"` (lowercase, as every `token_type` is) — informational only. Never branch on this. */
   tokenType?: string;
 }
 
@@ -297,7 +297,7 @@ export interface CustomTokenExchangeResponse {
    * This field will be undefined in delegation/impersonation flows.
    */
   refreshToken?: string;
-  /** Token type, typically "Bearer" or "DPoP" */
+  /** Token type in lowercase, typically `"bearer"` or `"dpop"`. */
   tokenType: string;
   /** Token lifetime in seconds */
   expiresIn: number;

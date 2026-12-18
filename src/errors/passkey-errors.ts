@@ -115,55 +115,6 @@ export interface PasskeyGetTokenApiErrorResponse extends PasskeyApiErrorResponse
 }
 
 /**
- * Builds the arguments of a passkey error from a 429 response.
- *
- * A 429 is identified by its status, never by its body: the limiter can answer
- * with plain text that has no error code, and the JSON `error` differs between
- * limiters (`too_many_requests`, `access_denied`, ...). So the error is always
- * `too_many_requests`, with Auth0's `error_description` when it sent one. When
- * the body is a JSON error it is kept as `cause`.
- *
- * The one exception is `too_many_attempts`, a brute-force block. Waiting does
- * not help, so it keeps its own code.
- *
- * @param source The 429 `Response` (its body is read as text, which may not be
- * JSON), or the JSON body when the caller already parsed it.
- *
- * Internal: not re-exported from the package entry points.
- */
-export async function readPasskeyRateLimitError(source: unknown): Promise<{
-  error: string;
-  error_description: string;
-  cause?: PasskeyApiErrorResponse;
-}> {
-  let body: Record<string, unknown> | undefined;
-  if (source instanceof Response) {
-    try {
-      const parsed = JSON.parse(await source.text());
-      if (parsed && typeof parsed === "object") body = parsed;
-    } catch {
-      // Plain text, an empty body or a body that was already read.
-    }
-  } else if (source && typeof source === "object") {
-    body = source as Record<string, unknown>;
-  }
-
-  const error_description =
-    typeof body?.error_description === "string" && body.error_description
-      ? body.error_description
-      : "Too many requests. Please try again later.";
-  const isErrorBody = typeof body?.error === "string" && body.error !== "";
-  return {
-    error:
-      body?.error === "too_many_attempts"
-        ? "too_many_attempts"
-        : "too_many_requests",
-    error_description,
-    ...(isErrorBody && { cause: body as unknown as PasskeyApiErrorResponse })
-  };
-}
-
-/**
  * Thrown when passkey token exchange (POST /oauth/token with WebAuthn grant) fails.
  *
  * Common causes:

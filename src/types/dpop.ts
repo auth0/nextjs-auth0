@@ -114,8 +114,14 @@ export interface DpopOptions {
   /**
    * Configuration for DPoP nonce error retry behavior.
    *
-   * When a server responds with a DPoP nonce error, the SDK will retry the request
-   * once with the new nonce. This configuration controls the retry timing.
+   * When a server responds with a DPoP nonce error, the SDK retries the request once with
+   * the new nonce. Requests to Auth0 (login, token refresh and the others) retry at once.
+   * This configuration sets the delay only for requests made with `createFetcher` and the
+   * proxy.
+   *
+   * @deprecated The delay applies only to `createFetcher` and the proxy, and will be removed
+   * in a future major version. The `AUTH0_RETRY_DELAY` and `AUTH0_RETRY_JITTER` environment
+   * variables are deprecated with it.
    */
   retry?: RetryConfig;
 }
@@ -142,6 +148,8 @@ export interface DpopOptions {
  *   jitter: false  // No randomness
  * }
  * ```
+ *
+ * @deprecated Used only through `DpopOptions.retry`, which is deprecated.
  */
 export interface RetryConfig {
   /**

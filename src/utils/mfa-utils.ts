@@ -13,7 +13,7 @@ import {
   OAuth2Error,
   SdkError
 } from "../errors/index.js";
-import { decrypt, encrypt } from "../server/cookies.js";
+import { decrypt, encrypt } from "../server/utils/encryption.js";
 import type { MfaContext } from "../types/index.js";
 
 /**
@@ -57,6 +57,7 @@ export function toAuth0ChallengeType(challengeType: string): string {
  * @param mfaRequirements - MFA requirements from Auth0
  * @param secret - Cookie secret for encryption
  * @param ttlSeconds - TTL in seconds for JWE expiration
+ * @param options - `mergeScopes` and `origin` of the call that required MFA, kept only when set
  * @returns Encrypted JWE string containing full MFA context
  */
 export async function encryptMfaToken(
@@ -65,14 +66,17 @@ export async function encryptMfaToken(
   scope: string,
   mfaRequirements: MfaRequirements | undefined,
   secret: string,
-  ttlSeconds: number
+  ttlSeconds: number,
+  { mergeScopes, origin }: Pick<MfaContext, "mergeScopes" | "origin"> = {}
 ): Promise<string> {
   const context: MfaContext = {
     mfaToken,
     audience,
     scope,
     mfaRequirements,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    ...(mergeScopes !== undefined && { mergeScopes }),
+    ...(origin !== undefined && { origin })
   };
   return await encrypt(
     context as any,
@@ -110,60 +114,6 @@ export async function decryptMfaToken(
     // ERR_JWE_DECRYPTION_FAILED or any other error means tampered, malformed, or wrong secret
     throw new MfaTokenInvalidError();
   }
-}
-
-/**
- * Detect if an OAuth error response indicates MFA is required.
- * Works with oauth4webapi's ResponseBodyError which has `error` property directly.
- *
- * @param error - Error object from oauth4webapi
- * @returns True if error indicates mfa_required
- */
-export function isMfaRequiredError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const err = error as Record<string, unknown>;
-  return err.error === "mfa_required" || err.code === "mfa_required";
-}
-
-/**
- * Extract mfa_token and error details from Auth0's mfa_required response.
- * oauth4webapi's ResponseBodyError puts custom fields (mfa_token, mfa_requirements)
- * in the `cause` property, while `error` and `error_description` are directly on the error.
- *
- * @param error - Error object from oauth4webapi containing Auth0 response
- * @returns Object with mfa_token, error_description, and mfa_requirements if present
- */
-export function extractMfaErrorDetails(error: unknown): {
-  mfa_token: string | undefined;
-  error_description: string | undefined;
-  mfa_requirements: MfaRequirements | undefined;
-} {
-  if (!error || typeof error !== "object") {
-    return {
-      mfa_token: undefined,
-      error_description: undefined,
-      mfa_requirements: undefined
-    };
-  }
-  const err = error as Record<string, unknown>;
-
-  // oauth4webapi's ResponseBodyError has:
-  // - error, error_description: directly on the error object
-  // - cause: contains the full response body with mfa_token, mfa_requirements
-  const cause = err.cause as Record<string, unknown> | undefined;
-
-  return {
-    // mfa_token and mfa_requirements are in the cause (response body)
-    mfa_token:
-      (cause?.mfa_token as string | undefined) ??
-      (err.mfa_token as string | undefined),
-    // error_description is directly on the error
-    error_description: err.error_description as string | undefined,
-    // mfa_requirements is in the cause (response body)
-    mfa_requirements:
-      (cause?.mfa_requirements as MfaRequirements | undefined) ??
-      (err.mfa_requirements as MfaRequirements | undefined)
-  };
 }
 
 /**

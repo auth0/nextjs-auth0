@@ -11,10 +11,13 @@ You are a TypeScript SDK engineer maintaining `@auth0/nextjs-auth0`, the Auth0 a
 ```
 src/
 ├── client/        # `.` / `./client` entry: useUser, useAnonymousSession, Auth0Provider, getAccessToken, mfa/passkey/passwordless clients
-├── server/        # `./server` entry: Auth0Client (public API), auth-client.ts (internal route + OAuth handling)
+├── server/        # `./server` entry: Auth0Client (public API); see "How the server is built" below
+│   ├── routes/    # `dispatch.ts` (the route table) and one handler per `/auth/*` route
+│   ├── auth/      # operations behind the Auth0Client methods, `hooks.ts`, withPageAuthRequired, withApiAuthRequired
+│   ├── engine/    # builds the engine client and adapts it to Next.js: create-engine.ts, resolve-config.ts, adapters/, stores/, legacy/
 │   ├── session/   # AbstractSessionStore, stateless (encrypted cookie) + stateful (external store)
-│   ├── helpers/   # withPageAuthRequired, withApiAuthRequired
-│   └── mfa/ passkey/ passwordless/   # server-side clients for those flows
+│   ├── types/     # Auth0ClientOptions (`options.ts`), route, hook and session types
+│   └── mfa/ passkey/ passwordless/ anonymous/ fetcher/ dpop/ utils/   # server-side clients for those flows, createFetcher, DPoP keys, helpers
 ├── errors/        # `./errors` entry: SdkError hierarchy (every error carries a `code`)
 ├── types/         # `./types` entry: type-only exports
 ├── utils/         # internal helpers (dpop, paths, scopes, redirects, fetch)
@@ -22,13 +25,39 @@ src/
 └── test/          # shared test helpers/fixtures (defaults, mocks, utils) — not published
 e2e/               # Playwright specs + e2e/test-app (live tenant)
 examples/          # runnable sample apps, one per feature (with-dpop, with-mfa, ...)
-guides/            # feature guides (mfa, passkeys, my-account, experiment-center)
+guides/            # feature guides linked from EXAMPLES.md and the README, one per optional feature (mfa, passkeys, dpop, mtls, ...)
 skills/            # agent skills shipped in the npm package (hub: skills/SKILL.md)
 docs/              # generated TypeDoc output (tracked)
 dist/              # build output (gitignored)
 ```
 
 Task-specific, version-pinned guidance for apps using the SDK lives in [skills/SKILL.md](skills/SKILL.md) and its sub-skills (e.g. [skills/mfa/SKILL.md](skills/mfa/SKILL.md)); they ship inside the package, so they are also under `node_modules/@auth0/nextjs-auth0/skills/` in a consuming app. For data flows, session modes, error codes, and env vars, see [references/architecture.md](references/architecture.md). Read it only when you need to understand how a flow works.
+
+## How the server is built
+
+The server side runs on an engine: `ServerClient` from `@auth0/auth0-server-js`, which uses `@auth0/auth0-auth-js` for the OAuth requests. The engine does login, callback, logout, token refresh, MFA, passkeys, passwordless and anonymous sessions. This repo adds the Next.js parts around it. The engine packages are imported only under `src/server/` and in `src/utils/webfingerCache.ts`, and are never re-exported.
+
+A request travels like this:
+
+1. `Auth0Client` (`src/server/client.ts`) is the public facade. Its `middleware()` calls `dispatch` in `src/server/routes/dispatch.ts`.
+2. `dispatch` walks the `ROUTES` table (HTTP method, route key from `config.routes`, optional `enabled` check). The first match runs its handler in `src/server/routes/`. A request that matches no route has its session rolled (`routes/roll-session.ts`) and goes on to the app.
+3. Handlers and the public methods call operations in `src/server/auth/`, `mfa/`, `passkey/`, `passwordless/` and `anonymous/`, which call the engine.
+4. `createEngine` (`src/server/engine/create-engine.ts`) builds the engine and returns an `EngineSetup`: the resolved `config` (`resolve-config.ts` merges options, env vars and defaults, and validates them), `getEngine()`, the error mapper, the session mapper, the stores and the fetch. With no domain at construction, the engine is built on first use from `AUTH0_DOMAIN`.
+
+The Next.js adapters, all in `src/server/engine/`:
+
+- `adapters/context.ts` and `call-context.ts`: `CookieContext` gives the engine the request and response cookies for each call form (middleware, Route Handler, Server Action, Pages Router).
+- `adapters/cookie-handler.ts`: applies the cookie `domain` and `transient` settings to session cookies.
+- `adapters/session-mapper.ts`: converts the public `SessionData` to and from the engine's state.
+- `adapters/errors.ts`: turns engine errors into the SDK's error classes and `code` values.
+- `stores/`: the session, transaction and anonymous stores. Each `Next*` class extends or implements an engine class.
+- `src/server/auth/hooks.ts` bridges `beforeSessionSaved` and `onCallback` to the engine.
+
+Cookies: a stateless session is `<name>__0`, `<name>__1`, ... for a large one (`__session__0` by default). A stateful session is one `<name>` cookie that holds the encrypted session ID, with the data in the app's `SessionDataStore`. A transaction is `__txn_<state>`, and the anonymous session is `auth0_anon__0`, ... . Cookies written by earlier SDK versions are still read and are replaced on the next save (`engine/legacy/`); that code can go once they have expired.
+
+To add a route: add the key and default path to `src/server/types/routes.ts` and `resolve-config.ts` (read `process.env.NEXT_PUBLIC_<NAME>_ROUTE` by its literal name, because Next.js only replaces it in that form), write the handler in `src/server/routes/`, add it to `ROUTES` in `dispatch.ts` (order matters), and add the client default if the browser calls it. To add an option: type and JSDoc in `src/server/types/options.ts`, then env var, default and validation in `resolve-config.ts`, `create-engine.ts` if the engine needs it, and a row in the README options table.
+
+To work against a local checkout of the engine packages, link them with a pnpm `overrides` entry in `pnpm-workspace.yaml`. Do not commit it.
 
 ---
 
@@ -43,7 +72,7 @@ Task-specific, version-pinned guidance for apps using the SDK lives in [skills/S
 - Throw an `SdkError` subclass with a stable `code`, and export new errors from `src/errors/index.ts`.
 - Export new public symbols from the matching entry point (`src/client/index.ts`, `src/server/index.ts`, `src/errors/index.ts`, `src/types/index.ts`).
 - Update `README.md` and `EXAMPLES.md` in the same PR when changing the public API, configuration options, or supported integration patterns; also update affected `examples/` apps. See [references/docs-update.md](references/docs-update.md).
-- When adding a new outbound request to Auth0, build its options with `this.httpOptions()` in `src/server/auth-client.ts` so it carries the `Auth0-Client` / `User-Agent` headers and honors the `enableTelemetry` opt-out — don't hand-roll a separate client.
+- When adding a new outbound request to Auth0, let the engine make it when it covers the call. If the SDK must make the request itself, build its options with `httpOptions()` from `src/server/fetcher/create-fetcher.ts` (it adds the `Auth0-Client` / `User-Agent` headers and honors the `enableTelemetry` opt-out) and wrap the fetch with `withHttpTimeout` (`src/server/engine/http-timeout.ts`) so it gets the `httpTimeout`. Don't hand-roll a separate client.
 
 ### ⚠️ Ask First
 
@@ -68,12 +97,12 @@ Task-specific, version-pinned guidance for apps using the SDK lives in [skills/S
 
 ## Security Considerations
 
-- **Sessions:** stateless mode stores an encrypted JWE cookie (`jose`, key derived from `AUTH0_SECRET`, min 32 chars); stateful mode stores data server-side behind a `sid` cookie. Cookie flags come from `session.cookie` / `AUTH0_COOKIE_*` — don't weaken the defaults.
-- **Login:** authorization-code flow with PKCE (`S256`) via `oauth4webapi`; state lives in the transaction cookie. Don't bypass state or PKCE checks.
+- **Sessions:** stateless mode stores an encrypted JWE cookie (`jose`, key derived from `AUTH0_SECRET`, a 32-byte hex secret whose length the SDK does not check); stateful mode keeps the data in the app's `SessionDataStore` behind an encrypted cookie that holds only the session ID. Cookie flags come from `session.cookie` / `AUTH0_COOKIE_*` — don't weaken the defaults.
+- **Login:** authorization-code flow with PKCE (`S256`), run by the engine. The transaction cookie holds the PKCE verifier and, unless `enableParallelTransactions` is `false`, the `state`. Don't bypass these checks.
 - **Token binding:** DPoP (`useDPoP`) and mTLS are opt-in; don't strip proof/binding from requests when they are enabled.
 - **Redirects:** `returnTo` and other redirect targets go through `toSafeRedirect` (`src/utils/url-helpers.ts`); `src/test/fixtures/open-redirect-payloads.json` holds the attack payloads tests use.
 - **Reflected input:** `OAuth2Error` message / `error_description` come from the callback query string — escape before rendering.
-- **Outbound HTTP:** Auth0 calls go through the size-limited fetch in `AuthClient`. `allowInsecureRequests` is for local dev only (the SDK warns in production).
+- **Outbound HTTP:** the engine's requests go through the size-limited fetch built in `createEngine` and get the `httpTimeout` (30 seconds by default); the SDK's own requests use `createSizeLimitedFetch` and `withHttpTimeout`. `allowInsecureRequests` is for local dev only (the SDK warns in production).
 - **Scanning:** CodeQL, Snyk, ReversingLabs, and Scorecard workflows run in CI; report vulnerabilities per [SECURITY.md](SECURITY.md).
 
 ---

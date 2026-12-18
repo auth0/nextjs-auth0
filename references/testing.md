@@ -7,7 +7,7 @@
 
 ```bash
 pnpm test:unit                                  # everything
-pnpm test:unit src/server/session               # a directory
+pnpm test:unit src/server/engine                # a directory
 pnpm test:unit src/server/client.test.ts        # one file
 pnpm exec vitest                                # watch mode
 ```
