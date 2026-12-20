@@ -1,2944 +1,1635 @@
-import { NextRequest, NextResponse } from "next/server.js";
-import * as jose from "jose";
+import { NextResponse } from "next/server.js";
 import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { InvalidConfigurationError } from "../errors/index.js";
 import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi
-} from "vitest";
+  nextHeadersMock,
+  releaseAppRouterCookies,
+  useAppRouterCookies
+} from "../test/access-token-helpers.js";
+import {
+  anonymousCookieNames,
+  anonymousError,
+  createAnonymous,
+  fakeDate,
+  mockAnonymousEndpoints,
+  mockJwt,
+  rejection,
+  restoreDate,
+  TRANSFER_TICKET,
+  type AnonymousTenant
+} from "../test/anonymous-helpers.js";
+import {
+  Browser,
+  createClient,
+  deletedCookies,
+  FLOW,
+  isolateEnvironment,
+  locationOf,
+  login,
+  setCookies,
+  setupFlowServer
+} from "../test/flow-harness.js";
 
-import { getDefaultRoutes } from "../test/defaults.js";
-import { generateSecret } from "../test/utils.js";
-import type { AnonymousCookiePayload } from "../types/anonymous-session.js";
-import { AuthClient } from "./auth-client.js";
-import { decrypt, encrypt } from "./cookies.js";
-import { StatelessSessionStore } from "./session/stateless-session-store.js";
-import { TransactionStore } from "./transaction-store.js";
+vi.mock("next/headers.js", () => nextHeadersMock());
 
-// Helper to encode a mock JWT
-function createMockJWT(subject: string, expiresIn: number = 3600): string {
-  const header = Buffer.from(
-    JSON.stringify({ alg: "HS256", typ: "JWT" })
-  ).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const payload = Buffer.from(
-    JSON.stringify({
-      sub: subject,
-      iat: now,
-      exp: now + expiresIn
-    })
-  ).toString("base64url");
-  return `${header}.${payload}.signature`;
+const tenant = setupFlowServer();
+isolateEnvironment();
+
+let anon: AnonymousTenant;
+beforeEach(() => {
+  anon = mockAnonymousEndpoints(tenant);
+});
+afterEach(() => {
+  restoreDate();
+  releaseAppRouterCookies();
+  vi.unstubAllEnvs();
+});
+
+const NO_STORE = "private, no-cache, no-store, must-revalidate, max-age=0";
+const ROUTE = "/auth/anonymous-session";
+const LOGOUT_ROUTE = "/auth/anonymous-session/logout";
+
+type AnonymousOptions = Record<string, unknown>;
+
+const enabledClient = (
+  anonymousSession: AnonymousOptions = {},
+  options: Record<string, unknown> = {}
+) =>
+  createClient({
+    anonymousSession: { enabled: true, ...anonymousSession },
+    ...options
+  } as never);
+
+/** The cookies of a response that carry an anonymous session (a value, not a deletion). */
+const anonCookiesSet = (res: Response) =>
+  Object.values(setCookies(res)).filter(
+    (cookie) => cookie.name.startsWith("auth0_anon") && cookie.value
+  );
+
+const anonCookiesDeleted = (res: Response) =>
+  deletedCookies(res).filter((name) => name.startsWith("auth0_anon"));
+
+/** A browser with an anonymous session whose access token has expired. */
+async function expiredSession(
+  anonymousSession: AnonymousOptions = {},
+  options: { metadata?: Record<string, unknown> } = {}
+) {
+  const browser = new Browser(enabledClient(anonymousSession));
+  const created = await createAnonymous(browser, options);
+  const clock = fakeDate();
+  clock.advance(3600 + 5);
+  return { browser, clock, ...created };
 }
 
-describe("Anonymous Session Complete Flow Tests (Section 4)", () => {
-  let client: AuthClient;
-  let secret: string;
-  let server: any;
-  const defaultDomain = "auth0.local";
+describe("GET /auth/anonymous-session", () => {
+  describe("reading the session", () => {
+    it("answers 204 with an empty body and no-store headers when there is no session", async () => {
+      const browser = new Browser(enabledClient());
 
-  beforeAll(async () => {
-    server = setupServer(
-      http.post(
-        `https://${defaultDomain}/anonymous/token`,
-        async ({ request }) => {
-          const body = (await request.json()) as any;
-          // PHASE 2: Transfer ticket mint (distinguished by audience)
-          if (body.audience === "urn:auth0:anon_transfer") {
-            return HttpResponse.json({
-              anon_transfer_token: "mock-transfer-ticket-xyz",
-              token_type: "N_A",
-              expires_in: 30
-            });
-          }
-          // CREATE mode (no session_token) returns new session_token
-          if (!body.session_token) {
-            return HttpResponse.json({
-              token_type: "Bearer",
-              session_token: `session-${Date.now()}`,
-              access_token: createMockJWT("anon@uuid-9999"),
-              expires_in: 3600,
-              scope: "read:catalog",
-              // metadata ONLY if body.metadata provided, else omit
-              ...(body.metadata && { metadata: body.metadata })
-            });
-          }
-          // RENEW mode (has session_token) returns NO session_token
-          return HttpResponse.json({
-            token_type: "Bearer",
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 3600,
-            metadata: body.metadata,
-            scope: "read:catalog"
-          });
-        }
-      ),
-      http.post(`https://${defaultDomain}/anonymous/logout`, () => {
-        return HttpResponse.json({ ok: true });
-      }),
-      http.get(
-        `https://${defaultDomain}/.well-known/openid-configuration`,
-        () => {
-          return HttpResponse.json({
-            issuer: `https://${defaultDomain}/`,
-            authorization_endpoint: `https://${defaultDomain}/authorize`,
-            token_endpoint: `https://${defaultDomain}/oauth/token`,
-            userinfo_endpoint: `https://${defaultDomain}/userinfo`,
-            jwks_uri: `https://${defaultDomain}/.well-known/jwks.json`
-          });
-        }
-      )
-    );
-    server.listen({ onUnhandledRequest: "error" });
-  });
+      const res = await browser.get(ROUTE);
 
-  afterEach(() => {
-    server.resetHandlers();
-  });
-
-  afterAll(() => {
-    server.close();
-  });
-
-  beforeEach(async () => {
-    secret = await generateSecret(32);
-    const routes = getDefaultRoutes();
-    client = new AuthClient({
-      domain: defaultDomain,
-      clientId: "test-id",
-      clientSecret: "test-secret",
-      appBaseUrl: "http://localhost:3000",
-      secret,
-      routes,
-      transactionStore: new TransactionStore({
-        secret,
-        cookieOptions: { secure: false }
-      }),
-      sessionStore: new StatelessSessionStore({
-        secret,
-        rolling: true,
-        absoluteDuration: 259200,
-        inactivityDuration: 86400
-      }),
-      anonymousSession: { enabled: true }
-    });
-  });
-
-  async function createSessionCookie(
-    payload: AnonymousCookiePayload,
-    secret: string
-  ): Promise<string> {
-    // Always use far-future JWE expiration so cookie is always decryptable.
-    // Logical expiry is evaluated from payload's expires_at field.
-    const farFutureExpiration = Math.floor(Date.now() / 1000) + 3600;
-    return encrypt(payload, secret, farFutureExpiration);
-  }
-
-  // CASCADE-v2 M1: Flow Suite 4.1 DELETED (update route removed).
-
-  describe("Flow Suite 4.1: Renewal & Recovery (retained non-update tests)", () => {
-    it("Flow: Access token renewal under expiry pressure (T1.4 + REG-C3)", async () => {
-      // Create session with expired access token but valid session token
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "valid-session",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          method: "GET",
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(200);
-      // Verify renewed token in Set-Cookie
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toContain("auth0_anon");
-
-      const session = (await res.json()) as any;
-      expect(session.id).toMatch(/^anon@/);
+      expect(res.status).toBe(204);
+      expect(await res.text()).toBe("");
+      expect(res.headers.get("cache-control")).toBe(NO_STORE);
+      expect(anon.calls).toEqual([]);
     });
 
-    it("Flow: Session expiry surfaces error and clears cookie (T1.5)", async () => {
-      // Session token expired → renew attempt returns session_expired → 400, cookie cleared
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as any;
-            expect(body.session_token).toBe("expired-session");
-            return HttpResponse.json(
-              { error: "session_expired" },
-              { status: 400 }
-            );
-          }
-        )
-      );
-
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "expired-session",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100,
-        metadata: { lost: "data" }
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as any;
-      expect(body.error).toBe("session_expired");
-      // Cookie must be cleared in the response
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toMatch(/auth0_anon=;/);
-    });
-
-    it("Flow: T1.5b invalid_session_token surfaces error and clears cookie", async () => {
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as any;
-            expect(body.session_token).toBe("invalid-token");
-            return HttpResponse.json(
-              { error: "invalid_session_token" },
-              { status: 400 }
-            );
-          }
-        )
-      );
-
-      const now = Math.floor(Date.now() / 1000);
-      const invalidPayload: AnonymousCookiePayload = {
-        session_token: "invalid-token",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(invalidPayload, secret);
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as any;
-      expect(body.error).toBe("invalid_session_token");
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toMatch(/auth0_anon=;/);
-    });
-
-    // CASCADE-v2 M1: deleted 2 update tests (metadata-update renewal, session expiry during update).
-  });
-
-  // CASCADE-v2 M1: Flow Suite 4.2 DELETED (all update tests).
-
-  describe("Flow Suite 4.2: Cookie Transfer & Renewal (retained GET)", () => {
-    it("REG-C3: GET /anonymous-session with renewal transfers cookies to response", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "session",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(200);
-      // JSON response present
-      const session = (await res.json()) as any;
-      expect(session.id).toMatch(/^anon@/);
-      // Renewed cookies in Set-Cookie header
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toContain("auth0_anon");
-      expect(setCookie).toContain("HttpOnly");
-    });
-  });
-
-  describe("Flow Suite 4.3: Configuration & Lifecycle Independence", () => {
-    it("T8.1 Flow: disabled feature → all routes return 404", async () => {
-      const disabledClient = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: getDefaultRoutes(),
-        transactionStore: new TransactionStore({
-          secret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: { enabled: false }
+    it("answers 200 with id, accessToken, expiresAt and the metadata", async () => {
+      const browser = new Browser(enabledClient());
+      const { session } = await createAnonymous(browser, {
+        metadata: { cart: { items: 2 } }
       });
 
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe(NO_STORE);
+      const body = await res.json();
+      expect(body).toEqual({
+        id: session.id,
+        accessToken: session.accessToken,
+        expiresAt: session.expiresAt,
+        metadata: { cart: { items: 2 } }
+      });
+      expect(body.id).toMatch(/^anon@/);
+    });
+
+    it("leaves out metadata when the session has none", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const body = await (await browser.get(ROUTE)).json();
+
+      expect(Object.keys(body).sort()).toEqual([
+        "accessToken",
+        "expiresAt",
+        "id"
+      ]);
+    });
+
+    it("does not send a request to Auth0 while the access token is valid", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(200);
+      expect(anon.calls.map((c) => c.kind)).toEqual(["create"]);
+      expect(res.headers.getSetCookie()).toEqual([]);
+    });
+
+    it("never shows the session token", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const text = await (await browser.get(ROUTE)).text();
+
+      expect(text).not.toContain("session-1");
+      expect(text).not.toMatch(/session_?token/i);
+    });
+
+    it.each([
+      ["auth0_anon", "not-a-valid-jwe"],
+      ["auth0_anon__0", "not-a-valid-jwe"]
+    ])(
+      "answers 204 without a request to Auth0 for a cookie that cannot be read (%s)",
+      async (name, value) => {
+        const browser = new Browser(enabledClient());
+        browser.cookies.set(name, value);
+
+        const res = await browser.get(ROUTE);
+
+        expect(res.status).toBe(204);
+        expect(anon.calls).toEqual([]);
+      }
+    );
+
+    it("answers 204 when the cookie was made with another secret", async () => {
+      const other = new Browser(
+        createClient({
+          secret: "b".repeat(64),
+          anonymousSession: { enabled: true }
+        })
       );
-      const res = await (disabledClient as any).handleGetAnonymousSession(req);
+      await createAnonymous(other);
+      const browser = new Browser(enabledClient());
+      for (const [name, value] of other.cookies) {
+        browser.cookies.set(name, value);
+      }
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(204);
+    });
+  });
+
+  describe("when the feature is off", () => {
+    it("answers 404 when anonymousSession.enabled is false", async () => {
+      const browser = new Browser(
+        createClient({ anonymousSession: { enabled: false } })
+      );
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(404);
+      expect(anon.calls).toEqual([]);
+    });
+
+    it("answers 404 when anonymousSession is not configured", async () => {
+      const browser = new Browser(createClient());
+
+      expect((await browser.get(ROUTE)).status).toBe(404);
+      expect((await browser.post(LOGOUT_ROUTE)).status).toBe(404);
+    });
+
+    it("answers 404 on the logout route too", async () => {
+      const browser = new Browser(
+        createClient({ anonymousSession: { enabled: false } })
+      );
+
+      const res = await browser.post(LOGOUT_ROUTE);
+
       expect(res.status).toBe(404);
     });
 
-    it("T8.2 Flow: disabled feature, authenticated session unaffected", async () => {
-      // Even with anonymous session disabled, authenticated session should work
-      const disabledClient = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: getDefaultRoutes(),
-        transactionStore: new TransactionStore({
-          secret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: { enabled: false }
-      });
+    it("does not stop a login from working", async () => {
+      const client = createClient({ anonymousSession: { enabled: false } });
+      const browser = new Browser(client);
 
-      // getSession() should still work (getSession is not a method on client directly,
-      // but the test verifies configuration doesn't break other flows)
-      const config = (disabledClient as any).anonymousSessionEnabled;
-      expect(config).toBe(false);
-    });
+      await login(browser);
 
-    it("T6.3 Flow: authenticated logout does not clear anon cookie", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const anonPayload: AnonymousCookiePayload = {
-        session_token: "anon-session",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const anonEncrypted = await createSessionCookie(anonPayload, secret);
-
-      // Logout request with anon cookie
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/logout"),
-        {
-          headers: { cookie: `auth0_anon=${anonEncrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleLogout(req);
-
-      // Verify anon cookie not cleared
-      const setCookies = res.headers.getSetCookie();
-      const anonCookieClears = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      expect(anonCookieClears).toHaveLength(0);
-    });
-
-    it("T8.5b: cookie.maxAge override honored in Set-Cookie", async () => {
-      const customMaxAge = 7200;
-      const customClient = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: getDefaultRoutes(),
-        transactionStore: new TransactionStore({
-          secret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: {
-          enabled: true,
-          cookie: { maxAge: customMaxAge }
-        }
-      });
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-      await (customClient as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
-
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toContain(`Max-Age=${customMaxAge}`);
+      const session = await client.getSession(browser.request("/"));
+      expect(session?.user.sub).toBe(FLOW.sub);
     });
   });
 
-  describe("Flow Suite 4.4: SEC-1 Fixation in Complete Flow", () => {
-    it("Login with anon session → injection → callback binding flow", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const anonPayload: AnonymousCookiePayload = {
-        session_token: "anon-for-login",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(anonPayload, secret);
+  describe("renewing an expired access token", () => {
+    it("renews it and answers 200 with the new token and the same identity", async () => {
+      const { browser, session } = await expiredSession();
 
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      // P2: ticket appears as anon_transfer_token; raw session_token absent
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      const url = new URL(location!);
-      expect(url.searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-      expect(url.searchParams.has("session_token")).toBe(false);
-    });
-
-    it("SEC-1 T5.3: Attacker-supplied session_token parameter is STRIPPED (Layer 1 defense)", async () => {
-      // CRITICAL SECURITY TEST: Verify that caller-supplied session_token in request is rejected.
-      // This is Layer 1 of SEC-1: reserved parameter stripping.
-      // The attack: attacker passes ?session_token=evil in query params or authorizationParams.
-      // Expected: SDK strips it before processing.
-
-      const now = Math.floor(Date.now() / 1000);
-      const legitimatePayload: AnonymousCookiePayload = {
-        session_token: "legitimate-sdk-token",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(legitimatePayload, secret);
-
-      // Attacker supplies their own session_token in authorizationParams
-      const attackerParams = { session_token: "attacker-token-xyz" };
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: attackerParams
-        },
-        req
-      );
-
-      // Layer 1: attacker-supplied session_token must be stripped
-      // P2: SDK now appends anon_transfer_token (not raw session_token)
-      const location = result.headers.get("location");
-      const url = new URL(location!);
-      expect(url.searchParams.has("session_token")).toBe(false);
-      expect(location).not.toContain("attacker-token-xyz");
-      expect(url.searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("SEC-1 T5.4: Injected session_token sourced only from own SDK cookie (Layer 2 defense)", async () => {
-      // Layer 2 of SEC-1: own-cookie sourcing.
-      // Verify that the injected session_token comes ONLY from the encrypted SDK cookie,
-      // not from any request input.
-      // Proof: decrypt the cookie, verify its session_token matches the injected value.
-
-      const now = Math.floor(Date.now() / 1000);
-      const cookiePayload: AnonymousCookiePayload = {
-        session_token: "unique-cookie-token-789",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(cookiePayload, secret);
-
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      // P2: transfer ticket derived from this cookie's session_token is appended
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-      expect(new URL(location!).searchParams.has("session_token")).toBe(false);
-    });
-
-    it("SEC-1 T6.1: Transaction state binding records anonymousSessionLinked flag", async () => {
-      // Layer 3 of SEC-1: transaction state binding.
-      // Verify that when a session is injected, the flag is set in transaction state.
-      // This prevents swapped-cookie attacks at callback time.
-
-      const now = Math.floor(Date.now() / 1000);
-      const anonPayload: AnonymousCookiePayload = {
-        session_token: "session-bound",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(anonPayload, secret);
-
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      // After startInteractiveLogin, the transaction state should have anonymousSessionLinked=true
-      // P2: ticket appears as anon_transfer_token, not raw session_token
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-
-      // Decrypt transaction cookie and verify anonymousSessionLinked flag
-      const stateMatch = location!.match(/state=([^&]+)/);
-      expect(stateMatch).toBeTruthy();
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        stateMatch![1]
-      );
-      expect(txState).toBeTruthy();
-      expect(txState.payload.anonymousSessionLinked).toBe(true);
-    });
-
-    it("SEC-1 T6.2: No session at login → anonymousSessionLinked flag false", async () => {
-      // When no anon session exists, flag must be false so callback knows
-      // not to apply migration logic.
-
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"));
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      // No session_token in URL since no cookie
-      const location = result.headers.get("location");
-      expect(location).not.toContain("session_token=");
-
-      // Decrypt transaction cookie and verify anonymousSessionLinked flag is false
-      const stateMatch = location!.match(/state=([^&]+)/);
-      expect(stateMatch).toBeTruthy();
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        stateMatch![1]
-      );
-      expect(txState).toBeTruthy();
-      expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-    });
-
-    it("C2 BLOCKER: SEC-1 Layer 3 callback transaction binding prevents cookie swap attacks", async () => {
-      // CRITICAL SECURITY TEST (C2 BLOCKER): Prove that anonymousSessionLinked
-      // at callback derives from TRANSACTION STATE bound at login, not from
-      // request-time cookie. Attack scenario: login with session A binds transaction;
-      // at callback attacker presents a different/forged cookie B; SDK must use
-      // the transaction-bound state (session A digest), not the swapped cookie B.
-      //
-      // verifyAnonymousSessionLink (line 2916) checks:
-      //   transactionState.anonymousSessionRef === digest(current_cookie.session_token)
-      // If they don't match → returns false (link rejected).
-
-      const now = Math.floor(Date.now() / 1000);
-
-      // Session A: legitimate session at login
-      const sessionA: AnonymousCookiePayload = {
-        session_token: "session-a-legit",
-        access_token: createMockJWT("anon@uuid-a"),
-        expires_at: now + 3600
-      };
-      const encryptedA = await createSessionCookie(sessionA, secret);
-
-      // Login with session A → binds transaction state with digest of "session-a-legit"
-      const loginReq = new NextRequest(
-        new URL("http://localhost:3000/auth/login"),
-        { headers: { cookie: `auth0_anon=${encryptedA}` } }
-      );
-      const loginRes = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        loginReq
-      );
-
-      // Extract state param from redirect (needed for callback)
-      const location = loginRes.headers.get("location");
-      expect(location).toContain("state=");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      expect(stateMatch).toBeTruthy();
-      const state = stateMatch![1];
-
-      // Attacker scenario: at callback time, present a DIFFERENT cookie (session B)
-      const sessionB: AnonymousCookiePayload = {
-        session_token: "session-b-attacker",
-        access_token: createMockJWT("anon@uuid-b-attacker"),
-        expires_at: now + 3600
-      };
-      const encryptedB = await createSessionCookie(sessionB, secret);
-
-      // Callback with swapped cookie B (attacker injection)
-      // verifyAnonymousSessionLink should detect mismatch:
-      //   transactionState.anonymousSessionRef (digest of A) !== digest(B)
-      //   → returns false → anonymousSessionLinked = false
-      const callbackReq = new NextRequest(
-        new URL(
-          `http://localhost:3000/auth/callback?code=mock-code&state=${state}`
-        ),
-        {
-          headers: {
-            cookie: `auth0_anon=${encryptedB};auth0_tx=${loginRes.cookies.get("auth0_tx")?.value}`
-          }
-        }
-      );
-
-      // We can't fully drive handleCallback without mocking OAuth token exchange,
-      // but we CAN directly test the security function verifyAnonymousSessionLink.
-      // Read transaction state from cookie.
-      const txState = await (client as any).transactionStore.get(
-        loginRes.cookies,
-        state
-      );
-      expect(txState).toBeTruthy();
-
-      // Call verifyAnonymousSessionLink with transaction state (bound to A) and request with cookie B
-      const linkedFlag = await (client as any).verifyAnonymousSessionLink(
-        txState.payload,
-        callbackReq
-      );
-
-      // CRITICAL ASSERTION: linkedFlag must be FALSE because cookie swap detected
-      // (transaction ref digest of A ≠ digest of B's session_token)
-      expect(linkedFlag).toBe(false);
-    });
-  });
-
-  // CASCADE-v2 M1: Flow Suite 4.5 update body tests DELETED.
-
-  describe("Flow Suite 4.5: HTTP Request Body Inspection (retained create/renew)", () => {
-    it("T2.8/T2.9: audience + scope present in create AND renew request bodies", async () => {
-      const clientWithAudience = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: getDefaultRoutes(),
-        transactionStore: new TransactionStore({
-          secret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: {
-          enabled: true,
-          audience: "https://api.example.com",
-          scope: "read:data write:data"
-        }
-      });
-
-      let capturedCreateBody: any = null;
-      let capturedRenewBody: any = null;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as any;
-            if (!body.session_token) {
-              // CREATE mode
-              capturedCreateBody = body;
-              return HttpResponse.json({
-                token_type: "Bearer",
-                session_token: `session-${Date.now()}`,
-                access_token: createMockJWT("anon@uuid-9999"),
-                expires_in: 3600,
-                scope: "read:data write:data"
-              });
-            }
-            // RENEW mode
-            capturedRenewBody = body;
-            return HttpResponse.json({
-              token_type: "Bearer",
-              access_token: createMockJWT("anon@uuid-9999"),
-              expires_in: 3600,
-              scope: "read:data write:data"
-            });
-          }
-        )
-      );
-
-      // Step 1: CREATE
-      const createReq = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const createRes = new NextResponse();
-      await (clientWithAudience as any).createAnonymousSession(
-        createReq.cookies,
-        createRes.cookies
-      );
-
-      expect(capturedCreateBody).toBeTruthy();
-      expect(capturedCreateBody.audience).toBe("https://api.example.com");
-      expect(capturedCreateBody.scope).toBe("read:data write:data");
-
-      // Step 2: RENEW (expired access)
-      const now = Math.floor(Date.now() / 1000);
-      const renewPayload: AnonymousCookiePayload = {
-        session_token: "session-123",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(renewPayload, secret);
-      const renewReq = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      await (clientWithAudience as any).handleGetAnonymousSession(renewReq);
-
-      expect(capturedRenewBody).toBeTruthy();
-      expect(capturedRenewBody.audience).toBe("https://api.example.com");
-      expect(capturedRenewBody.scope).toBe("read:data write:data");
-      expect(capturedRenewBody.session_token).toBe("session-123");
-    });
-
-    it("T2.8/T2.9: audience + scope both undefined when not configured", async () => {
-      let capturedBody: any = null;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            capturedBody = await request.json();
-            return HttpResponse.json({
-              token_type: "Bearer",
-              session_token: `session-${Date.now()}`,
-              access_token: createMockJWT("anon@uuid-9999"),
-              expires_in: 3600
-            });
-          }
-        )
-      );
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-      await (client as any).createAnonymousSession(req.cookies, res.cookies);
-
-      expect(capturedBody).toBeTruthy();
-      expect(capturedBody.audience).toBeUndefined();
-      expect(capturedBody.scope).toBeUndefined();
-    });
-
-    it("T2.10: renew 200 returns NO session_token", async () => {
-      let responseBody: any = null;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as any;
-            // RENEW mode (has session_token)
-            if (body.session_token) {
-              responseBody = {
-                token_type: "Bearer",
-                access_token: createMockJWT("anon@uuid-9999"),
-                expires_in: 3600
-              };
-              return HttpResponse.json(responseBody);
-            }
-            return HttpResponse.json({
-              token_type: "Bearer",
-              session_token: `session-${Date.now()}`,
-              access_token: createMockJWT("anon@uuid-9999"),
-              expires_in: 3600
-            });
-          }
-        )
-      );
-
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "session-123",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
+      const res = await browser.get(ROUTE);
 
       expect(res.status).toBe(200);
-      // Verify MSW response body has NO session_token
-      expect(responseBody).toBeTruthy();
-      expect(responseBody.session_token).toBeUndefined();
-
-      // Verify SDK retained the ORIGINAL session_token in persisted cookie
-      const anonCookie = res.cookies.get("auth0_anon");
-      expect(anonCookie).toBeTruthy();
-      const decrypted = await decrypt<AnonymousCookiePayload>(
-        anonCookie!.value,
-        secret
-      );
-      expect(decrypted).toBeTruthy();
-      expect(decrypted!.payload.session_token).toBe("session-123");
+      const body = await res.json();
+      expect(body.id).toBe(session.id);
+      expect(body.accessToken).not.toBe(session.accessToken);
+      expect(anon.callsOf("renew")).toHaveLength(1);
     });
 
-    it("T2.11: logout 204 empty body not parsed", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/logout`, () => {
-          return new HttpResponse(null, { status: 204 });
-        })
-      );
+    it("sends the session token and the client id in the renewal", async () => {
+      const { browser } = await expiredSession();
 
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "token-to-logout",
-        access_token: createMockJWT("anon@uuid-9999"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session/logout"),
-        {
-          method: "POST",
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
+      await browser.get(ROUTE);
 
-      const res = await (client as any).handleAnonymousLogout(req);
+      const [renewal] = anon.callsOf("renew");
+      expect(renewal.body.session_token).toBe("session-1");
+      expect(renewal.body.client_id).toBe(FLOW.clientId);
+      expect(renewal.body).not.toHaveProperty("metadata");
+    });
+
+    it("puts the renewed cookie on the response, HttpOnly", async () => {
+      const { browser } = await expiredSession();
+
+      const res = await browser.get(ROUTE);
+
+      const cookies = anonCookiesSet(res);
+      expect(cookies.length).toBeGreaterThan(0);
+      for (const cookie of cookies) {
+        expect(cookie.httpOnly).toBe(true);
+      }
+      expect(res.headers.get("cache-control")).toBe(NO_STORE);
+    });
+
+    it("keeps the session token when the renewal answer has none", async () => {
+      const { browser, clock } = await expiredSession();
+      await browser.get(ROUTE);
+      clock.advance(3600 + 5);
+
+      const res = await browser.get(ROUTE);
 
       expect(res.status).toBe(200);
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toContain("Max-Age=0");
-    });
-  });
-
-  describe("Flow Suite 4.6: FR-2 createAnonymousSession Factory", () => {
-    it("FR-2: Zero-argument form creates new anonymous session", async () => {
-      // Test that createAnonymousSession() with no args creates a fresh session
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-      const session = await (client as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
-
-      expect(session.id).toMatch(/^anon@/);
-      expect(session.accessToken).toBeDefined();
-      expect(session.expiresAt).toBeGreaterThan(0);
+      const renewals = anon.callsOf("renew");
+      expect(renewals).toHaveLength(2);
+      expect(renewals[1].body.session_token).toBe("session-1");
     });
 
-    it("FR-2: req/res form with cookies creates and persists session", async () => {
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
+    // Differs from main: AN-9 the metadata sent at creation is kept; main took Auth0's.
+    it("keeps the metadata that was sent at creation when Auth0 answers another", async () => {
+      const { browser } = await expiredSession(
+        {},
+        { metadata: { caller: "value" } }
       );
-      const res = new NextResponse();
-      const session = await (client as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
+      anon.renew = () => ({
+        token_type: "Bearer",
+        access_token: mockJwt("anon@uuid-1", 3600),
+        expires_in: 3600,
+        metadata: { server: "wins" }
+      });
 
-      // Verify session returned
-      expect(session.id).toMatch(/^anon@/);
-      // Verify cookies set in response
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toContain("auth0_anon");
+      const body = await (await browser.get(ROUTE)).json();
+
+      expect(body.metadata).toEqual({ caller: "value" });
     });
-  });
 
-  // CASCADE-v2 M1: Flow Suite 4.7 DELETED (metadata-update tests).
+    // Differs from main, not recorded: TP-ANON-1 a session_token in a renewal answer is ignored (main stored it).
+    it("keeps its own session token when a renewal answer carries another", async () => {
+      const { browser, clock } = await expiredSession();
+      anon.renew = () => ({
+        token_type: "Bearer",
+        session_token: "rotated-by-server",
+        access_token: mockJwt("anon@uuid-1", 3600),
+        expires_in: 3600
+      });
+      await browser.get(ROUTE);
+      clock.advance(3600 + 5);
 
-  describe("Flow Suite 4.8: FR-13 invalid_client Error Handling", () => {
-    it("FR-13: invalid_client error thrown on authentication failure", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () => {
-          return HttpResponse.json(
-            {
-              error: "invalid_client"
-            },
-            { status: 401 }
-          );
+      await browser.get(ROUTE);
+
+      expect(anon.callsOf("renew")[1].body.session_token).toBe("session-1");
+    });
+
+    it("sends the configured audience and scope in the create and the renewal", async () => {
+      const { browser } = await expiredSession({
+        audience: "https://api.example.com",
+        scope: "read:data write:data"
+      });
+
+      await browser.get(ROUTE);
+
+      const [create] = anon.callsOf("create");
+      const [renewal] = anon.callsOf("renew");
+      expect(create.body.audience).toBe("https://api.example.com");
+      expect(create.body.scope).toBe("read:data write:data");
+      expect(renewal.body.audience).toBe("https://api.example.com");
+      expect(renewal.body.scope).toBe("read:data write:data");
+      expect(renewal.body.session_token).toBe("session-1");
+    });
+
+    // The creation sends neither; the renewal asks for the stored token by the scope Auth0 granted
+    // it (the engine request of the GET route), and still sends no audience.
+    it("sends no audience and no scope in the create when none is configured", async () => {
+      const { browser } = await expiredSession();
+
+      await browser.get(ROUTE);
+
+      const [create] = anon.callsOf("create");
+      expect(create.body).not.toHaveProperty("audience");
+      expect(create.body).not.toHaveProperty("scope");
+      const [renewal] = anon.callsOf("renew");
+      expect(renewal.body).not.toHaveProperty("audience");
+      expect(renewal.body.scope).toBe("read:catalog");
+    });
+
+    // AN-2 the login audience is not the default audience of the anonymous token, as on main.
+    it("sends no audience when anonymousSession.audience is not set, whatever the login audience", async () => {
+      const browser = new Browser(
+        createClient({
+          anonymousSession: { enabled: true },
+          authorizationParameters: { audience: "https://login.example.com" }
         })
       );
 
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
+      await createAnonymous(browser);
 
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies)
-      ).rejects.toThrow();
-
-      // Verify the error is an AnonymousSessionError with code invalid_client
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_client");
-      }
+      expect(anon.callsOf("create")[0].body).not.toHaveProperty("audience");
     });
 
-    it("REG-D1: AnonymousSessionError carries description + cause from server error", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () => {
-          return HttpResponse.json(
-            {
-              error: "feature_not_enabled",
-              error_description:
-                "Anonymous sessions not enabled for this tenant"
-            },
-            { status: 403 }
-          );
-        })
-      );
+    it("answers with both the JSON and the renewed cookie when two requests renew at once", async () => {
+      const { browser } = await expiredSession();
 
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
+      const [first, second] = await Promise.all([
+        browser.get(ROUTE),
+        browser.get(ROUTE)
+      ]);
 
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-        throw new Error("Should have thrown");
-      } catch (e: any) {
-        expect(e.code).toBe("feature_not_enabled");
-        expect(e.description).toBe(
-          "Anonymous sessions not enabled for this tenant"
-        );
-        expect(e.cause).toBeTruthy();
-      }
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      const ids = [(await first.json()).id, (await second.json()).id];
+      expect(ids[0]).toMatch(/^anon@/);
+      expect(ids[1]).toBe(ids[0]);
     });
-  });
 
-  // CASCADE-v2 M1: Flow Suite 4.9 update test DELETED, GET test retained.
-
-  describe("Flow Suite 4.9: REG-C1 Cookie Transfer Pattern", () => {
-    it("REG-C1: GET /anonymous-session transfers renewed cookie to response", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "session",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(200);
-      // Verify both JSON body AND Set-Cookie header present
-      const session = (await res.json()) as any;
-      expect(session.id).toMatch(/^anon@/);
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toBeTruthy();
-      expect(setCookie).toContain("auth0_anon");
-    });
-  });
-
-  describe("Concurrent Renewal (8.S5) - Multi-request under expiry", () => {
-    it("8.S5: Two concurrent GET requests with expired access → both renew", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "session",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-
-      // First request
-      const req1 = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-      const res1Promise = (client as any).handleGetAnonymousSession(req1);
-
-      // Second request (concurrent)
-      const req2 = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-      const res2Promise = (client as any).handleGetAnonymousSession(req2);
-
-      const [res1, res2] = await Promise.all([res1Promise, res2Promise]);
-
-      expect(res1.status).toBe(200);
-      expect(res2.status).toBe(200);
-
-      const body1 = (await res1.json()) as any;
-      const body2 = (await res2.json()) as any;
-
-      expect(body1.id).toMatch(/^anon@/);
-      expect(body2.id).toMatch(/^anon@/);
-    });
-  });
-
-  describe("Login Injection & Session Token Fixation (T5, SEC-1)", () => {
-    it("T5.1: active anon cookie at login → session_token should be read from cookie", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "sdk-cookie-token-xyz",
-        access_token: createMockJWT("anon@uuid-1234"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
+    it("answers 204 when the renewed token is not for an anonymous identity", async () => {
+      const { browser } = await expiredSession();
+      anon.renew = () => ({
+        token_type: "Bearer",
+        access_token: mockJwt("user@123", 3600),
+        expires_in: 3600
       });
 
-      // Verify readAnonymousCookie method can extract the token
-      const cookiePayload = await (client as any).readAnonymousCookie(
-        req.cookies
-      );
-      expect(cookiePayload).not.toBeNull();
-      expect(cookiePayload?.session_token).toBe("sdk-cookie-token-xyz");
-    });
+      const res = await browser.get(ROUTE);
 
-    it("T5.2: no anon cookie at login → readAnonymousCookie returns null", async () => {
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"));
-
-      // Verify readAnonymousCookie returns null when no cookie
-      const cookiePayload = await (client as any).readAnonymousCookie(
-        req.cookies
-      );
-      expect(cookiePayload).toBeNull();
-    });
-
-    it("T5.5: feature disabled → startInteractiveLogin with disabled client", async () => {
-      const disabledClient = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: getDefaultRoutes(),
-        transactionStore: new TransactionStore({
-          secret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: { enabled: false }
-      });
-
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "should-not-inject",
-        access_token: createMockJWT("anon@uuid-1234"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      // With feature disabled, startInteractiveLogin should proceed without session injection
-      const result = await (disabledClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-      expect(result).toBeInstanceOf(NextResponse);
-      expect([302, 307]).toContain(result.status);
-    });
-  });
-
-  describe("SEC-1: Session-Token Fixation Mitigation (Adversarial)", () => {
-    it("SEC-1 T5.3: Reserved parameters list includes session_token (stripped before use)", async () => {
-      // Verify that session_token is in the INTERNAL_AUTHORIZE_PARAMS list
-      // by checking that caller-supplied values are stripped.
-      // This is done via the mergeAuthorizationParamsIntoSearchParams function.
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"));
-
-      // Attempt to inject session_token via authorizationParams
-      // The startInteractiveLogin method should strip it
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: {
-            session_token: "attacker-injected"
-          }
-        },
-        req
-      );
-
-      // Verify result is a NextResponse (successful call - either 302 or 307)
-      expect(result).toBeInstanceOf(NextResponse);
-      expect([302, 307]).toContain(result.status);
-    });
-
-    it("SEC-1 T5.4: SDK reads session_token only from own encrypted cookie", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "legitimate-from-own-cookie",
-        access_token: createMockJWT("anon@uuid-1234"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      // readAnonymousCookie should decrypt and return the SDK's own token
-      const cookiePayload = await (client as any).readAnonymousCookie(
-        req.cookies
-      );
-      expect(cookiePayload?.session_token).toBe("legitimate-from-own-cookie");
-    });
-
-    it("SEC-1 T6.1: SDK can extract session_token from cookie for binding", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: "session-to-bind",
-        access_token: createMockJWT("anon@uuid-1234"),
-        expires_at: now + 3600
-      };
-      const encrypted = await createSessionCookie(payload, secret);
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"), {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      // Verify readAnonymousCookie can extract the token for binding
-      const cookiePayload = await (client as any).readAnonymousCookie(
-        req.cookies
-      );
-      expect(cookiePayload).not.toBeNull();
-      expect(cookiePayload?.session_token).toBeTruthy();
-    });
-
-    it("SEC-1 T6.2: startInteractiveLogin with no cookie proceeds without session binding", async () => {
-      const req = new NextRequest(new URL("http://localhost:3000/auth/login"));
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      // Should succeed and return a redirect
-      expect(result).toBeInstanceOf(NextResponse);
-      expect([302, 307]).toContain(result.status);
-    });
-  });
-
-  describe("Regression tests for CodeRabbit fixes A5 + A8", () => {
-    it("A5 regression: renewal with malformed access_token sub returns null, does NOT throw", async () => {
-      // A5 fix: renewal path toPublicSession throw (e.g. access_token sub not anon@) must return null
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () => {
-          // Renewal returns access_token with NON-anon sub → toPublicSession will throw
-          return HttpResponse.json({
-            token_type: "Bearer",
-            access_token: createMockJWT("user@123"), // NOT anon@
-            expires_in: 3600
-          });
-        })
-      );
-
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "session-123",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await createSessionCookie(expiredPayload, secret);
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session"),
-        {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        }
-      );
-
-      // getAnonymousSession must NOT throw, return null (session treated as absent)
-      const res = await (client as any).handleGetAnonymousSession(req);
-      expect(res.status).toBe(204); // No session
-    });
-
-    it("A8 regression: createAnonymousSession with metadata string throws invalid_request", async () => {
-      // A8 fix: metadata type validation (string not allowed)
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: "invalid-string" as any
-        })
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: "invalid-string" as any
-        });
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_request");
-        expect(e.message).toContain("plain object");
-      }
-    });
-
-    it("A8 regression: createAnonymousSession with metadata array throws invalid_request", async () => {
-      // A8 fix: metadata type validation (array not allowed)
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: [1, 2, 3] as any
-        })
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: [1, 2, 3] as any
-        });
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_request");
-        expect(e.message).toContain("plain object");
-      }
-    });
-
-    it("A8 regression: createAnonymousSession with metadata number throws invalid_request", async () => {
-      // A8 fix: metadata type validation (number not allowed)
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: 42 as any
-        })
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies, {
-          metadata: 42 as any
-        });
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_request");
-        expect(e.message).toContain("plain object");
-      }
-    });
-
-    it("CR-1b regression: createAnonymousSession with expires_in > 2592000 throws invalid_response", async () => {
-      // CR-1b fix: upper bound on expires_in to prevent decades-long tokens
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () => {
-          return HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 999999999 // Absurdly large
-          });
-        })
-      );
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies)
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_response");
-        expect(e.message).toContain("expires_in out of bounds");
-      }
-    });
-
-    it("CR-1b regression: createAnonymousSession with expires_in=3600 works", async () => {
-      // CR-1b fix: normal expires_in values still work
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () => {
-          return HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 3600
-          });
-        })
-      );
-
-      const req = new NextRequest(
-        new URL("http://localhost:3000/auth/anonymous-session")
-      );
-      const res = new NextResponse();
-
-      const session = await (client as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
-      expect(session).toBeDefined();
-      expect(session.id).toContain("anon@");
-    });
-
-    // P2: "CR-1b regression: renewal with negative expires_in works" DELETED.
-    // expires_in <= 0 is now rejected by lower-bound validation → AnonymousSessionError.
-    // Replacement tests: P2-T9.1, P2-T9.2, P2-T9.3 in "Phase 2: Transfer Ticket Migration".
-  });
-});
-
-// =============================================================================
-// Phase 2: Transfer Ticket Migration
-// Tests for anon_transfer_token minting, fail-open, EC exclusion, cookie clear.
-// =============================================================================
-describe("Phase 2: Transfer Ticket Migration", () => {
-  let client: AuthClient;
-  let secret: string;
-  let server: any;
-  const defaultDomain = "auth0.local";
-
-  // Helper: build encrypted anon cookie from a session_token
-  async function createAnonCookie(
-    sessionToken: string,
-    overrideSecret?: string
-  ): Promise<string> {
-    const s = overrideSecret ?? secret;
-    const payload: AnonymousCookiePayload = {
-      session_token: sessionToken,
-      access_token: createMockJWT("anon@test-uuid"),
-      expires_at: Math.floor(Date.now() / 1000) + 3600
-    };
-    return encrypt(payload, s, Math.floor(Date.now() / 1000) + 3600);
-  }
-
-  // Helper: build encrypted anon cookie WITHOUT session_token (addenda case 1)
-  async function createAnonCookieNoToken(): Promise<string> {
-    const payload = {
-      access_token: createMockJWT("anon@test-uuid"),
-      expires_at: Math.floor(Date.now() / 1000) + 3600
-    } as unknown as AnonymousCookiePayload;
-    return encrypt(payload, secret, Math.floor(Date.now() / 1000) + 3600);
-  }
-
-  function makeClient(
-    anonConfig: { enabled: boolean; clearAnonymousSessionOnLogin?: boolean } = {
-      enabled: true
-    }
-  ): AuthClient {
-    return new AuthClient({
-      domain: defaultDomain,
-      clientId: "test-id",
-      clientSecret: "test-secret",
-      appBaseUrl: "http://localhost:3000",
-      secret,
-      routes: getDefaultRoutes(),
-      transactionStore: new TransactionStore({
-        secret,
-        cookieOptions: { secure: false }
-      }),
-      sessionStore: new StatelessSessionStore({
-        secret,
-        rolling: true,
-        absoluteDuration: 259200,
-        inactivityDuration: 86400
-      }),
-      anonymousSession: anonConfig
-    });
-  }
-
-  beforeAll(async () => {
-    server = setupServer(
-      http.post(
-        `https://${defaultDomain}/anonymous/token`,
-        async ({ request }) => {
-          const body = (await request.json()) as any;
-          // Transfer ticket mint
-          if (body.audience === "urn:auth0:anon_transfer") {
-            return HttpResponse.json({
-              anon_transfer_token: "mock-transfer-ticket-xyz",
-              token_type: "N_A",
-              expires_in: 30
-            });
-          }
-          // CREATE
-          if (!body.session_token) {
-            return HttpResponse.json({
-              token_type: "Bearer",
-              session_token: `session-${Date.now()}`,
-              access_token: createMockJWT("anon@uuid-9999"),
-              expires_in: 3600,
-              ...(body.metadata && { metadata: body.metadata })
-            });
-          }
-          // RENEW
-          return HttpResponse.json({
-            token_type: "Bearer",
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 3600,
-            metadata: body.metadata
-          });
-        }
-      ),
-      http.post(`https://${defaultDomain}/anonymous/logout`, () => {
-        return HttpResponse.json({ ok: true });
-      }),
-      http.get(
-        `https://${defaultDomain}/.well-known/openid-configuration`,
-        () => {
-          return HttpResponse.json({
-            issuer: `https://${defaultDomain}/`,
-            authorization_endpoint: `https://${defaultDomain}/authorize`,
-            token_endpoint: `https://${defaultDomain}/oauth/token`,
-            userinfo_endpoint: `https://${defaultDomain}/userinfo`,
-            jwks_uri: `https://${defaultDomain}/.well-known/jwks.json`
-          });
-        }
-      )
-    );
-    server.listen({ onUnhandledRequest: "error" });
-  });
-
-  afterEach(() => {
-    server.resetHandlers();
-  });
-
-  afterAll(() => {
-    server.close();
-  });
-
-  beforeEach(async () => {
-    secret = await generateSecret(32);
-    client = makeClient({ enabled: true });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T1: Mint Success — URL + Transaction State
-  // ---------------------------------------------------------------------------
-  describe("P2-T1: Mint success — URL and TransactionState", () => {
-    it("P2-T1.1: anon_transfer_token present in /authorize URL on mint success", async () => {
-      const encrypted = await createAnonCookie("test-session-token-123");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      const url = new URL(location!);
-      expect(url.searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T1.2: session_token ABSENT from /authorize URL (regression guard)", async () => {
-      const encrypted = await createAnonCookie("test-session-token-123");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("session_token")).toBe(false);
-    });
-
-    it("P2-T1.3: anonymousSessionLinked: true in TransactionState when mint succeeds", async () => {
-      const encrypted = await createAnonCookie("test-session-token-123");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      expect(stateMatch).toBeTruthy();
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(txState.payload.anonymousSessionLinked).toBe(true);
-    });
-
-    it("P2-T1.4: anonymousSessionRef (SHA-256 digest, 64 hex chars) in TransactionState", async () => {
-      const encrypted = await createAnonCookie("test-session-token-123");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(typeof txState.payload.anonymousSessionRef).toBe("string");
-      expect(txState.payload.anonymousSessionRef.length).toBe(64);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T2: Mint Request Body Correctness
-  // ---------------------------------------------------------------------------
-  describe("P2-T2: Mint request body correctness", () => {
-    async function captureBodySetup(): Promise<{
-      capturedBody: Record<string, unknown> | null;
-    }> {
-      const holder = { capturedBody: null as Record<string, unknown> | null };
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            holder.capturedBody = body;
-            return HttpResponse.json({
-              anon_transfer_token: "mock-transfer-ticket-xyz",
-              token_type: "N_A",
-              expires_in: 30
-            });
-          }
-        )
-      );
-      return holder;
-    }
-
-    it("P2-T2.1: POST body contains audience: 'urn:auth0:anon_transfer'", async () => {
-      const holder = await captureBodySetup();
-      const encrypted = await createAnonCookie("body-check-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      await (client as any).startInteractiveLogin({ returnTo: "/" }, req);
-
-      expect(holder.capturedBody).not.toBeNull();
-      expect(holder.capturedBody!.audience).toBe("urn:auth0:anon_transfer");
-    });
-
-    it("P2-T2.2: POST body contains session_token matching anon cookie value", async () => {
-      const holder = await captureBodySetup();
-      const encrypted = await createAnonCookie("body-check-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      await (client as any).startInteractiveLogin({ returnTo: "/" }, req);
-
-      expect(holder.capturedBody!.session_token).toBe("body-check-session");
-    });
-
-    it("P2-T2.3: POST body contains client_id", async () => {
-      const holder = await captureBodySetup();
-      const encrypted = await createAnonCookie("body-check-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      await (client as any).startInteractiveLogin({ returnTo: "/" }, req);
-
-      expect(holder.capturedBody!.client_id).toBe("test-id");
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T3: Mint Non-2xx — Login Proceeds, No Token Param, No Throw
-  // ---------------------------------------------------------------------------
-  describe("P2-T3: Mint non-2xx — fail-open", () => {
-    it("P2-T3.1: HTTP 401 from mint → login redirect returned, anon_transfer_token absent", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ error: "invalid_client" }, { status: 401 })
-        )
-      );
-      const encrypted = await createAnonCookie("session-401");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T3.2: HTTP 500 from mint → login proceeds (fail-open)", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ error: "internal_error" }, { status: 500 })
-        )
-      );
-      const encrypted = await createAnonCookie("session-500");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T3.3: anonymousSessionLinked: false in TransactionState when mint returns non-2xx", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ error: "invalid_client" }, { status: 401 })
-        )
-      );
-      const encrypted = await createAnonCookie("session-401");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-    });
-
-    it("P2-T3.4: Response body missing anon_transfer_token → login proceeds, no param", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ token_type: "N_A", expires_in: 30 })
-        )
-      );
-      const encrypted = await createAnonCookie("session-missing-field");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T3.5: anon_transfer_token is a number, not string → treated as absent, login proceeds", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            anon_transfer_token: 42,
-            token_type: "N_A",
-            expires_in: 30
-          })
-        )
-      );
-      const encrypted = await createAnonCookie("session-bad-type");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T4: Mint Network Error — Login Proceeds, No Throw
-  // ---------------------------------------------------------------------------
-  describe("P2-T4: Mint network error — fail-open", () => {
-    it("P2-T4.1: Fetch throws network error → login redirect returned, anon_transfer_token absent", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.error()
-        )
-      );
-      const encrypted = await createAnonCookie("session-network-fail");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T4.2: startInteractiveLogin does not throw when fetch fails", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.error()
-        )
-      );
-      const encrypted = await createAnonCookie("session-network-fail");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      await expect(
-        (client as any).startInteractiveLogin({ returnTo: "/" }, req)
-      ).resolves.toBeDefined();
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T5: No Active Anonymous Session — Login Proceeds, No Mint
-  // ---------------------------------------------------------------------------
-  describe("P2-T5: No active anonymous session", () => {
-    it("P2-T5.1: No auth0_anon cookie → POST /anonymous/token NOT called for mint", async () => {
-      let mintCalled = false;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            if (body.audience === "urn:auth0:anon_transfer") {
-              mintCalled = true;
-            }
-            return HttpResponse.json({ token_type: "N_A", expires_in: 30 });
-          }
-        )
-      );
-      const req = new NextRequest("http://localhost:3000/auth/login"); // no cookie
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect(mintCalled).toBe(false);
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-      const stateMatch = location!.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-    });
-
-    it("P2-T5.2: anonymousSession.enabled: false → no cookie read, no mint, login proceeds", async () => {
-      let mintCalled = false;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            if (body.audience === "urn:auth0:anon_transfer") {
-              mintCalled = true;
-            }
-            return HttpResponse.json({ token_type: "N_A", expires_in: 30 });
-          }
-        )
-      );
-      const disabledClient = makeClient({ enabled: false });
-      const encrypted = await createAnonCookie("should-not-mint");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (disabledClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect(mintCalled).toBe(false);
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T5.3: anon cookie present but session_token absent → NO mint, login proceeds (addenda)", async () => {
-      let mintCalled = false;
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            if (body.audience === "urn:auth0:anon_transfer") {
-              mintCalled = true;
-            }
-            return HttpResponse.json({ token_type: "N_A", expires_in: 30 });
-          }
-        )
-      );
-      const encrypted = await createAnonCookieNoToken();
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect(mintCalled).toBe(false);
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T6: Anon Cookie/Store READ Throws — Login Still Proceeds (P0 Fail-Open)
-  // ---------------------------------------------------------------------------
-  describe("P2-T6: Cookie read throws — fail-open", () => {
-    it("P2-T6.1: Decryption failure → login completes with 302/307", async () => {
-      const wrongSecret = await generateSecret(32);
-      const payload: AnonymousCookiePayload = {
-        session_token: "decryption-fail",
-        access_token: createMockJWT("anon@x"),
-        expires_at: Math.floor(Date.now() / 1000) + 3600
-      };
-      const badCookie = await encrypt(
-        payload,
-        wrongSecret,
-        Math.floor(Date.now() / 1000) + 3600
-      );
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${badCookie}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.has("anon_transfer_token")).toBe(
-        false
-      );
-    });
-
-    it("P2-T6.2: anonymousSessionLinked: false when cookie read throws", async () => {
-      const wrongSecret = await generateSecret(32);
-      const payload: AnonymousCookiePayload = {
-        session_token: "decryption-fail",
-        access_token: createMockJWT("anon@x"),
-        expires_at: Math.floor(Date.now() / 1000) + 3600
-      };
-      const badCookie = await encrypt(
-        payload,
-        wrongSecret,
-        Math.floor(Date.now() / 1000) + 3600
-      );
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${badCookie}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T7: Enterprise Connection Login — Mint FIRES (no client-side gate)
-  // F1 fix: isEnterpriseConnectionLogin guard removed. Auth0 handles EC/passwordless
-  // linking server-side; the SDK mints unconditionally when an anon cookie is present.
-  // ---------------------------------------------------------------------------
-  describe("P2-T7: Enterprise Connection login — mint fires (no client-side gate)", () => {
-    function makeMintSpy(): { mintCalled: boolean } {
-      const spy = { mintCalled: false };
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            if (body.audience === "urn:auth0:anon_transfer") {
-              spy.mintCalled = true;
-              return HttpResponse.json({
-                anon_transfer_token: "mock-transfer-ticket-xyz",
-                token_type: "N_A",
-                expires_in: 30
-              });
-            }
-            return HttpResponse.json({ token_type: "N_A", expires_in: 30 });
-          }
-        )
-      );
-      return spy;
-    }
-
-    it("P2-T7.1: connection: 'samlp' (SAML Enterprise) → mint DOES fire, anon_transfer_token present", async () => {
-      const spy = makeMintSpy();
-      const encrypted = await createAnonCookie("ec-session-samlp");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/", authorizationParameters: { connection: "samlp" } },
-        req
-      );
-
-      expect(spy.mintCalled).toBe(true);
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T7.2: connection: 'waad' (Azure AD / Entra ID) → mint DOES fire", async () => {
-      const spy = makeMintSpy();
-      const encrypted = await createAnonCookie("ec-session-waad");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/", authorizationParameters: { connection: "waad" } },
-        req
-      );
-
-      expect(spy.mintCalled).toBe(true);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T7.3: EC login → anonymousSessionLinked: true (mint succeeds)", async () => {
-      makeMintSpy();
-      const encrypted = await createAnonCookie("ec-session-samlp");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/", authorizationParameters: { connection: "samlp" } },
-        req
-      );
-
-      const location = result.headers.get("location");
-      const stateMatch = location!.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-      expect(txState.payload.anonymousSessionLinked).toBe(true);
-    });
-
-    it("P2-T7.4: connection: 'adfs' → mint fires (no strategy-name gate)", async () => {
-      const spy = makeMintSpy();
-      const encrypted = await createAnonCookie("ec-session-adfs");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/", authorizationParameters: { connection: "adfs" } },
-        req
-      );
-
-      expect(spy.mintCalled).toBe(true);
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T7.5: connection: 'google-oauth2' → mint proceeds (social connection unchanged)", async () => {
-      const encrypted = await createAnonCookie("non-ec-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: { connection: "google-oauth2" }
-        },
-        req
-      );
-
-      const location = result.headers.get("location");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T8: Layer-1 Reserved-Param Stripping
-  // ---------------------------------------------------------------------------
-  describe("P2-T8: Layer-1 reserved-param stripping", () => {
-    it("P2-T8.1: Caller-supplied session_token stripped; SDK's ticket appended", async () => {
-      const encrypted = await createAnonCookie("legitimate-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: { session_token: "attacker-injected-value" }
-        },
-        req
-      );
-
-      const location = result.headers.get("location");
-      expect(location).not.toContain("attacker-injected-value");
-      expect(location).not.toContain("session_token=");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T8.2: Caller-supplied anon_transfer_token stripped; SDK's ticket takes effect", async () => {
-      const encrypted = await createAnonCookie("session-for-strip");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: {
-            anon_transfer_token: "caller-supplied-ticket"
-          }
-        },
-        req
-      );
-
-      const location = result.headers.get("location");
-      expect(location).not.toContain("caller-supplied-ticket");
-      expect(new URL(location!).searchParams.get("anon_transfer_token")).toBe(
-        "mock-transfer-ticket-xyz"
-      );
-    });
-
-    it("P2-T8.3: Caller-supplied session_token, no anon cookie → stripped, no ticket, no throw", async () => {
-      const req = new NextRequest("http://localhost:3000/auth/login"); // no cookie
-
-      const result = await (client as any).startInteractiveLogin(
-        {
-          returnTo: "/",
-          authorizationParameters: { session_token: "attacker-no-cookie" }
-        },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const location = result.headers.get("location");
-      expect(location).not.toContain("session_token=");
-      expect(location).not.toContain("anon_transfer_token=");
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T9: PR #2813 Folded Fixes
-  // ---------------------------------------------------------------------------
-  describe("P2-T9: PR #2813 folded fixes", () => {
-    it("P2-T9.1: expires_in = 0 → createAnonymousSession throws AnonymousSessionError invalid_response", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 0
-          })
-        )
-      );
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies)
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_response");
-        expect(e.message).toContain("expires_in out of bounds");
-      }
-    });
-
-    it("P2-T9.2: expires_in = -1 → throws AnonymousSessionError invalid_response", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: -1
-          })
-        )
-      );
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies)
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_response");
-      }
-    });
-
-    it("P2-T9.3: expires_in = -10 → throws (previously allowed, now rejected by lower-bound)", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: -10
-          })
-        )
-      );
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-
-      await expect(
-        (client as any).createAnonymousSession(req.cookies, res.cookies)
-      ).rejects.toThrow();
-
-      try {
-        await (client as any).createAnonymousSession(req.cookies, res.cookies);
-      } catch (e: any) {
-        expect(e.code).toBe("invalid_response");
-      }
-    });
-
-    it("P2-T9.4: expires_in = 3600 → session created and persisted successfully (regression-free path)", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            token_type: "Bearer",
-            session_token: `session-${Date.now()}`,
-            access_token: createMockJWT("anon@uuid-9999"),
-            expires_in: 3600
-          })
-        )
-      );
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-
-      const session = await (client as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
-      expect(session).toBeDefined();
-      expect(session.id).toContain("anon@");
-    });
-
-    it("P2-T9.5: toPublicSession read path: A5 regression still passes (renewal with malformed sub returns null, no throw)", async () => {
-      // Verify the existing A5 regression still holds after P2 changes
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({
-            token_type: "Bearer",
-            access_token: createMockJWT("user@123"), // non-anon sub
-            expires_in: 3600
-          })
-        )
-      );
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "session-123",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100
-      };
-      const encrypted = await encrypt(expiredPayload, secret, now + 3600);
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session",
-        { headers: { cookie: `auth0_anon=${encrypted}` } }
-      );
-
-      const res = await (client as any).handleGetAnonymousSession(req);
       expect(res.status).toBe(204);
     });
 
-    it("P2-T9.6: toCookiePayload merge precedence — server session_token and metadata win", async () => {
-      server.use(
-        http.post(
-          `https://${defaultDomain}/anonymous/token`,
-          async ({ request }) => {
-            const body = (await request.json()) as Record<string, unknown>;
-            if (
-              body.session_token &&
-              body.audience !== "urn:auth0:anon_transfer"
-            ) {
-              // RENEW mode: return server-rotated session_token and metadata
-              return HttpResponse.json({
-                token_type: "Bearer",
-                session_token: "rotated-by-server",
-                access_token: createMockJWT("anon@uuid-rotated"),
-                expires_in: 3600,
-                metadata: { server: "wins" }
-              });
-            }
-            return HttpResponse.json({
-              token_type: "Bearer",
-              session_token: `s-${Date.now()}`,
-              access_token: createMockJWT("anon@uuid"),
-              expires_in: 3600
-            });
-          }
-        )
-      );
+    // Differs from main: AN-5 the cookie lifetime is fixed (createdAt + maxAge), not rolling.
+    it("does not extend the cookie lifetime on a renewal", async () => {
+      const { browser } = await expiredSession();
 
-      const now = Math.floor(Date.now() / 1000);
-      const expiredPayload: AnonymousCookiePayload = {
-        session_token: "prior-session-token",
-        access_token: createMockJWT("anon@uuid-9999", -100),
-        expires_at: now - 100,
-        metadata: { caller: "value" }
-      };
-      const encrypted = await encrypt(expiredPayload, secret, now + 3600);
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session",
-        { headers: { cookie: `auth0_anon=${encrypted}` } }
-      );
+      const res = await browser.get(ROUTE);
 
-      const res = await (client as any).handleGetAnonymousSession(req);
+      const [cookie] = anonCookiesSet(res);
+      expect(cookie.maxAge).toBeLessThan(2592000);
+      expect(cookie.maxAge).toBeGreaterThan(2592000 - 3700);
+    });
+
+    // Differs from main: AN-11 an expired anonymous token is renewed tokenRefreshBuffer early.
+    it("renews tokenRefreshBuffer seconds before the access token expires", async () => {
+      const browser = new Browser(
+        createClient({
+          anonymousSession: { enabled: true },
+          tokenRefreshBuffer: 120
+        })
+      );
+      await createAnonymous(browser);
+      fakeDate().advance(3600 - 60);
+
+      await browser.get(ROUTE);
+
+      expect(anon.callsOf("renew")).toHaveLength(1);
+    });
+  });
+
+  describe("errors", () => {
+    it.each([
+      ["session_expired", 400, 400],
+      ["invalid_session_token", 400, 400],
+      ["invalid_client", 401, 401],
+      ["feature_not_enabled", 403, 403],
+      ["unauthorized_client", 403, 403],
+      ["server_error", 500, 500],
+      ["invalid_target", 400, 400],
+      ["invalid_scope", 400, 400],
+      ["invalid_request", 400, 400]
+    ])(
+      "answers %s from the renewal with status %i",
+      async (code, authStatus, status) => {
+        const { browser } = await expiredSession();
+        anon.renew = () => anonymousError(authStatus, code, `about ${code}`);
+
+        const res = await browser.get(ROUTE);
+
+        expect(res.status).toBe(status);
+        const body = await res.json();
+        expect(body.error).toBe(code);
+        expect(typeof body.error_description).toBe("string");
+        expect(res.headers.get("cache-control")).toBe(NO_STORE);
+      }
+    );
+
+    it.each(["session_expired", "invalid_session_token"])(
+      "deletes the anonymous cookie when Auth0 answers %s",
+      async (code) => {
+        const { browser } = await expiredSession();
+        anon.renew = () => anonymousError(400, code);
+
+        const res = await browser.get(ROUTE);
+
+        expect(res.status).toBe(400);
+        expect(anonCookiesDeleted(res).length).toBeGreaterThan(0);
+        expect(anonymousCookieNames(browser)).toEqual([]);
+      }
+    );
+
+    it.each([
+      ["invalid_client", 401],
+      ["feature_not_enabled", 403],
+      ["server_error", 500]
+    ])(
+      "keeps the anonymous cookie when Auth0 answers %s",
+      async (code, status) => {
+        const { browser } = await expiredSession();
+        const before = anonymousCookieNames(browser);
+        anon.renew = () => anonymousError(status, code);
+
+        const res = await browser.get(ROUTE);
+
+        expect(anonCookiesDeleted(res)).toEqual([]);
+        expect(anonymousCookieNames(browser)).toEqual(before);
+      }
+    );
+
+    it("answers 400 with the unknown code for a code it does not know", async () => {
+      const { browser } = await expiredSession();
+      anon.renew = () => anonymousError(400, "weird_code");
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("weird_code");
+    });
+
+    // Differs from main: AN-8 a non-JSON error answer is server_error (500); main kept http_<status>.
+    it("answers server_error for an error answer that is not JSON", async () => {
+      const { browser } = await expiredSession();
+      anon.renew = () => new Response("bad gateway", { status: 502 });
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(500);
+      expect((await res.json()).error).toBe("server_error");
+    });
+
+    it("lets a session that cannot be renewed be created again", async () => {
+      const { browser } = await expiredSession();
+      anon.renew = () => anonymousError(400, "session_expired");
+      await browser.get(ROUTE);
+
+      const { session } = await createAnonymous(browser);
+
+      expect(session.id).toMatch(/^anon@/);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+  });
+});
+
+describe("POST /auth/anonymous-session/logout", () => {
+  it("answers 200 { ok: true } and deletes the anonymous cookie", async () => {
+    const browser = new Browser(enabledClient());
+    await createAnonymous(browser);
+
+    const res = await browser.post(LOGOUT_ROUTE);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(anonCookiesDeleted(res).length).toBeGreaterThan(0);
+    expect(anonymousCookieNames(browser)).toEqual([]);
+    expect(res.headers.get("cache-control")).toBe(NO_STORE);
+  });
+
+  it("makes the GET route answer 204 afterwards", async () => {
+    const browser = new Browser(enabledClient());
+    await createAnonymous(browser);
+    await browser.post(LOGOUT_ROUTE);
+
+    expect((await browser.get(ROUTE)).status).toBe(204);
+  });
+
+  it("answers 200 when there is no session", async () => {
+    const browser = new Browser(enabledClient());
+
+    const res = await browser.post(LOGOUT_ROUTE);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("can be called twice", async () => {
+    const browser = new Browser(enabledClient());
+    await createAnonymous(browser);
+
+    expect((await browser.post(LOGOUT_ROUTE)).status).toBe(200);
+    expect((await browser.post(LOGOUT_ROUTE)).status).toBe(200);
+  });
+
+  it("deletes every chunk of a large anonymous cookie", async () => {
+    const browser = new Browser(enabledClient());
+    anon.create = () => ({
+      token_type: "Bearer",
+      session_token: "session-big",
+      access_token: mockJwt("anon@uuid-big", 3600, { pad: "x".repeat(9000) }),
+      expires_in: 3600
+    });
+    await createAnonymous(browser);
+    const stored = anonymousCookieNames(browser);
+    expect(stored.length).toBeGreaterThan(1);
+
+    const res = await browser.post(LOGOUT_ROUTE);
+
+    expect(res.status).toBe(200);
+    for (const name of stored) {
+      expect(deletedCookies(res)).toContain(name);
+    }
+    expect(anonymousCookieNames(browser)).toEqual([]);
+  });
+
+  // Differs from main: AN-4 no request to Auth0 /anonymous/logout (main posted it).
+  it("sends no request to Auth0", async () => {
+    const browser = new Browser(enabledClient());
+    await createAnonymous(browser);
+
+    await browser.post(LOGOUT_ROUTE);
+
+    expect(anon.logoutCalls).toEqual([]);
+  });
+
+  it.each([
+    ["400", () => anonymousError(400, "invalid_token")],
+    ["500", () => anonymousError(500, "server_error")]
+  ])(
+    "answers 200 and deletes the cookie when Auth0's logout fails with %s",
+    async (_status, failure) => {
+      anon.logout = failure;
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const res = await browser.post(LOGOUT_ROUTE);
 
       expect(res.status).toBe(200);
-      const anonCookie = res.cookies.get("auth0_anon");
-      expect(anonCookie).toBeTruthy();
-      const decrypted = await decrypt<AnonymousCookiePayload>(
-        anonCookie!.value,
-        secret
-      );
-      expect(decrypted).toBeTruthy();
-      expect(decrypted!.payload.session_token).toBe("rotated-by-server");
-      expect(decrypted!.payload.metadata).toEqual({ server: "wins" });
-    });
+      expect(anonymousCookieNames(browser)).toEqual([]);
+    }
+  );
 
-    // P2-T9.7 (runtime barrel check) deleted. Compile-time coverage:
-    // `pnpm tsc --noEmit` catches any import of AnonymousCookiePayload,
-    // AnonymousTokenResponse, or isRecoverableAnonymousError from the public
-    // barrel — the symbols do not exist there and tsc will error.
+  it("does not touch the user session", async () => {
+    const client = enabledClient();
+    const browser = new Browser(client);
+    await login(browser);
+    await createAnonymous(browser);
+
+    await browser.post(LOGOUT_ROUTE);
+
+    expect((await client.getSession(browser.request("/")))?.user.sub).toBe(
+      FLOW.sub
+    );
   });
+});
 
-  // ---------------------------------------------------------------------------
-  // Suite P2-T10: clearAnonymousSessionOnLogin
-  // F2+F4 fix: clear moved from login initiation to handleCallback (successful
-  // code exchange). Abandoned logins (no callback) leave the anon cookie intact.
-  // ---------------------------------------------------------------------------
-  describe("P2-T10: clearAnonymousSessionOnLogin (clear at callback, not login)", () => {
-    it("P2-T10.1: Default config (omitted → defaults true) → anon cookie NOT cleared at login initiation (moved to callback)", async () => {
-      // With F2/F4 fix, the clear is at callback, so login redirect must NOT delete the cookie.
-      const encrypted = await createAnonCookie("session-to-clear-default");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
+describe("client.createAnonymousSession", () => {
+  describe("the session and the cookie", () => {
+    it("returns id, accessToken and expiresAt, and the id is the access token's sub", async () => {
+      const browser = new Browser(enabledClient());
 
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
+      const { session } = await createAnonymous(browser);
+
+      expect(session.id).toMatch(/^anon@/);
+      const [, payload] = session.accessToken.split(".");
+      expect(JSON.parse(Buffer.from(payload, "base64url").toString()).sub).toBe(
+        session.id
       );
-
-      const setCookies = result.headers.getSetCookie();
-      const anonDeletions = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      // Cookie is preserved at login; will only be cleared at successful callback
-      expect(anonDeletions.length).toBe(0);
+      expect(session.expiresAt).toBeGreaterThan(Date.now() / 1000);
+      expect(session).not.toHaveProperty("sessionToken");
     });
 
-    it("P2-T10.2: clearAnonymousSessionOnLogin: true → anon cookie NOT cleared at login redirect (preserved for abandoned-login safety)", async () => {
-      const clearClient = makeClient({
-        enabled: true,
-        clearAnonymousSessionOnLogin: true
-      });
-      const encrypted = await createAnonCookie("session-to-clear-explicit");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
+    it("writes the cookie HttpOnly, Lax, Secure, on `/`, for 30 days", async () => {
+      const browser = new Browser(enabledClient());
 
-      const result = await (clearClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
+      const { res } = await createAnonymous(browser);
 
-      const setCookies = result.headers.getSetCookie();
-      const anonDeletions = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      expect(anonDeletions.length).toBe(0);
-    });
-
-    it("P2-T10.3: clearAnonymousSessionOnLogin: false → auth0_anon cookie NOT cleared at login or callback", async () => {
-      const keepClient = makeClient({
-        enabled: true,
-        clearAnonymousSessionOnLogin: false
-      });
-      const encrypted = await createAnonCookie("session-to-keep");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (keepClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const setCookies = result.headers.getSetCookie();
-      const anonDeletions = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      expect(anonDeletions.length).toBe(0);
-    });
-
-    it("P2-T10.4: clearAnonymousSessionOnLogin: true with no anon cookie → no error (no-op)", async () => {
-      const req = new NextRequest("http://localhost:3000/auth/login"); // no cookie
-
-      await expect(
-        (client as any).startInteractiveLogin({ returnTo: "/" }, req)
-      ).resolves.toBeDefined();
-
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-      expect([302, 307]).toContain(result.status);
-    });
-
-    it("P2-T10.5: clearAnonymousSessionOnLogin=true with mint failure → anon cookie NOT cleared at login (preserved until callback)", async () => {
-      // With F2/F4 fix, even when mint fails, cookie is preserved at login initiation
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ error: "invalid_client" }, { status: 401 })
-        )
-      );
-      const clearClient = makeClient({
-        enabled: true,
-        clearAnonymousSessionOnLogin: true
-      });
-      const encrypted = await createAnonCookie("session-mint-fail-clear");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const result = await (clearClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(result.status);
-      const setCookies = result.headers.getSetCookie();
-      const anonDeletions = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      // Cookie preserved at login, even when mint fails
-      expect(anonDeletions.length).toBe(0);
-    });
-
-    it("P2-T10.6: Abandoned login (no callback) → anon cookie intact (login does not delete it)", async () => {
-      // F4: login initiation no longer clears the cookie, so an abandoned login
-      // (user never completes auth) leaves the anon cookie available.
-      const encrypted = await createAnonCookie("abandoned-session-cookie");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-
-      const loginResult = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      expect([302, 307]).toContain(loginResult.status);
-      // No Set-Cookie for anon cookie deletion — cookie survives login initiation
-      const setCookies = loginResult.headers.getSetCookie();
-      const anonDeletions = setCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      expect(anonDeletions.length).toBe(0);
-      // (No callback → cookie remains intact in the browser)
-    });
-
-    it("P2-T10.7: handleCallback clears anon cookie with full cookie attributes (not just name)", async () => {
-      // F2: deleteChunkedCookie in handleCallback passes {path,domain,secure,sameSite,httpOnly}
-      // from anonymousCookieOptions so Chromium 124+ properly matches the cookie for deletion.
-      // We verify by driving handleCallback through a full OAuth mock.
-      const keyPair = await jose.generateKeyPair("RS256");
-
-      // Client with custom fetch that mocks the AS
-      const mockFetch = vi.fn(
-        async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(
-            typeof input === "string"
-              ? input
-              : input instanceof Request
-                ? input.url
-                : input.toString()
-          );
-          if (url.pathname === "/.well-known/openid-configuration") {
-            return Response.json({
-              issuer: `https://${defaultDomain}/`,
-              authorization_endpoint: `https://${defaultDomain}/authorize`,
-              token_endpoint: `https://${defaultDomain}/oauth/token`,
-              userinfo_endpoint: `https://${defaultDomain}/userinfo`,
-              jwks_uri: `https://${defaultDomain}/.well-known/jwks.json`
-            });
-          }
-          if (url.pathname === "/.well-known/jwks.json") {
-            const publicJwk = await jose.exportJWK(keyPair.publicKey);
-            return Response.json({ keys: [{ ...publicJwk, kid: "test-key" }] });
-          }
-          if (url.pathname === "/oauth/token") {
-            // Extract nonce from transaction cookie to satisfy id_token validation
-            const nonce = (init as any)?._nonce ?? "nonce-placeholder";
-            const idToken = await new jose.SignJWT({ nonce })
-              .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-              .setSubject("user_123")
-              .setIssuedAt()
-              .setIssuer(`https://${defaultDomain}/`)
-              .setAudience("test-id")
-              .setExpirationTime("2h")
-              .sign(keyPair.privateKey);
-            return Response.json({
-              token_type: "Bearer",
-              access_token: "at_123",
-              id_token: idToken,
-              expires_in: 86400
-            });
-          }
-          if (url.pathname === "/anonymous/token") {
-            return Response.json({
-              anon_transfer_token: "mock-ticket-xyz",
-              token_type: "N_A",
-              expires_in: 30
-            });
-          }
-          throw new Error(`Unmocked URL: ${url.pathname}`);
-        }
-      );
-
-      const cbClient = new (client.constructor as any)({
-        domain: defaultDomain,
-        clientId: "test-id",
-        clientSecret: "test-secret",
-        appBaseUrl: "http://localhost:3000",
-        secret,
-        routes: {
-          login: "/auth/login",
-          logout: "/auth/logout",
-          callback: "/auth/callback",
-          backChannelLogout: "/auth/backchannel-logout",
-          onError: undefined
-        },
-        transactionStore: new (
-          await import("./transaction-store.js")
-        ).TransactionStore({ secret, cookieOptions: { secure: false } }),
-        sessionStore: new (
-          await import("./session/stateless-session-store.js")
-        ).StatelessSessionStore({
-          secret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
-        anonymousSession: { enabled: true },
-        fetch: mockFetch
-      });
-
-      // Step 1: initiate login with anon cookie present
-      const encrypted = await createAnonCookie("callback-clear-session");
-      const loginReq = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
-      const loginRes = await (cbClient as any).startInteractiveLogin(
-        { returnTo: "/" },
-        loginReq
-      );
-      expect([302, 307]).toContain(loginRes.status);
-
-      // Step 2: extract state, nonce, and transaction cookie
-      const location = loginRes.headers.get("location")!;
-      const authorizeUrl = new URL(location);
-      const state = authorizeUrl.searchParams.get("state")!;
-      const nonce = authorizeUrl.searchParams.get("nonce")!;
-      const txCookie = loginRes.headers
-        .getSetCookie()
-        .find((c: string) => c.startsWith("__txn_"));
-      expect(txCookie).toBeTruthy();
-
-      // Patch mockFetch to inject nonce into /oauth/token responses
-      mockFetch.mockImplementation(async (input: RequestInfo | URL) => {
-        const url = new URL(
-          typeof input === "string"
-            ? input
-            : input instanceof Request
-              ? input.url
-              : input.toString()
-        );
-        if (url.pathname === "/.well-known/openid-configuration") {
-          return Response.json({
-            issuer: `https://${defaultDomain}/`,
-            authorization_endpoint: `https://${defaultDomain}/authorize`,
-            token_endpoint: `https://${defaultDomain}/oauth/token`,
-            userinfo_endpoint: `https://${defaultDomain}/userinfo`,
-            jwks_uri: `https://${defaultDomain}/.well-known/jwks.json`
-          });
-        }
-        if (url.pathname === "/.well-known/jwks.json") {
-          const publicJwk = await jose.exportJWK(keyPair.publicKey);
-          return Response.json({
-            keys: [{ ...publicJwk, kid: "test-key" }]
-          });
-        }
-        if (url.pathname === "/oauth/token") {
-          const idToken = await new jose.SignJWT({ nonce })
-            .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-            .setSubject("user_123")
-            .setIssuedAt()
-            .setIssuer(`https://${defaultDomain}/`)
-            .setAudience("test-id")
-            .setExpirationTime("2h")
-            .sign(keyPair.privateKey);
-          return Response.json({
-            token_type: "Bearer",
-            access_token: "at_123",
-            id_token: idToken,
-            expires_in: 86400
-          });
-        }
-        throw new Error(`Unmocked: ${url.pathname}`);
-      });
-
-      // Step 3: simulate callback with auth code
-      const txCookieValue = txCookie!.split(";")[0]; // name=value only
-      const callbackReq = new NextRequest(
-        `http://localhost:3000/auth/callback?code=auth-code&state=${encodeURIComponent(state)}`,
-        { headers: { cookie: `${txCookieValue}; auth0_anon=${encrypted}` } }
-      );
-
-      const callbackRes = await cbClient.handleCallback(callbackReq);
-
-      // Step 4: verify anon cookie is cleared with cookie attributes in the callback response
-      const callbackSetCookies = callbackRes.headers.getSetCookie();
-      const anonDeletions = callbackSetCookies.filter(
-        (c: string) => c.startsWith("auth0_anon") && c.includes("Max-Age=0")
-      );
-      expect(anonDeletions.length).toBeGreaterThan(0);
-
-      // F2 assertion: deletion header must include cookie-attribute directives
-      // (not just name=; Max-Age=0). HttpOnly and Path are set by anonymousCookieOptions defaults.
-      const deletionHeader = anonDeletions[0];
-      expect(deletionHeader).toMatch(/HttpOnly/i);
-      expect(deletionHeader).toMatch(/Path=/i);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // Suite P2-T11: F3 digest-ordering — digest throws → all three unset
-  // ---------------------------------------------------------------------------
-  describe("P2-T11: F3 digest ordering — digest throws → fail-open", () => {
-    it("P2-T11.1: mint succeeds but digestAnonymousSessionToken throws → anonymousSessionLinked stays false, no ticket appended, login proceeds", async () => {
-      // digestAnonymousSessionToken (module-level in auth-client.ts) calls
-      //   crypto.subtle.digest("SHA-256", new TextEncoder().encode(sessionToken))
-      // We spy on the real crypto.subtle.digest with a content-matching
-      // implementation that rejects ONLY when the input decodes to our specific
-      // session token string, and delegates every other call (PKCE code-challenge,
-      // etc.) to the real implementation. This avoids the race with
-      // oauth.calculatePKCECodeChallenge, which also calls crypto.subtle.digest
-      // before the anonymous-session try/catch block runs.
-      const SESSION_TOKEN = "digest-throw-session";
-      const realDigest = crypto.subtle.digest.bind(crypto.subtle);
-      const digestSpy = vi
-        .spyOn(crypto.subtle, "digest")
-        .mockImplementation((algorithm, data) => {
-          // Detect the digestAnonymousSessionToken call by its UTF-8 encoded input.
-          // The PKCE code-verifier (random alphanumeric) and other callers pass binary
-          // data whose UTF-8 decoded form will never equal SESSION_TOKEN.
-          const decoded = new TextDecoder().decode(
-            data as ArrayBuffer | ArrayBufferView
-          );
-          if (decoded === SESSION_TOKEN) {
-            return Promise.reject(new Error("digest-fail-injected"));
-          }
-          return realDigest(algorithm, data);
+      const cookies = anonCookiesSet(res);
+      expect(cookies.length).toBeGreaterThan(0);
+      for (const cookie of cookies) {
+        expect(cookie).toMatchObject({
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          secure: true,
+          maxAge: 2592000
         });
-
-      try {
-        const encrypted = await createAnonCookie(SESSION_TOKEN);
-        const req = new NextRequest("http://localhost:3000/auth/login", {
-          headers: { cookie: `auth0_anon=${encrypted}` }
-        });
-
-        const result = await (client as any).startInteractiveLogin(
-          { returnTo: "/" },
-          req
-        );
-
-        // (c) login still proceeds fail-open: redirect is returned
-        expect([302, 307]).toContain(result.status);
-
-        const location = result.headers.get("location")!;
-
-        // (b) no anon_transfer_token param appended to the /authorize URL
-        const authorizeUrl = new URL(location);
-        expect(authorizeUrl.searchParams.has("anon_transfer_token")).toBe(
-          false
-        );
-
-        // (a) anonymousSessionLinked is NOT true in the saved transaction
-        const stateMatch = location.match(/state=([^&]+)/);
-        const txState = await (client as any).transactionStore.get(
-          result.cookies,
-          decodeURIComponent(stateMatch![1])
-        );
-        expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-        expect(txState.payload.anonymousSessionRef).toBeUndefined();
-      } finally {
-        // Always restore so the spy does not leak into other tests
-        digestSpy.mockRestore();
+        expect(cookie.domain).toBeUndefined();
       }
     });
 
-    it("P2-T11.2: mint null (fail-open) → anonymousSessionLinked false, anonymousSessionRef undefined", async () => {
-      // When mint returns null, neither linked nor ref should be set
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, () =>
-          HttpResponse.json({ error: "unavailable" }, { status: 503 })
+    // Differs from main: AN-1 the cookie is auth0_anon__0 (engine encryption); main wrote auth0_anon.
+    it("stores a small session in auth0_anon__0", async () => {
+      const browser = new Browser(enabledClient());
+
+      await createAnonymous(browser);
+
+      expect(anonymousCookieNames(browser)).toEqual(["auth0_anon__0"]);
+    });
+
+    it("applies the cookie maxAge option", async () => {
+      const browser = new Browser(enabledClient({ cookie: { maxAge: 7200 } }));
+
+      const { res } = await createAnonymous(browser);
+
+      expect(anonCookiesSet(res)[0].maxAge).toBe(7200);
+    });
+
+    it("applies the cookie name option", async () => {
+      const browser = new Browser(
+        enabledClient({ cookie: { name: "my_anon" } })
+      );
+
+      await createAnonymous(browser);
+
+      expect(anonymousCookieNames(browser, "my_anon").length).toBeGreaterThan(
+        0
+      );
+      expect(anonymousCookieNames(browser)).toEqual([]);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+
+    it("applies the sameSite and secure options", async () => {
+      const browser = new Browser(
+        enabledClient({ cookie: { sameSite: "strict", secure: false } })
+      );
+
+      const { res } = await createAnonymous(browser);
+
+      const [cookie] = anonCookiesSet(res);
+      expect(cookie.sameSite).toBe("strict");
+      expect(cookie.secure).toBeFalsy();
+    });
+
+    it("forces Secure on when appBaseUrl is https, even with secure: false", async () => {
+      const client = enabledClient(
+        { cookie: { secure: false } },
+        { appBaseUrl: "https://app.example.com" }
+      );
+      const browser = new Browser(client, "https://app.example.com");
+
+      const { res } = await createAnonymous(browser);
+
+      expect(anonCookiesSet(res)[0].secure).toBe(true);
+    });
+
+    it("refuses an insecure anonymous cookie in production without an appBaseUrl", () => {
+      vi.stubEnv("NODE_ENV", "production");
+
+      expect(() =>
+        createClient({
+          appBaseUrl: undefined,
+          anonymousSession: { enabled: true, cookie: { secure: false } }
+        } as never)
+      ).toThrow(InvalidConfigurationError);
+    });
+
+    // Differs from main: AN-1/CH-3 main's unchunked auth0_anon cookie is deleted at the first save.
+    it("deletes a leftover auth0_anon cookie when it saves the session", async () => {
+      const browser = new Browser(enabledClient());
+      browser.cookies.set("auth0_anon", "left-by-an-older-version");
+
+      const { res } = await createAnonymous(browser);
+
+      expect(deletedCookies(res)).toContain("auth0_anon");
+      expect(browser.cookies.has("auth0_anon")).toBe(false);
+    });
+
+    it("replaces an existing session with a new one", async () => {
+      const browser = new Browser(enabledClient());
+      const first = await createAnonymous(browser);
+
+      const second = await createAnonymous(browser);
+
+      expect(second.session.id).not.toBe(first.session.id);
+      expect((await (await browser.get(ROUTE)).json()).id).toBe(
+        second.session.id
+      );
+    });
+
+    it("works with a Pages Router request and a NextResponse", async () => {
+      const { pagesRequest } = await import("../test/access-token-helpers.js");
+      const browser = new Browser(enabledClient());
+      const res = NextResponse.next();
+
+      const session = await browser.client.createAnonymousSession(
+        pagesRequest(browser) as never,
+        res
+      );
+      browser.apply(res);
+
+      expect(session.id).toMatch(/^anon@/);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+  });
+
+  describe("the Server Action form", () => {
+    it("creates the session and writes the cookie through cookies()", async () => {
+      const browser = new Browser(enabledClient());
+      const jar = useAppRouterCookies(browser);
+
+      const session = await browser.client.createAnonymousSession({
+        metadata: { source: "action" }
+      });
+
+      expect(session.id).toMatch(/^anon@/);
+      expect(session.metadata).toEqual({ source: "action" });
+      expect(jar.writes.length).toBeGreaterThan(0);
+      expect(anonymousCookieNames(browser).length).toBeGreaterThan(0);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+
+    it("throws when the cookie store cannot be written (a Server Component)", async () => {
+      const browser = new Browser(enabledClient());
+      useAppRouterCookies(browser, { readOnly: true });
+
+      const error = await rejection(browser.client.createAnonymousSession());
+
+      expect(error).toBeInstanceOf(Error);
+    });
+
+    it("throws a TypeError when the request has no response", async () => {
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(
+        (
+          browser.client.createAnonymousSession as (
+            req: unknown
+          ) => Promise<unknown>
+        ).call(browser.client, browser.request("/"))
+      );
+
+      expect(error).toBeInstanceOf(TypeError);
+      expect(error.message).toContain("'res' argument is missing");
+    });
+  });
+
+  describe("the request to Auth0", () => {
+    it("sends the client id and no session token and no metadata", async () => {
+      const browser = new Browser(enabledClient());
+
+      await createAnonymous(browser);
+
+      const [create] = anon.callsOf("create");
+      expect(create.body.client_id).toBe(FLOW.clientId);
+      expect(create.body).not.toHaveProperty("session_token");
+      expect(create.body).not.toHaveProperty("metadata");
+    });
+
+    it("posts to /anonymous/token of the tenant", async () => {
+      const browser = new Browser(enabledClient());
+
+      await createAnonymous(browser);
+
+      expect(tenant.requests).toContain(
+        `POST https://${tenant.domain}/anonymous/token`
+      );
+    });
+
+    it("sends the metadata as given", async () => {
+      const browser = new Browser(enabledClient());
+      const metadata = { cart: { items: 2 }, prefs: { theme: "dark" } };
+
+      await createAnonymous(browser, { metadata });
+
+      expect(anon.callsOf("create")[0].body.metadata).toEqual(metadata);
+    });
+
+    it("sends the call's audience and scope over the configured ones", async () => {
+      const browser = new Browser(
+        enabledClient({ audience: "https://api.example.com", scope: "a b" })
+      );
+
+      await createAnonymous(browser, {
+        audience: "https://other.example.com",
+        scope: "c"
+      });
+
+      const [create] = anon.callsOf("create");
+      expect(create.body.audience).toBe("https://other.example.com");
+      expect(create.body.scope).toBe("c");
+    });
+
+    // Differs from main: AN-9 the metadata that was sent is kept, Auth0's answer is not read.
+    it("returns the metadata that was sent when Auth0 answers other metadata", async () => {
+      const browser = new Browser(enabledClient());
+      anon.create = () => ({
+        token_type: "Bearer",
+        session_token: "session-1",
+        access_token: mockJwt("anon@uuid-1", 3600),
+        expires_in: 3600,
+        metadata: { server: "wins" }
+      });
+
+      const { session } = await createAnonymous(browser, {
+        metadata: { sent: "value" }
+      });
+
+      expect(session.metadata).toEqual({ sent: "value" });
+    });
+
+    // AN-13 the GET route serves the token of the audience the session was created for, as on main.
+    it("serves the token of the audience the session was created for when another is configured", async () => {
+      const browser = new Browser(
+        enabledClient({ audience: "https://api.example.com" })
+      );
+      await createAnonymous(browser, { audience: "https://other.example.com" });
+
+      const res = await browser.get(ROUTE);
+
+      expect(res.status).toBe(200);
+      expect(anon.callsOf("renew")).toHaveLength(0);
+    });
+  });
+
+  describe("metadata checks (before any request)", () => {
+    it("accepts metadata of exactly 1024 bytes", async () => {
+      const browser = new Browser(enabledClient());
+      const metadata = { m: "x".repeat(1016) };
+      expect(new TextEncoder().encode(JSON.stringify(metadata)).length).toBe(
+        1024
+      );
+
+      const { session } = await createAnonymous(browser, { metadata });
+
+      expect(session.id).toMatch(/^anon@/);
+    });
+
+    it("rejects metadata of 1025 bytes with metadata_too_large and sends nothing", async () => {
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(
+        createAnonymous(browser, { metadata: { m: "x".repeat(1017) } })
+      );
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("metadata_too_large");
+      expect(error.message).toMatch(/metadata.*1KB/i);
+      expect(anon.calls).toEqual([]);
+      expect(browser.cookies.size).toBe(0);
+    });
+
+    it("counts bytes, not characters", async () => {
+      const browser = new Browser(enabledClient());
+      const metadata = { data: "\u{1F600}".repeat(260) };
+      const json = JSON.stringify(metadata);
+      expect(json.length).toBeLessThanOrEqual(1024);
+      expect(new TextEncoder().encode(json).length).toBeGreaterThan(1024);
+
+      const error = await rejection(createAnonymous(browser, { metadata }));
+
+      expect(error.code).toBe("metadata_too_large");
+      expect(anon.calls).toEqual([]);
+    });
+
+    it.each([
+      ["a string", "invalid-string"],
+      ["an array", [1, 2, 3]],
+      ["a number", 42],
+      ["null", null]
+    ])(
+      "rejects metadata that is %s with invalid_request",
+      async (_n, value) => {
+        const browser = new Browser(enabledClient());
+
+        const error = await rejection(
+          createAnonymous(browser, { metadata: value as never })
+        );
+
+        expect(error.code).toBe("invalid_request");
+        expect(error.message).toContain("plain object");
+        expect(anon.calls).toEqual([]);
+      }
+    );
+  });
+
+  describe("errors", () => {
+    it("throws unauthorized_client without a request when the feature is off", async () => {
+      const browser = new Browser(
+        createClient({ anonymousSession: { enabled: false } })
+      );
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("unauthorized_client");
+      expect(error.message).toMatch(/not enabled/);
+      expect(anon.calls).toEqual([]);
+    });
+
+    it("throws invalid_client when Auth0 refuses the client", async () => {
+      anon.create = () => anonymousError(401, "invalid_client");
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("invalid_client");
+      expect(browser.cookies.size).toBe(0);
+    });
+
+    it("carries Auth0's description and the body as cause", async () => {
+      anon.create = () =>
+        anonymousError(
+          403,
+          "feature_not_enabled",
+          "Anonymous sessions not enabled for this tenant"
+        );
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.code).toBe("feature_not_enabled");
+      expect(error.description).toBe(
+        "Anonymous sessions not enabled for this tenant"
+      );
+      expect(error.cause).toBeTruthy();
+    });
+
+    it.each(["unauthorized_client", "invalid_target", "invalid_scope"])(
+      "throws %s as the code Auth0 answered",
+      async (code) => {
+        anon.create = () => anonymousError(400, code, "because");
+        const browser = new Browser(enabledClient());
+
+        const error = await rejection(createAnonymous(browser));
+
+        expect(error.code).toBe(code);
+      }
+    );
+
+    it("throws for an error answer with an unknown code", async () => {
+      anon.create = () => anonymousError(500, "internal_error");
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("internal_error");
+    });
+
+    // Differs from main: AN-8 a non-JSON error is server_error (main: http_<status>).
+    it("throws server_error for an error answer that is not JSON", async () => {
+      anon.create = () => new Response("bad gateway", { status: 502 });
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("server_error");
+    });
+
+    it("throws when the network fails", async () => {
+      tenant.server.use(
+        http.post(/^https:\/\/flow-\d+\.auth0\.com\/anonymous\/token$/, () =>
+          HttpResponse.error()
         )
       );
+      const browser = new Browser(enabledClient());
 
-      const encrypted = await createAnonCookie("mint-null-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
-      });
+      const error = await rejection(createAnonymous(browser));
 
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
-      );
-
-      const location = result.headers.get("location")!;
-      const stateMatch = location.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
-      );
-
-      // Both must be unset together
-      expect(txState.payload.anonymousSessionLinked || false).toBe(false);
-      expect(txState.payload.anonymousSessionRef).toBeUndefined();
+      expect(error).toBeInstanceOf(Error);
+      expect(browser.cookies.size).toBe(0);
     });
 
-    it("P2-T11.3: mint succeeds and digest succeeds → anonymousSessionLinked true, anonymousSessionRef set (64-char hex)", async () => {
-      // Success path: when both mint and digest succeed, all three fields must
-      // be set atomically (ref set, linked = true, ticket appended to URL).
-      const encrypted = await createAnonCookie("digest-success-session");
-      const req = new NextRequest("http://localhost:3000/auth/login", {
-        headers: { cookie: `auth0_anon=${encrypted}` }
+    // Differs from main: AN-8 a missing session_token is server_error (main: invalid_response).
+    it("throws AnonymousSessionError when the answer has no session_token", async () => {
+      anon.create = () => ({
+        token_type: "Bearer",
+        access_token: mockJwt("anon@uuid-1", 3600),
+        expires_in: 3600
       });
+      const browser = new Browser(enabledClient());
 
-      const result = await (client as any).startInteractiveLogin(
-        { returnTo: "/" },
-        req
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("server_error");
+      expect(browser.cookies.size).toBe(0);
+    });
+
+    // Differs from main: AN-8/AN-14 an unusable expires_in is server_error (main: invalid_response).
+    it.each([0, -1, -10, 999999999])(
+      "throws AnonymousSessionError for expires_in %s",
+      async (expiresIn) => {
+        anon.create = () => ({
+          token_type: "Bearer",
+          session_token: "session-x",
+          access_token: mockJwt("anon@uuid-x", 3600),
+          expires_in: expiresIn
+        });
+        const browser = new Browser(enabledClient());
+
+        const error = await rejection(createAnonymous(browser));
+
+        expect(error.name).toBe("AnonymousSessionError");
+        expect(error.code).toBe("server_error");
+        expect(browser.cookies.size).toBe(0);
+      }
+    );
+
+    it("throws invalid_session_token when the access token is not for an anonymous identity", async () => {
+      anon.create = () => ({
+        token_type: "Bearer",
+        session_token: "session-x",
+        access_token: mockJwt("user@123", 3600),
+        expires_in: 3600
+      });
+      const browser = new Browser(enabledClient());
+
+      const error = await rejection(createAnonymous(browser));
+
+      expect(error.name).toBe("AnonymousSessionError");
+      expect(error.code).toBe("invalid_session_token");
+    });
+  });
+});
+
+describe("client.getAnonymousSession", () => {
+  it("returns null when there is no session", async () => {
+    const browser = new Browser(enabledClient());
+
+    expect(
+      await browser.client.getAnonymousSession(browser.request("/"))
+    ).toBeNull();
+    expect(anon.calls).toEqual([]);
+  });
+
+  it("returns the session with its metadata", async () => {
+    const browser = new Browser(enabledClient());
+    const { session } = await createAnonymous(browser, {
+      metadata: { a: "b" }
+    });
+
+    const read = await browser.client.getAnonymousSession(browser.request("/"));
+
+    expect(read).toEqual(session);
+  });
+
+  it("returns null without a request when the feature is off", async () => {
+    const browser = new Browser(
+      createClient({ anonymousSession: { enabled: false } })
+    );
+    browser.cookies.set("auth0_anon__0", "x");
+
+    expect(
+      await browser.client.getAnonymousSession(browser.request("/"))
+    ).toBeNull();
+    expect(anon.calls).toEqual([]);
+  });
+
+  it("returns null for a cookie that cannot be read", async () => {
+    const browser = new Browser(enabledClient());
+    browser.cookies.set("auth0_anon__0", "not-a-valid-jwe");
+
+    expect(
+      await browser.client.getAnonymousSession(browser.request("/"))
+    ).toBeNull();
+  });
+
+  it("returns the stored session as is, without renewing, when the access token has expired", async () => {
+    const { browser, session } = await expiredSession();
+
+    const read = await browser.client.getAnonymousSession(browser.request("/"));
+
+    expect(read?.id).toBe(session.id);
+    expect(read?.accessToken).toBe(session.accessToken);
+    expect(anon.callsOf("renew")).toEqual([]);
+  });
+
+  it("reads through cookies() in the App Router form", async () => {
+    const browser = new Browser(enabledClient());
+    const { session } = await createAnonymous(browser);
+    useAppRouterCookies(browser);
+
+    const read = await browser.client.getAnonymousSession();
+
+    expect(read?.id).toBe(session.id);
+  });
+
+  it("does not return the user session, and the user session does not return it", async () => {
+    const client = enabledClient();
+    const browser = new Browser(client);
+    await createAnonymous(browser);
+
+    expect(await client.getSession(browser.request("/"))).toBeNull();
+  });
+});
+
+describe("linking an anonymous session to a login", () => {
+  /** A client whose onCallback records the context it gets and redirects home. */
+  function linkingClient(anonymousSession: AnonymousOptions = {}) {
+    const onCallback = vi.fn(async () =>
+      NextResponse.redirect(new URL("/done", FLOW.appBaseUrl))
+    );
+    const client = enabledClient(anonymousSession, {
+      onCallback: onCallback as never
+    });
+    return { client, onCallback };
+  }
+  const linked = (spy: ReturnType<typeof linkingClient>["onCallback"]) =>
+    (
+      spy.mock.calls[0] as unknown as [
+        unknown,
+        { anonymousSessionLinked?: boolean }
+      ]
+    )[1].anonymousSessionLinked;
+
+  describe("the ticket on the authorize URL", () => {
+    it("adds anon_transfer_token and never the session token", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const res = await browser.get("/auth/login");
+
+      const url = locationOf(res);
+      expect(url.searchParams.get("anon_transfer_token")).toBe(TRANSFER_TICKET);
+      expect(url.searchParams.has("session_token")).toBe(false);
+      expect(url.toString()).not.toContain("session-1");
+    });
+
+    it("mints the ticket from the session token, for the transfer audience", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      await browser.get("/auth/login");
+
+      const [mint] = anon.callsOf("mint");
+      expect(mint.body.audience).toBe("urn:auth0:anon_transfer");
+      expect(mint.body.session_token).toBe("session-1");
+      expect(mint.body.client_id).toBe(FLOW.clientId);
+    });
+
+    it("mints no ticket when there is no anonymous session", async () => {
+      const browser = new Browser(enabledClient());
+
+      const res = await browser.get("/auth/login");
+
+      expect(locationOf(res).searchParams.has("anon_transfer_token")).toBe(
+        false
       );
+      expect(anon.calls).toEqual([]);
+    });
 
-      const location = result.headers.get("location")!;
-
-      // anon_transfer_token should be appended to the /authorize URL
-      const authorizeUrl = new URL(location);
-      expect(authorizeUrl.searchParams.has("anon_transfer_token")).toBe(true);
-
-      const stateMatch = location.match(/state=([^&]+)/);
-      const txState = await (client as any).transactionStore.get(
-        result.cookies,
-        decodeURIComponent(stateMatch![1])
+    it("mints no ticket when the feature is off", async () => {
+      const browser = new Browser(
+        createClient({ anonymousSession: { enabled: false } })
       );
+      browser.cookies.set("auth0_anon__0", "x");
 
-      // Both are set together (atomically)
-      expect(txState.payload.anonymousSessionLinked).toBe(true);
-      expect(typeof txState.payload.anonymousSessionRef).toBe("string");
-      expect(txState.payload.anonymousSessionRef.length).toBe(64);
+      const res = await browser.get("/auth/login");
+
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.has("anon_transfer_token")).toBe(
+        false
+      );
+      expect(anon.calls).toEqual([]);
+    });
+
+    it("mints no ticket for a cookie that cannot be read, and the login goes on", async () => {
+      const browser = new Browser(enabledClient());
+      browser.cookies.set("auth0_anon__0", "not-a-valid-jwe");
+
+      const res = await browser.get("/auth/login");
+
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.has("anon_transfer_token")).toBe(
+        false
+      );
+      expect(anon.callsOf("mint")).toEqual([]);
+    });
+
+    it.each(["samlp", "waad", "adfs", "google-oauth2"])(
+      "mints the ticket for the connection %s",
+      async (connection) => {
+        const browser = new Browser(enabledClient());
+        await createAnonymous(browser);
+
+        const res = await browser.get(`/auth/login?connection=${connection}`);
+
+        const url = locationOf(res);
+        expect(url.searchParams.get("connection")).toBe(connection);
+        expect(url.searchParams.get("anon_transfer_token")).toBe(
+          TRANSFER_TICKET
+        );
+      }
+    );
+
+    it.each([
+      ["a 401", () => anonymousError(401, "invalid_client")],
+      ["a 500", () => anonymousError(500, "internal_error")],
+      ["a network error", () => Response.error()],
+      ["no anon_transfer_token", () => ({ token_type: "N_A", expires_in: 30 })],
+      [
+        "a ticket that is not a string",
+        () => ({ anon_transfer_token: 42, token_type: "N_A", expires_in: 30 })
+      ]
+    ])(
+      "goes on without a ticket when the mint answers %s",
+      async (_name, answer) => {
+        const browser = new Browser(enabledClient());
+        await createAnonymous(browser);
+        anon.mint = answer as never;
+
+        const res = await browser.get("/auth/login");
+
+        expect(res.status).toBe(307);
+        expect(locationOf(res).searchParams.has("anon_transfer_token")).toBe(
+          false
+        );
+        expect(anon.callsOf("mint")).toHaveLength(1);
+      }
+    );
+
+    it("keeps the anonymous cookie at the login redirect, whatever the clear setting", async () => {
+      for (const setting of [undefined, true, false]) {
+        const browser = new Browser(
+          enabledClient(
+            setting === undefined
+              ? {}
+              : { clearAnonymousSessionOnLogin: setting }
+          )
+        );
+        await createAnonymous(browser);
+        const before = anonymousCookieNames(browser);
+
+        const res = await browser.get("/auth/login");
+
+        expect(anonCookiesDeleted(res)).toEqual([]);
+        expect(anonymousCookieNames(browser)).toEqual(before);
+      }
     });
   });
 
-  // ── A1: mTLS anonymous endpoint URL routing ────────────────────────────────
+  describe("stripping caller input", () => {
+    it("drops session_token and anon_transfer_token from the query string", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
 
-  describe("A1: Anonymous endpoints use mTLS alias origin when useMtls=true", () => {
-    const mtlsOrigin = "https://mtls.auth0.local";
+      const res = await browser.get(
+        "/auth/login?session_token=attacker&anon_transfer_token=caller-ticket"
+      );
 
-    it("A1.1: anonymousTokenRequest routes through mTLS alias origin", async () => {
-      // Track which origin the /anonymous/token request was sent to.
-      let capturedOrigin: string | null = null;
+      const url = locationOf(res);
+      expect(url.toString()).not.toContain("attacker");
+      expect(url.toString()).not.toContain("caller-ticket");
+      expect(url.searchParams.get("anon_transfer_token")).toBe(TRANSFER_TICKET);
+    });
 
-      // Override discovery to advertise an mTLS alias, and handle the mTLS endpoint.
-      // server.resetHandlers() (afterEach) cleans these up automatically.
-      server.use(
-        http.get(
-          `https://${defaultDomain}/.well-known/openid-configuration`,
-          () =>
-            HttpResponse.json({
-              issuer: `https://${defaultDomain}/`,
-              authorization_endpoint: `https://${defaultDomain}/authorize`,
-              token_endpoint: `https://${defaultDomain}/oauth/token`,
-              userinfo_endpoint: `https://${defaultDomain}/userinfo`,
-              jwks_uri: `https://${defaultDomain}/.well-known/jwks.json`,
-              mtls_endpoint_aliases: {
-                token_endpoint: `${mtlsOrigin}/oauth/token`
-              }
-            })
-        ),
-        http.post(`${mtlsOrigin}/anonymous/token`, ({ request }) => {
-          capturedOrigin = new URL(request.url).origin;
-          return HttpResponse.json({
-            token_type: "Bearer",
-            session_token: "mtls-session",
-            access_token: createMockJWT("anon@mtls-uuid"),
-            expires_in: 3600
-          });
+    it("drops session_token and anon_transfer_token from authorizationParameters", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const res = await browser.client.startInteractiveLogin(
+        {
+          returnTo: "/",
+          authorizationParameters: {
+            session_token: "attacker-injected",
+            anon_transfer_token: "caller-supplied-ticket"
+          }
+        },
+        browser.request("/auth/login")
+      );
+
+      const url = locationOf(res);
+      expect(url.toString()).not.toContain("attacker-injected");
+      expect(url.toString()).not.toContain("caller-supplied-ticket");
+      expect(url.searchParams.get("anon_transfer_token")).toBe(TRANSFER_TICKET);
+    });
+
+    it("sends no ticket and does not fail when a caller sends a session_token with no session", async () => {
+      const browser = new Browser(enabledClient());
+
+      const res = await browser.get("/auth/login?session_token=attacker");
+
+      expect(res.status).toBe(307);
+      const url = locationOf(res);
+      expect(url.searchParams.has("session_token")).toBe(false);
+      expect(url.searchParams.has("anon_transfer_token")).toBe(false);
+    });
+
+    it("works with startInteractiveLogin for a request from a Route Handler", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const res = await browser.client.startInteractiveLogin(
+        { returnTo: "/" },
+        browser.request("/auth/login")
+      );
+
+      expect(locationOf(res).searchParams.get("anon_transfer_token")).toBe(
+        TRANSFER_TICKET
+      );
+    });
+  });
+
+  describe("anonymousSessionLinked at the callback", () => {
+    it("is true when the ticket was minted", async () => {
+      const { client, onCallback } = linkingClient();
+      const browser = new Browser(client);
+      await createAnonymous(browser);
+
+      await login(browser);
+
+      expect(linked(onCallback)).toBe(true);
+    });
+
+    it("is false when there is no anonymous session", async () => {
+      const { client, onCallback } = linkingClient();
+      const browser = new Browser(client);
+
+      await login(browser);
+
+      expect(linked(onCallback)).toBe(false);
+    });
+
+    it("is false when the mint fails", async () => {
+      const { client, onCallback } = linkingClient();
+      const browser = new Browser(client);
+      await createAnonymous(browser);
+      anon.mint = () => anonymousError(401, "invalid_client");
+
+      await login(browser);
+
+      expect(linked(onCallback)).toBe(false);
+    });
+
+    it("is false when the feature is off", async () => {
+      const onCallback = vi.fn(async () =>
+        NextResponse.redirect(new URL("/done", FLOW.appBaseUrl))
+      );
+      const browser = new Browser(
+        createClient({
+          anonymousSession: { enabled: false },
+          onCallback: onCallback as never
         })
       );
 
-      const mtlsSecret = await generateSecret(32);
-      // useMtls requires: (a) no clientSecret, (b) a fetch option.
-      const mtlsClient = new AuthClient({
-        domain: defaultDomain,
-        clientId: "test-id",
-        appBaseUrl: "http://localhost:3000",
-        secret: mtlsSecret,
-        routes: getDefaultRoutes(),
-        useMtls: true,
-        fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
-          fetch(input, init)) as typeof fetch,
-        transactionStore: new TransactionStore({
-          secret: mtlsSecret,
-          cookieOptions: { secure: false }
-        }),
-        sessionStore: new StatelessSessionStore({
-          secret: mtlsSecret,
-          rolling: true,
-          absoluteDuration: 259200,
-          inactivityDuration: 86400
-        }),
+      await login(browser);
+
+      expect(linked(onCallback)).toBe(false);
+    });
+
+    it("is false when the anonymous cookie is another session's at the callback (cookie swap)", async () => {
+      const { client, onCallback } = linkingClient();
+      const browser = new Browser(client);
+      await createAnonymous(browser);
+      const attacker = new Browser(enabledClient());
+      await createAnonymous(attacker);
+      const loginRes = await browser.get("/auth/login");
+      const state = locationOf(loginRes).searchParams.get("state")!;
+      for (const name of anonymousCookieNames(browser)) {
+        browser.cookies.delete(name);
+      }
+      for (const [name, value] of attacker.cookies) {
+        browser.cookies.set(name, value);
+      }
+
+      await browser.get(`/auth/callback?code=auth-code-1&state=${state}`);
+
+      expect(onCallback).toHaveBeenCalledTimes(1);
+      expect(linked(onCallback)).toBe(false);
+    });
+
+    it("is false when the anonymous cookie is gone at the callback", async () => {
+      const { client, onCallback } = linkingClient();
+      const browser = new Browser(client);
+      await createAnonymous(browser);
+      const loginRes = await browser.get("/auth/login");
+      const state = locationOf(loginRes).searchParams.get("state")!;
+      for (const name of anonymousCookieNames(browser)) {
+        browser.cookies.delete(name);
+      }
+
+      await browser.get(`/auth/callback?code=auth-code-1&state=${state}`);
+
+      expect(linked(onCallback)).toBe(false);
+    });
+  });
+
+  describe("clearAnonymousSessionOnLogin", () => {
+    it("deletes the anonymous cookie at the callback by default, with its attributes", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+
+      const { callbackRes } = await login(browser);
+
+      expect(anonCookiesDeleted(callbackRes).length).toBeGreaterThan(0);
+      const header = callbackRes.headers
+        .getSetCookie()
+        .find(
+          (line) => line.startsWith("auth0_anon") && /Max-Age=0/i.test(line)
+        )!;
+      expect(header).toMatch(/HttpOnly/i);
+      expect(header).toMatch(/Path=\//i);
+      expect(anonymousCookieNames(browser)).toEqual([]);
+    });
+
+    it("makes the GET route answer 204 after a login", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+      await login(browser);
+
+      expect((await browser.get(ROUTE)).status).toBe(204);
+    });
+
+    it("also deletes it when the mint failed", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+      anon.mint = () => anonymousError(500, "internal_error");
+
+      await login(browser);
+
+      expect(anonymousCookieNames(browser)).toEqual([]);
+    });
+
+    it("keeps it at the callback with clearAnonymousSessionOnLogin: false", async () => {
+      const browser = new Browser(
+        enabledClient({ clearAnonymousSessionOnLogin: false })
+      );
+      await createAnonymous(browser);
+      const before = anonymousCookieNames(browser);
+
+      const { callbackRes } = await login(browser);
+
+      expect(anonCookiesDeleted(callbackRes)).toEqual([]);
+      expect(anonymousCookieNames(browser)).toEqual(before);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+
+    it("keeps it when the login is abandoned", async () => {
+      const browser = new Browser(enabledClient());
+      await createAnonymous(browser);
+      const before = anonymousCookieNames(browser);
+
+      await browser.get("/auth/login");
+
+      expect(anonymousCookieNames(browser)).toEqual(before);
+      expect((await browser.get(ROUTE)).status).toBe(200);
+    });
+
+    it("does nothing when there is no anonymous cookie", async () => {
+      const browser = new Browser(enabledClient());
+
+      const { callbackRes } = await login(browser);
+
+      expect(callbackRes.status).toBe(307);
+      expect(anonymousCookieNames(browser)).toEqual([]);
+      expect(
+        (await browser.client.getSession(browser.request("/")))?.user.sub
+      ).toBe(FLOW.sub);
+    });
+  });
+});
+
+describe("GET /auth/logout and the anonymous session", () => {
+  // Differs from main: AN-6/LO-5 /auth/logout deletes the anonymous cookie (main kept it).
+  it("deletes the anonymous cookie", async () => {
+    const browser = new Browser(enabledClient());
+    await login(browser);
+    await createAnonymous(browser);
+
+    const res = await browser.get("/auth/logout");
+
+    expect(anonCookiesDeleted(res).length).toBeGreaterThan(0);
+    expect(anonymousCookieNames(browser)).toEqual([]);
+    expect((await browser.get(ROUTE)).status).toBe(204);
+  });
+
+  // Differs from main: AN-6/LO-5 the logout clears it whatever clearAnonymousSessionOnLogin says.
+  it("deletes it with clearAnonymousSessionOnLogin: false too", async () => {
+    const browser = new Browser(
+      enabledClient({ clearAnonymousSessionOnLogin: false })
+    );
+    await login(browser);
+    await createAnonymous(browser);
+
+    await browser.get("/auth/logout");
+
+    expect(anonymousCookieNames(browser)).toEqual([]);
+  });
+});
+
+describe("resolver mode", () => {
+  // Differs from main: AN-10 another domain's anonymous session is hidden (main shared one cookie).
+  it("does not return a session created for another domain", async () => {
+    const second = tenant.newDomain();
+    const domains = { value: tenant.domain };
+    const browser = new Browser(
+      createClient({
+        domain: async () => domains.value,
         anonymousSession: { enabled: true }
-      });
+      })
+    );
+    await createAnonymous(browser);
+    expect((await browser.get(ROUTE)).status).toBe(200);
 
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-      await (mtlsClient as any).createAnonymousSession(
-        req.cookies,
-        res.cookies
-      );
+    domains.value = second;
+    const other = await browser.get(ROUTE);
+    domains.value = tenant.domain;
+    const back = await browser.get(ROUTE);
 
-      // The request must have gone to the mTLS alias origin, not the plain domain.
-      expect(capturedOrigin).toBe(mtlsOrigin);
-    });
-
-    it("A1.2: anonymousTokenRequest falls back to plain domain when useMtls=false", async () => {
-      let capturedOrigin: string | null = null;
-
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, ({ request }) => {
-          capturedOrigin = new URL(request.url).origin;
-          return HttpResponse.json({
-            token_type: "Bearer",
-            session_token: "plain-session",
-            access_token: createMockJWT("anon@plain-uuid"),
-            expires_in: 3600
-          });
-        })
-      );
-
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session"
-      );
-      const res = new NextResponse();
-      await (client as any).createAnonymousSession(req.cookies, res.cookies);
-
-      // The request must use the plain domain origin (no mTLS).
-      expect(capturedOrigin).toBe(`https://${defaultDomain}`);
-    });
+    expect(other.status).toBe(204);
+    expect(back.status).toBe(200);
   });
 
-  // ── A2: Stale session returned on transient renewal error ─────────────────
+  it("creates and renews against the domain of the request", async () => {
+    const second = tenant.newDomain();
+    const browser = new Browser(
+      createClient({
+        domain: async () => second,
+        anonymousSession: { enabled: true }
+      })
+    );
 
-  describe("A2: Transient renewal error returns existing stale session (no id swap)", () => {
-    // Helper: create an expired anon cookie using the Phase 2 encrypt import.
-    async function createExpiredCookie(
-      sessionToken: string,
-      anonId: string
-    ): Promise<string> {
-      const now = Math.floor(Date.now() / 1000);
-      const payload: AnonymousCookiePayload = {
-        session_token: sessionToken,
-        access_token: createMockJWT(anonId, -100), // access token already expired
-        expires_at: now - 100 // cookie payload says expired
-      };
-      // Use a far-future JWE expiry so the cookie is still decryptable.
-      return encrypt(payload, secret, now + 3600);
-    }
+    await createAnonymous(browser);
 
-    it("A2.2: session_expired during renewal surfaces error and clears cookie", async () => {
-      server.use(
-        http.post(`https://${defaultDomain}/anonymous/token`, async () => {
-          return HttpResponse.json(
-            { error: "session_expired" },
-            { status: 400 }
-          );
-        })
-      );
+    expect(tenant.requests).toContain(`POST https://${second}/anonymous/token`);
+  });
+});
 
-      const encrypted = await createExpiredCookie(
-        "expired-session",
-        "anon@expired-uuid-9999"
-      );
+describe("base path and custom routes", () => {
+  it("serves both routes under the app's basePath", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/base-path");
+    const client = enabledClient();
+    const browser = new Browser(client, FLOW.appBaseUrl, "/base-path");
+    const res = NextResponse.next();
+    await client.createAnonymousSession(browser.request("/"), res);
+    browser.apply(res);
 
-      const req = new NextRequest(
-        "http://localhost:3000/auth/anonymous-session",
-        { headers: { cookie: `auth0_anon=${encrypted}` } }
-      );
+    expect((await browser.get(ROUTE)).status).toBe(200);
+    expect((await browser.post(LOGOUT_ROUTE)).status).toBe(200);
+    expect((await browser.get(ROUTE)).status).toBe(204);
+  });
 
-      const res = await (client as any).handleGetAnonymousSession(req);
-
-      expect(res.status).toBe(400);
-      const session = (await res.json()) as any;
-      expect(session.error).toBe("session_expired");
-      const setCookie = res.headers.get("set-cookie");
-      expect(setCookie).toMatch(/auth0_anon=;/);
+  it("serves the routes from the routes option", async () => {
+    const client = createClient({
+      anonymousSession: { enabled: true },
+      routes: {
+        anonymousSession: "/api/anon",
+        anonymousSessionLogout: "/api/anon/out"
+      }
     });
+    const browser = new Browser(client);
+    await createAnonymous(browser);
+
+    const res = await browser.get("/api/anon");
+    const out = await browser.post("/api/anon/out");
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).id).toMatch(/^anon@/);
+    expect(out.status).toBe(200);
+    expect(await out.json()).toEqual({ ok: true });
+    expect(anonymousCookieNames(browser)).toEqual([]);
+  });
+
+  it("no longer serves the default path once the route is changed", async () => {
+    const client = createClient({
+      anonymousSession: { enabled: true },
+      routes: { anonymousSession: "/api/anon" }
+    });
+    const browser = new Browser(client);
+    await createAnonymous(browser);
+
+    const res = await browser.get(ROUTE);
+
+    // The middleware lets the request through to the app.
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("content-type") ?? "").not.toContain("json");
+  });
+
+  it("reads the routes from the environment variables", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ANONYMOUS_SESSION_ROUTE", "/env/anon");
+    vi.stubEnv("NEXT_PUBLIC_ANONYMOUS_SESSION_LOGOUT_ROUTE", "/env/anon/out");
+    const browser = new Browser(enabledClient());
+    await createAnonymous(browser);
+
+    expect((await browser.get("/env/anon")).status).toBe(200);
+    expect((await browser.post("/env/anon/out")).status).toBe(200);
+    expect((await browser.get("/env/anon")).status).toBe(204);
   });
 });

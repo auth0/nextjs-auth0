@@ -80,8 +80,8 @@ export const EC_SYNC_METHODS: ReadonlySet<string> = new Set([
  *
  * Note: because the replacements are own properties on the instance, they shadow
  * internal `this.<member>()` calls. A member that stays available must not read
- * the session via `this.getSession()` — use the private `getSessionFromAuthClient`
- * helper, which is never shadowed.
+ * the session via `this.getSession()` — use `getSession` from `./auth/session.js` (imported as
+ * `loadSession` in `client.ts`), which is never shadowed.
  */
 export function applyEnterpriseConnectRestrictions(instance: object): void {
   const proto = Object.getPrototypeOf(instance);

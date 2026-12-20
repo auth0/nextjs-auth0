@@ -9,12 +9,13 @@ import {
 } from "vitest";
 
 import {
-  _clearWebFingerCacheForTesting,
   isFederatedDomain,
   type IsFederatedDomainOptions
 } from "./webfingerCache.js";
 
-const AUTH0_DOMAIN = "test-tenant.auth0.com";
+// The lookup cache lives in the engine and cannot be cleared, so each test uses its own tenant.
+let AUTH0_DOMAIN = "test-tenant.auth0.com";
+let tenantCounter = 0;
 const OIDC_REL = "http://openid.net/specs/connect/1.0/issuer";
 
 /** A WebFinger 200 body advertising the OIDC issuer link. */
@@ -23,6 +24,18 @@ function managedBody(domain = "acmecorp.com") {
     subject: `urn:auth0:discovery:domain:${domain}`,
     links: [{ rel: OIDC_REL, href: `https://${AUTH0_DOMAIN}/` }]
   };
+}
+
+/** Asserts the WebFinger URL by its decoded query, so the test does not depend on the encoding. */
+function expectWebFingerUrl(url: string, emailDomain: string) {
+  const parsed = new URL(url);
+  expect(`${parsed.origin}${parsed.pathname}`).toBe(
+    `https://${AUTH0_DOMAIN}/.well-known/webfinger`
+  );
+  expect(parsed.searchParams.get("resource")).toBe(
+    `urn:auth0:discovery:domain:${emailDomain}`
+  );
+  expect(parsed.searchParams.get("rel")).toBe(OIDC_REL);
 }
 
 function jsonResponse(status: number, body: unknown) {
@@ -37,14 +50,13 @@ describe("isFederatedDomain", () => {
   let fetchSpy: MockInstance<typeof fetch>;
 
   beforeEach(() => {
-    _clearWebFingerCacheForTesting();
+    AUTH0_DOMAIN = `test-tenant-${++tenantCounter}.auth0.com`;
     fetchSpy = vi.spyOn(global, "fetch");
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
-    _clearWebFingerCacheForTesting();
   });
 
   describe("request shape", () => {
@@ -55,11 +67,7 @@ describe("isFederatedDomain", () => {
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const url = fetchSpy.mock.calls[0][0] as string;
-      expect(url).toBe(
-        `https://${AUTH0_DOMAIN}/.well-known/webfinger` +
-          `?resource=urn:auth0:discovery:domain:acmecorp.com` +
-          `&rel=${OIDC_REL}`
-      );
+      expectWebFingerUrl(url, "acmecorp.com");
     });
 
     it("percent-encodes the email domain in the resource parameter", async () => {
@@ -68,7 +76,9 @@ describe("isFederatedDomain", () => {
       await isFederatedDomain(AUTH0_DOMAIN, "acme corp.com");
 
       const url = fetchSpy.mock.calls[0][0] as string;
-      expect(url).toContain("urn:auth0:discovery:domain:acme%20corp.com");
+      expect(new URL(url).searchParams.get("resource")).toBe(
+        "urn:auth0:discovery:domain:acme corp.com"
+      );
     });
   });
 
@@ -228,9 +238,7 @@ describe("isFederatedDomain", () => {
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       // The request itself is normalized too.
-      expect(fetchSpy.mock.calls[0][0]).toContain(
-        "urn:auth0:discovery:domain:acmecorp.com"
-      );
+      expectWebFingerUrl(fetchSpy.mock.calls[0][0] as string, "acmecorp.com");
     });
 
     it("keeps separate entries per email domain", async () => {
@@ -285,11 +293,7 @@ describe("isFederatedDomain", () => {
       await isFederatedDomain(AUTH0_DOMAIN, "acmecorp.com", { customFetch });
 
       const url = customFetch.mock.calls[0][0] as string;
-      expect(url).toBe(
-        `https://${AUTH0_DOMAIN}/.well-known/webfinger` +
-          `?resource=urn:auth0:discovery:domain:acmecorp.com` +
-          `&rel=${OIDC_REL}`
-      );
+      expectWebFingerUrl(url, "acmecorp.com");
     });
   });
 });

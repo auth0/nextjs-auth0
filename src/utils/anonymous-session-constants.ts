@@ -6,6 +6,9 @@ export const ANONYMOUS_SUBJECT_PREFIX = "anon@";
 /** Default cookie name for anonymous session */
 export const DEFAULT_ANONYMOUS_SESSION_COOKIE_NAME = "auth0_anon";
 
+/** Default cookie max age for anonymous session, in seconds (30 days) */
+export const DEFAULT_ANONYMOUS_SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+
 /** Metadata size limit in bytes */
 export const METADATA_SIZE_LIMIT_BYTES = 1024;
 

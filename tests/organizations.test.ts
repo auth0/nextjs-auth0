@@ -1,331 +1,277 @@
-import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
 
-import { AuthClient } from "../src/server/auth-client.js";
-import { StatelessSessionStore } from "../src/server/session/stateless-session-store.js";
-import { TransactionStore } from "../src/server/transaction-store.js";
-import { getDefaultRoutes } from "../src/test/defaults.js";
+import {
+  Browser,
+  createClient,
+  isolateEnvironment,
+  locationOf,
+  login,
+  setCookies,
+  setupFlowServer
+} from "../src/test/flow-harness.js";
 
-const DEFAULT = {
-  domain: "test.auth0.com",
-  clientId: "test-client-id",
-  clientSecret: "test-client-secret",
-  appBaseUrl: "https://example.com",
-  secret: "super-secret-32-character-string"
-};
+/**
+ * Organizations through the real client: `/auth/login` with an `organization` (and `invitation`),
+ * and the callback that checks the organization claim of the ID token. Only HTTP is mocked.
+ * Ported from `main`'s `tests/organizations.test.ts`, which drove the removed `AuthClient`.
+ */
 
-function getMockAuthorizationServer(options: { supportPAR?: boolean } = {}) {
-  const { supportPAR = true } = options;
+const tenant = setupFlowServer();
+isolateEnvironment();
 
-  return vi
-    .fn()
-    .mockImplementation(
-      async (
-        input: RequestInfo | URL,
-        init?: RequestInit
-      ): Promise<Response> => {
-        let url: URL;
-        if (input instanceof Request) {
-          url = new URL(input.url);
-        } else {
-          url = new URL(input);
-        }
+const authorizeUrlOf = async (
+  path: string,
+  options: Parameters<typeof createClient>[0] = {}
+) => locationOf(await new Browser(createClient(options)).get(path));
 
-        // Discovery endpoint
-        if (url.pathname === "/.well-known/openid-configuration") {
-          const metadata = {
-            issuer: `https://${DEFAULT.domain}`,
-            authorization_endpoint: `https://${DEFAULT.domain}/authorize`,
-            token_endpoint: `https://${DEFAULT.domain}/oauth/token`,
-            userinfo_endpoint: `https://${DEFAULT.domain}/userinfo`,
-            end_session_endpoint: `https://${DEFAULT.domain}/v2/logout`,
-            jwks_uri: `https://${DEFAULT.domain}/.well-known/jwks.json`,
-            response_types_supported: ["code"],
-            code_challenge_methods_supported: ["S256"],
-            scopes_supported: ["openid", "profile", "email"]
-          };
+describe("Organizations", () => {
+  describe("organization parameter on /auth/login", () => {
+    it("accepts a valid organization", async () => {
+      const res = await new Browser(createClient()).get(
+        "/auth/login?organization=org_123"
+      );
 
-          if (supportPAR) {
-            (metadata as any).pushed_authorization_request_endpoint =
-              `https://${DEFAULT.domain}/oauth/par`;
-          }
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.get("organization")).toBe("org_123");
+    });
 
-          return new Response(JSON.stringify(metadata), {
-            status: 200,
-            headers: { "Content-Type": "application/json" }
-          });
-        }
+    it("accepts an organization with underscores, hyphens and dots", async () => {
+      const url = await authorizeUrlOf(
+        "/auth/login?organization=org_test-123.dev"
+      );
 
-        // PAR endpoint
-        if (url.pathname === "/oauth/par" && supportPAR) {
-          return new Response(
-            JSON.stringify({
-              request_uri: "urn:ietf:params:oauth:request_uri:test",
-              expires_in: 30
-            }),
+      expect(url.searchParams.get("organization")).toBe("org_test-123.dev");
+    });
+
+    it("passes an organization with a space on (Auth0 validates it)", async () => {
+      const url = await authorizeUrlOf("/auth/login?organization=org%20space");
+
+      expect(url.searchParams.get("organization")).toBe("org space");
+      expect(url.search).toContain("organization=org+space");
+    });
+
+    it("passes an organization with special characters on (Auth0 validates it)", async () => {
+      const url = await authorizeUrlOf(
+        "/auth/login?organization=org%3Cscript%3E"
+      );
+
+      expect(url.searchParams.get("organization")).toBe("org<script>");
+    });
+
+    it("passes a long organization on (Auth0 validates it)", async () => {
+      const longOrg = `org_${"a".repeat(300)}`;
+
+      const url = await authorizeUrlOf(`/auth/login?organization=${longOrg}`);
+
+      expect(url.searchParams.get("organization")).toBe(longOrg);
+    });
+
+    it("sends no organization when the login has none", async () => {
+      const res = await new Browser(createClient()).get("/auth/login");
+
+      expect(res.status).toBe(307);
+      expect(locationOf(res).searchParams.has("organization")).toBe(false);
+    });
+
+    // Differs from main: LG-4 `main` sent `organization=` (blank); the engine refuses a blank
+    // organization before it redirects, and the middleware answers 500.
+    it("refuses a blank organization", async () => {
+      const res = await new Browser(createClient()).get(
+        "/auth/login?organization="
+      );
+
+      expect(res.status).toBe(500);
+      expect(res.headers.get("location")).toBeNull();
+    });
+  });
+
+  describe("static configuration", () => {
+    it("uses the organization of authorizationParameters", async () => {
+      const url = await authorizeUrlOf("/auth/login", {
+        authorizationParameters: { organization: "org_static_123" }
+      });
+
+      expect(url.searchParams.get("organization")).toBe("org_static_123");
+    });
+
+    it("lets the query override the configured organization", async () => {
+      const url = await authorizeUrlOf(
+        "/auth/login?organization=org_override_456",
+        { authorizationParameters: { organization: "org_static_123" } }
+      );
+
+      expect(url.searchParams.getAll("organization")).toEqual([
+        "org_override_456"
+      ]);
+    });
+  });
+
+  describe("pushed authorization requests", () => {
+    const parEndpoint = () => `https://${tenant.domain}/oauth/par`;
+
+    it("sends the organization to the PAR endpoint and not on the redirect", async () => {
+      tenant.metadata = {
+        pushed_authorization_request_endpoint: parEndpoint()
+      };
+      let parBody: URLSearchParams | undefined;
+      tenant.server.use(
+        http.post(parEndpoint(), async ({ request }) => {
+          parBody = new URLSearchParams(await request.text());
+          return HttpResponse.json(
             {
-              status: 201,
-              headers: { "Content-Type": "application/json" }
-            }
+              request_uri: "urn:ietf:params:oauth:request_uri:org",
+              expires_in: 60
+            },
+            { status: 201 }
           );
-        }
+        })
+      );
+      const client = createClient({ pushedAuthorizationRequests: true });
 
-        return new Response(null, { status: 404 });
-      }
-    );
-}
+      const res = await new Browser(client).get(
+        "/auth/login?organization=org_123"
+      );
 
-describe("Organizations Feature", () => {
-  let authClient: AuthClient;
-
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    vi.resetModules();
-
-    const secret = DEFAULT.secret;
-    const transactionStore = new TransactionStore({
-      secret
-    });
-    const sessionStore = new StatelessSessionStore({
-      secret
-    });
-
-    authClient = new AuthClient({
-      transactionStore,
-      sessionStore,
-      domain: DEFAULT.domain,
-      clientId: DEFAULT.clientId,
-      clientSecret: DEFAULT.clientSecret,
-      secret,
-      appBaseUrl: DEFAULT.appBaseUrl,
-      routes: getDefaultRoutes(),
-      fetch: getMockAuthorizationServer()
+      const url = locationOf(res);
+      expect(res.status).toBe(307);
+      expect(url.searchParams.has("organization")).toBe(false);
+      expect(url.searchParams.get("request_uri")).toBe(
+        "urn:ietf:params:oauth:request_uri:org"
+      );
+      expect(parBody?.get("organization")).toBe("org_123");
     });
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  describe("Organization Parameter Validation", () => {
-    it("should accept valid organization parameter", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_123",
-        {
-          method: "GET"
-        }
+  describe("with other parameters", () => {
+    it("works alongside the audience and the scope", async () => {
+      const url = await authorizeUrlOf(
+        "/auth/login?organization=org_123&audience=api.example.com&scope=openid%20profile"
       );
 
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307); // Redirect to Auth0
-      expect(response.headers.get("location")).toContain(
-        "organization=org_123"
-      );
+      expect(url.searchParams.get("organization")).toBe("org_123");
+      expect(url.searchParams.get("audience")).toBe("api.example.com");
+      expect(url.searchParams.get("scope")).toBe("openid profile");
     });
 
-    it("should accept organization with underscores, hyphens, and dots", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_test-123.dev",
-        {
-          method: "GET"
-        }
-      );
+    it("works with returnTo, and the user lands there after the callback", async () => {
+      tenant.idTokenClaims = { org_id: "org_123" };
+      const browser = new Browser(createClient());
 
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307);
-      expect(response.headers.get("location")).toContain(
-        "organization=org_test-123.dev"
-      );
-    });
-
-    it("should pass through organization parameter with spaces (Auth0 server validates)", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org%20space",
-        {
-          method: "GET"
-        }
-      );
-
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307); // Redirect to Auth0
-      const location = response.headers.get("location");
-      expect(location).toContain("organization=org+space");
-    });
-
-    it("should pass through organization parameter with special characters (Auth0 server validates)", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org<script>",
-        {
-          method: "GET"
-        }
-      );
-
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307); // Redirect to Auth0
-      const location = response.headers.get("location");
-      expect(location).toContain("organization=");
-    });
-
-    it("should pass through long organization parameter (Auth0 server validates)", async () => {
-      const longOrg = "org_" + "a".repeat(300);
-      const request = new NextRequest(
-        `https://example.com/auth/login?organization=${longOrg}`,
-        {
-          method: "GET"
-        }
-      );
-
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307); // Redirect to Auth0
-      const location = response.headers.get("location");
-      expect(location).toContain("organization=");
-    });
-
-    it("should work without organization parameter", async () => {
-      const request = new NextRequest("https://example.com/auth/login", {
-        method: "GET"
+      const { authorizeUrl, callbackRes } = await login(browser, {
+        query: { organization: "org_123", returnTo: "/protected" }
       });
 
-      const response = await authClient.handleLogin(request);
+      expect(authorizeUrl.searchParams.get("organization")).toBe("org_123");
+      expect(callbackRes.status).toBe(307);
+      expect(locationOf(callbackRes).pathname).toBe("/protected");
+    });
 
-      expect(response.status).toBe(307);
-      const location = response.headers.get("location");
-      expect(location).not.toContain("organization=");
+    it("forwards an invitation with its organization", async () => {
+      const url = await authorizeUrlOf(
+        "/auth/login?organization=org_123&invitation=inv_456"
+      );
+
+      expect(url.searchParams.get("organization")).toBe("org_123");
+      expect(url.searchParams.get("invitation")).toBe("inv_456");
     });
   });
 
-  describe("Static Configuration", () => {
-    it("should support organization in static configuration", async () => {
-      const authClientWithOrg = new AuthClient({
-        transactionStore: new TransactionStore({ secret: DEFAULT.secret }),
-        sessionStore: new StatelessSessionStore({ secret: DEFAULT.secret }),
-        domain: DEFAULT.domain,
-        clientId: DEFAULT.clientId,
-        clientSecret: DEFAULT.clientSecret,
-        secret: DEFAULT.secret,
-        appBaseUrl: DEFAULT.appBaseUrl,
-        routes: getDefaultRoutes(),
-        authorizationParameters: {
-          organization: "org_static_123"
-        },
-        fetch: getMockAuthorizationServer()
+  describe("the organization claim at the callback", () => {
+    const sessionCookieNames = (browser: Browser) =>
+      browser.cookieNames.filter((name) => name.startsWith("__session"));
+
+    it("finishes a login whose ID token carries the organization id", async () => {
+      tenant.idTokenClaims = { org_id: "org_123" };
+      const browser = new Browser(createClient());
+
+      const { callbackRes } = await login(browser, {
+        query: { organization: "org_123" }
       });
 
-      const request = new NextRequest("https://example.com/auth/login", {
-        method: "GET"
+      expect(callbackRes.status).toBe(307);
+      expect(sessionCookieNames(browser)).not.toEqual([]);
+    });
+
+    it("finishes a login by organization name, ignoring case", async () => {
+      tenant.idTokenClaims = { org_name: "acme" };
+      const browser = new Browser(createClient());
+
+      const { callbackRes } = await login(browser, {
+        query: { organization: "ACME" }
       });
 
-      const response = await authClientWithOrg.handleLogin(request);
-
-      expect(response.status).toBe(307);
-      expect(response.headers.get("location")).toContain(
-        "organization=org_static_123"
-      );
+      expect(callbackRes.status).toBe(307);
     });
 
-    it("should allow URL parameter to override static configuration", async () => {
-      const authClientWithOrg = new AuthClient({
-        transactionStore: new TransactionStore({ secret: DEFAULT.secret }),
-        sessionStore: new StatelessSessionStore({ secret: DEFAULT.secret }),
-        domain: DEFAULT.domain,
-        clientId: DEFAULT.clientId,
-        clientSecret: DEFAULT.clientSecret,
-        secret: DEFAULT.secret,
-        appBaseUrl: DEFAULT.appBaseUrl,
-        routes: getDefaultRoutes(),
-        authorizationParameters: {
-          organization: "org_static_123"
-        },
-        fetch: getMockAuthorizationServer()
+    it("checks the organization of the static configuration", async () => {
+      tenant.idTokenClaims = { org_id: "org_static" };
+      const client = createClient({
+        authorizationParameters: { organization: "org_static" }
       });
 
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_override_456",
-        {
-          method: "GET"
-        }
-      );
+      const { callbackRes } = await login(new Browser(client));
 
-      const response = await authClientWithOrg.handleLogin(request);
-
-      expect(response.status).toBe(307);
-      // URL parameter should override static configuration
-      expect(response.headers.get("location")).toContain(
-        "organization=org_override_456"
-      );
-      expect(response.headers.get("location")).not.toContain(
-        "organization=org_static_123"
-      );
+      expect(callbackRes.status).toBe(307);
     });
-  });
 
-  describe("PAR (Pushed Authorization Requests) Mode", () => {
-    it("should not forward organization parameter when PAR is enabled", async () => {
-      const authClientWithPAR = new AuthClient({
-        transactionStore: new TransactionStore({ secret: DEFAULT.secret }),
-        sessionStore: new StatelessSessionStore({ secret: DEFAULT.secret }),
-        domain: DEFAULT.domain,
-        clientId: DEFAULT.clientId,
-        clientSecret: DEFAULT.clientSecret,
-        secret: DEFAULT.secret,
-        appBaseUrl: DEFAULT.appBaseUrl,
-        routes: getDefaultRoutes(),
-        pushedAuthorizationRequests: true,
-        fetch: getMockAuthorizationServer()
+    // Differs from main: E2 / LG-2 `main` never checked the claim; the engine refuses an ID token
+    // whose `org_id` is another organization.
+    it("refuses an ID token with another org_id", async () => {
+      tenant.idTokenClaims = { org_id: "org_other" };
+      const browser = new Browser(createClient());
+
+      const { callbackRes } = await login(browser, {
+        query: { organization: "org_123" }
       });
 
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_123",
-        {
-          method: "GET"
-        }
-      );
-
-      const response = await authClientWithPAR.handleLogin(request);
-
-      expect(response.status).toBe(307);
-      // With PAR enabled, query parameters should not be forwarded
-      const location = response.headers.get("location");
-      expect(location).not.toContain("organization=org_123");
-    });
-  });
-
-  describe("Integration with Other Parameters", () => {
-    it("should work alongside other authorization parameters", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_123&audience=api.example.com&scope=openid%20profile",
-        {
-          method: "GET"
-        }
-      );
-
-      const response = await authClient.handleLogin(request);
-
-      expect(response.status).toBe(307);
-      const location = response.headers.get("location");
-      expect(location).toContain("organization=org_123");
-      expect(location).toContain("audience=api.example.com");
-      expect(location).toContain("scope=openid+profile");
+      expect(callbackRes.status).toBe(500);
+      expect(sessionCookieNames(browser)).toEqual([]);
+      expect(Object.keys(setCookies(callbackRes))).not.toContain("__session");
     });
 
-    it("should work with returnTo parameter", async () => {
-      const request = new NextRequest(
-        "https://example.com/auth/login?organization=org_123&returnTo=%2Fprotected",
-        {
-          method: "GET"
-        }
-      );
+    // Differs from main: E2 / LG-2 a missing claim is refused.
+    it("refuses an ID token with no org_id", async () => {
+      const browser = new Browser(createClient());
 
-      const response = await authClient.handleLogin(request);
+      const { callbackRes } = await login(browser, {
+        query: { organization: "org_123" }
+      });
 
-      expect(response.status).toBe(307);
-      const location = response.headers.get("location");
-      expect(location).toContain("organization=org_123");
+      expect(callbackRes.status).toBe(500);
+      expect(sessionCookieNames(browser)).toEqual([]);
+    });
+
+    // Differs from main: E2 / LG-2 a name that does not match org_name is refused.
+    it("refuses an ID token whose org_name is another organization", async () => {
+      tenant.idTokenClaims = { org_name: "other" };
+
+      const { callbackRes } = await login(new Browser(createClient()), {
+        query: { organization: "acme" }
+      });
+
+      expect(callbackRes.status).toBe(500);
+    });
+
+    // Differs from main: E2 / LG-2 the static organization is checked too.
+    it("refuses an ID token with another org_id than the static organization", async () => {
+      tenant.idTokenClaims = { org_id: "org_other" };
+      const client = createClient({
+        authorizationParameters: { organization: "org_static" }
+      });
+
+      const { callbackRes } = await login(new Browser(client));
+
+      expect(callbackRes.status).toBe(500);
+    });
+
+    it("accepts an ID token with an organization when the login had none", async () => {
+      tenant.idTokenClaims = { org_id: "org_123" };
+      const browser = new Browser(createClient());
+
+      const { callbackRes } = await login(browser);
+
+      expect(callbackRes.status).toBe(307);
     });
   });
 });

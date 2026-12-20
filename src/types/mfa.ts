@@ -534,4 +534,11 @@ export interface MfaContext {
   mfaRequirements: MfaRequirements | undefined;
   /** Timestamp for TTL validation (milliseconds since epoch) */
   createdAt: number;
+  /** `mergeScopes` of the `getAccessToken()` call that required MFA, when it was set */
+  mergeScopes?: boolean;
+  /**
+   * What required MFA: `login` for a login method (passkey, passwordless), `refresh` for a
+   * refresh of the session (`getAccessToken()`, session transfer)
+   */
+  origin?: "login" | "refresh";
 }

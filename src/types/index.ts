@@ -22,7 +22,8 @@ export interface TokenSet {
   refreshToken?: string;
   expiresAt: number; // the time at which the access token expires in seconds since epoch
   audience?: string;
-  token_type?: string; // the type of the access token (e.g., "Bearer", "DPoP")
+  // the type of the access token, lowercase: "bearer" or "dpop". Compare it case-insensitively.
+  token_type?: string;
 }
 
 /**
@@ -41,7 +42,7 @@ export interface AccessTokenSet {
   audience: string;
   /** The time at which the access token expires, in seconds since epoch. */
   expiresAt: number;
-  /** The type of the access token, for example `Bearer` or `DPoP`. */
+  /** The type of the access token in lowercase: `"bearer"` or `"dpop"`. Compare it case-insensitively. */
   token_type?: string;
 }
 
@@ -56,7 +57,8 @@ export interface SessionData {
   tokenSet: TokenSet;
   accessTokens?: AccessTokenSet[];
   internal: {
-    // the session ID from the authorization server
+    // the session ID from the authorization server (the `sid` claim of the ID token).
+    // Absent when the ID token has no `sid`, for example after a passwordless login.
     sid: string;
     // the time at which the session was created in seconds since epoch
     createdAt: number;
@@ -93,6 +95,12 @@ export interface SessionDataStore {
    * Optional: update the session by its ID only if it already exists.
    * Return `true` if updated, `false` if not found.
    *
+   * Implement it. Saving a session that already exists (a token refresh, the rolling session)
+   * must not bring back a session that a logout deleted a moment earlier. Without `update()` the
+   * SDK reads the row first and writes only if it is still there, which costs one more read of
+   * your store on every save and still leaves a small gap between the read and the write. With
+   * `update()`, that is one atomic call, for example `UPDATE ... WHERE id = ?` and a check of the
+   * number of rows changed.
    */
   update?(id: string, session: SessionData): Promise<boolean>;
 
@@ -166,7 +174,7 @@ export type {
   Auth0ClientOptions,
   PagesRouterRequest,
   PagesRouterResponse
-} from "../server/client.js";
+} from "../server/types/options.js";
 
 export type {
   BeforeSessionSavedHook,
@@ -174,26 +182,26 @@ export type {
   RoutesOptions,
   OnCallbackContext,
   Routes
-} from "../server/auth-client.js";
+} from "../server/types/index.js";
 
-export type { TransactionCookieOptions } from "../server/transaction-store.js";
+export type { TransactionCookieOptions } from "../server/types/transaction.js";
 
 export type {
   BeforeSessionRolledHook,
   SessionConfiguration,
   SessionCookieOptions,
   SessionStoreOptions
-} from "../server/session/abstract-session-store.js";
+} from "../server/types/session.js";
 
 export type {
   CookieOptions,
   ReadonlyRequestCookies
-} from "../server/cookies.js";
+} from "../server/types/cookies.js";
 
 export type {
   TransactionStoreOptions,
   TransactionState
-} from "../server/transaction-store.js";
+} from "../server/types/transaction.js";
 
 /**
  * Logout strategy options for controlling logout endpoint selection.
