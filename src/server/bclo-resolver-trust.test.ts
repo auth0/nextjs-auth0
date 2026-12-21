@@ -182,6 +182,23 @@ describe("BCLO Resolver-Based Trust", () => {
       );
     });
 
+    it.each([
+      "https://user:pw@attacker.example.com/",
+      `https://${DEFAULT.domain}@attacker.example.com/`
+    ])("returns 403 when iss carries userinfo: %s", async (issuer) => {
+      const { authClient, deleteByLogoutTokenSpy } =
+        await createAuthClientWithStore();
+      const token = await generateLogoutToken({ issuer });
+      const req = makeBcloRequest(token);
+
+      const response = await authClient.handleBackChannelLogout(req);
+      expect(response.status).toEqual(403);
+      expect(await response.text()).toContain(
+        "Logout token issuer does not match the configured domain"
+      );
+      expect(deleteByLogoutTokenSpy).not.toHaveBeenCalled();
+    });
+
     it("skips iss pre-check when iss not normalizable (backward compatibility)", async () => {
       const { authClient } = await createAuthClientWithStore();
       // Token with non-normalizable iss (localhost) — extractIssuerDomainFromToken

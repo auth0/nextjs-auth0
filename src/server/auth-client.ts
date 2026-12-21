@@ -2689,7 +2689,15 @@ export class AuthClient {
     // No try/catch here: extractIssuerDomainFromToken returns a tuple (never throws),
     // verifyLogoutToken returns a tuple (never throws), and deleteByLogoutToken is
     // user-provided store code — if it throws, that's the caller's responsibility.
-    const [, issuerInfo] = extractIssuerDomainFromToken(logoutToken);
+    const [extractErr, issuerInfo] = extractIssuerDomainFromToken(logoutToken);
+    // An issuer carrying credentials (https://user:pw@host/) can never match the
+    // configured domain. Reject it as a mismatch instead of letting jwtVerify throw.
+    if (extractErr && issuerHasUserinfo(logoutToken)) {
+      return bcloErrorResponse(
+        "Logout token issuer does not match the configured domain.",
+        403
+      );
+    }
     if (issuerInfo && issuerInfo.domain !== this.domain) {
       return bcloErrorResponse(
         "Logout token issuer does not match the configured domain.",
@@ -8502,6 +8510,25 @@ function extractIssuerDomainFromToken(
     return [null, normalizeDomain(iss)];
   } catch (err) {
     return [err instanceof Error ? err : new Error(String(err)), null];
+  }
+}
+
+/**
+ * Returns true when the unverified `iss` claim is a URL that carries a username
+ * or password. Never throws.
+ *
+ * @internal
+ */
+function issuerHasUserinfo(logoutToken: string): boolean {
+  try {
+    const { iss } = jose.decodeJwt(logoutToken);
+    if (typeof iss !== "string") {
+      return false;
+    }
+    const url = new URL(iss);
+    return Boolean(url.username || url.password);
+  } catch {
+    return false;
   }
 }
 

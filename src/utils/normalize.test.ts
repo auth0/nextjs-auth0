@@ -465,7 +465,10 @@ describe("normalize.ts", () => {
         "https://a.auth0.com@evil.com/",
         "https://user:pw@a.auth0.com/",
         "https://a.auth0.com%40evil.com/",
-        "http://a.auth0.com@evil.com/"
+        "http://a.auth0.com@evil.com/",
+        "127.1",
+        "2130706433",
+        "evil.com\uFF20a.auth0.com"
       ])("should reject %j", (value) => {
         expect(() => normalizeDomain(value)).toThrow(DomainValidationError);
         expect(() =>
