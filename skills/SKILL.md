@@ -685,4 +685,4 @@ Install the SDK (`npm install @auth0/nextjs-auth0`), create `.env.local` with th
 
 ## Version note
 
-Targets `@auth0/nextjs-auth0` v4.33.0. See the `V*_MIGRATION_GUIDE.md` files for older APIs. The MFA **management** API is Early Access.
+Targets v4.35.0 of `@auth0/nextjs-auth0`. See the `V*_MIGRATION_GUIDE.md` files for older APIs. The MFA **management** API is Early Access.
