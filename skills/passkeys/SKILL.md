@@ -6,16 +6,12 @@ description: >-
   Router route handlers or server actions, with navigator.credentials and
   serializeCredential in the browser.
 metadata:
-  type: sub-skill
-  library: nextjs-auth0
   library_version: 4.35.0
-requires:
-  - nextjs-auth0
 ---
 
 # @auth0/nextjs-auth0 — Passkeys (v4)
 
-**Minimum version:** `4.22.0` (passkey signup/login + My Account enrollment).
+**Minimum version:** `4.22.0` (passkey signup/login + My Account enrollment); identifier verification on signup (`verificationRequired`, `verification`, `onVerificationRequired`, `deliveryMethod`) needs `4.33.0`.
 
 Covers the three passkey flows using the **server-side `auth0.passkey.*` API** inside your own route handlers / server actions. The token exchange and client secret stay on the server; only the WebAuthn call runs in the browser.
 
