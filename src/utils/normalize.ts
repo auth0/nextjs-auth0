@@ -142,8 +142,9 @@ export function validateDomainHostname(
 
 /**
  * Asserts that an issuer URL resolves to the expected hostname with no userinfo.
- * Non-ASCII (IDN) hostnames are punycoded by the URL parser, so only the userinfo
- * check applies to them.
+ * Non-ASCII (IDN) hostnames are punycoded by the URL parser, so they are not
+ * compared literally; they are checked for userinfo and for normalizing to an
+ * IPv4 address (e.g. fullwidth digits).
  */
 function assertIssuerHostMatches(issuer: string, hostname: string): void {
   let parsed: URL;
@@ -162,6 +163,12 @@ function assertIssuerHostMatches(issuer: string, hostname: string): void {
     throw new DomainValidationError(
       "Domain does not match the hostname of the issuer URL."
     );
+  }
+  if (
+    !isAscii &&
+    /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(parsed.hostname)
+  ) {
+    throw new DomainValidationError("IPv4 addresses are not supported.");
   }
 }
 
