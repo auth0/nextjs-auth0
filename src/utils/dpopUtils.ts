@@ -52,7 +52,9 @@ export async function validateKeyPairCompatibility(
     // String concatenation at runtime makes the import path impossible to statically analyze
     // This is bundler-agnostic and works with webpack, Turbopack, Vite, esbuild, Rollup, etc.
     const cryptoModule = "cry" + "pto";
-    const { createSign, createVerify } = await import(cryptoModule as any);
+    const { createSign, createVerify } = await import(
+      /* webpackIgnore: true */ /* turbopackIgnore: true */ cryptoModule as any
+    );
 
     // Create test data
     const testData = "test-data-for-key-pair-validation";
@@ -241,7 +243,7 @@ export async function validateDpopConfiguration(
         // This is bundler-agnostic and works with webpack, Turbopack, Vite, esbuild, Rollup, etc.
         const cryptoModule = "cry" + "pto";
         const { createPrivateKey, createPublicKey, webcrypto } = await import(
-          cryptoModule as any
+          /* webpackIgnore: true */ /* turbopackIgnore: true */ cryptoModule as any
         );
 
         const privateKeyNodeJS = createPrivateKey(privateKeyPem);
