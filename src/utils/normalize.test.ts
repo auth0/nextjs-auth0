@@ -209,6 +209,31 @@ describe("normalize.ts", () => {
       });
     });
 
+    describe("userinfo and delimiter injection (SDK-12364)", () => {
+      it.each([
+        "a.auth0.com@evil.com",
+        "evil.com@a.auth0.com",
+        "user:pw@evil.com",
+        "a.auth0.com%40evil.com",
+        "a.auth0.com\\@evil.com",
+        "a.auth0.com?x=1",
+        "a.auth0.com#frag",
+        "a.auth0.com evil.com",
+        "a.auth0.com\tevil.com",
+        "a.auth0.com\u0000evil.com"
+      ])("should reject %j", (domain) => {
+        expect(() => validateDomainHostname(domain)).toThrow(
+          DomainValidationError
+        );
+      });
+
+      it("should name userinfo in the error", () => {
+        expect(() => validateDomainHostname("a.auth0.com@evil.com")).toThrow(
+          "userinfo"
+        );
+      });
+    });
+
     describe("allowInsecureRequests option", () => {
       it("should allow localhost when allowInsecureRequests is true", () => {
         expect(() =>
@@ -427,6 +452,42 @@ describe("normalize.ts", () => {
         expect(() => normalizeDomain("example.auth0.com:8080")).toThrow(
           DomainValidationError
         );
+      });
+    });
+
+    describe("userinfo bypass (SDK-12364)", () => {
+      it.each([
+        "a.auth0.com@evil.com",
+        "evil.com@a.auth0.com",
+        "user:pw@evil.com",
+        "a.auth0.com%40evil.com",
+        "https://a.auth0.com@evil.com",
+        "https://a.auth0.com@evil.com/",
+        "https://user:pw@a.auth0.com/",
+        "https://a.auth0.com%40evil.com/",
+        "http://a.auth0.com@evil.com/"
+      ])("should reject %j", (value) => {
+        expect(() => normalizeDomain(value)).toThrow(DomainValidationError);
+        expect(() =>
+          normalizeDomain(value, { allowInsecureRequests: true })
+        ).toThrow(DomainValidationError);
+      });
+
+      it("should still accept legitimate hosts, ports and paths", () => {
+        expect(normalizeDomain("a.auth0.com").issuer).toBe(
+          "https://a.auth0.com/"
+        );
+        expect(normalizeDomain("https://a.auth0.com/").issuer).toBe(
+          "https://a.auth0.com/"
+        );
+        expect(
+          normalizeDomain("http://localhost:3000/", {
+            allowInsecureRequests: true
+          }).issuer
+        ).toBe("http://localhost:3000/");
+        expect(
+          normalizeDomain("https://org.okta.com/oauth2/default").issuer
+        ).toBe("https://org.okta.com/oauth2/default");
       });
     });
 

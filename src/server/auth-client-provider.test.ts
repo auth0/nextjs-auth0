@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { InvalidConfigurationError } from "../errors/index.js";
-import { DomainResolutionError } from "../errors/mcd.js";
+import { DomainResolutionError, DomainValidationError } from "../errors/mcd.js";
 import { AuthClientProvider } from "./auth-client-provider.js";
 import type { AuthClient } from "./auth-client.js";
 
@@ -287,6 +287,26 @@ describe("AuthClientProvider", () => {
         ".local domains are not supported"
       );
     });
+
+    it.each([
+      "legit-tenant.auth0.com@attacker.com",
+      "user:pw@attacker.com",
+      "legit-tenant.auth0.com%40attacker.com",
+      "https://legit-tenant.auth0.com@attacker.com/"
+    ])(
+      "should reject resolver output with userinfo: %s (SDK-12364)",
+      async (out) => {
+        const provider = new AuthClientProvider({
+          domain: vi.fn().mockResolvedValue(out),
+          createAuthClient: createAuthClientMock
+        });
+
+        await expect(provider.forRequest(new Headers())).rejects.toThrow(
+          DomainValidationError
+        );
+        expect(createAuthClientMock).not.toHaveBeenCalled();
+      }
+    );
 
     it("should preserve path-based issuer from resolver (Okta custom auth server)", async () => {
       const resolver = vi

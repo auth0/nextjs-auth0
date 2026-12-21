@@ -55,6 +55,8 @@ interface ValidateDomainHostnameOptions {
  * - IPv6 addresses (implicitly rejected via port/colon check)
  * - localhost (unless allowInsecureRequests for dev scenarios)
  * - .local domains (mDNS, unconditionally rejected)
+ * - Hostnames with userinfo (`@`), e.g. `legit.auth0.com@attacker.com`
+ * - Hostnames with `\`, `?`, `#`, `%`, whitespace or control characters
  * - Hostnames with paths
  * - Hostnames with ports (unless already parsed)
  *
@@ -72,6 +74,23 @@ export function validateDomainHostname(
   // Reject empty domains
   if (!trimmed) {
     throw new DomainValidationError("Domain cannot be empty.");
+  }
+
+  // Reject userinfo. `legit.auth0.com@attacker.com` would otherwise build the
+  // issuer `https://legit.auth0.com@attacker.com/`, whose real host is attacker.com.
+  if (trimmed.includes("@")) {
+    throw new DomainValidationError(
+      "Domain cannot contain userinfo ('@'). Provide a hostname only."
+    );
+  }
+
+  // Reject characters that URL parsers treat as delimiters, decode or strip
+  // (backslash, query, fragment, percent-encoding, whitespace, control chars)
+  // eslint-disable-next-line no-control-regex
+  if (/[\\?#%\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new DomainValidationError(
+      "Domain contains invalid characters. Provide a hostname only."
+    );
   }
 
   // Reject domains with paths
@@ -119,6 +138,31 @@ export function validateDomainHostname(
 
   // Note: IPv6 addresses are also caught by the port/colon check above as a fallback,
   // but the explicit check above provides a clearer error message.
+}
+
+/**
+ * Asserts that an issuer URL resolves to the expected hostname with no userinfo.
+ * Non-ASCII (IDN) hostnames are punycoded by the URL parser, so only the userinfo
+ * check applies to them.
+ */
+function assertIssuerHostMatches(issuer: string, hostname: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(issuer);
+  } catch {
+    throw new DomainValidationError("Domain does not form a valid issuer URL.");
+  }
+  // eslint-disable-next-line no-control-regex
+  const isAscii = /^[\u0000-\u007f]*$/.test(hostname);
+  if (
+    parsed.username ||
+    parsed.password ||
+    (isAscii && parsed.hostname !== hostname)
+  ) {
+    throw new DomainValidationError(
+      "Domain does not match the hostname of the issuer URL."
+    );
+  }
 }
 
 /**
@@ -171,6 +215,13 @@ export function normalizeDomain(
     const urlLower = trimmed.toLowerCase();
     if (urlLower.startsWith("http://") || urlLower.startsWith("https://")) {
       const url = new URL(trimmed);
+      // Reject userinfo (https://user:pw@host/): the SDK never needs credentials in a domain
+      if (url.username || url.password) {
+        throw new DomainValidationError(
+          "Domain URL cannot contain userinfo ('@'). Provide a hostname only."
+        );
+      }
+
       hostname = url.hostname;
       scheme = url.protocol.replace(":", "");
       port = url.port;
@@ -223,6 +274,10 @@ export function normalizeDomain(
     // adding one causes OAUTH_JSON_ATTRIBUTE_COMPARISON_FAILED when the provider's
     // discovery document returns the issuer without a trailing slash.
     issuer = urlPath === "/" ? normalizeIssuer(rawIssuer) : rawIssuer;
+
+    // Defense in depth: the URL the SDK will actually call must have the
+    // validated hostname as its host and no credentials.
+    assertIssuerHostMatches(issuer, normalizedHostname);
   }
 
   return {
