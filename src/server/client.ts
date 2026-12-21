@@ -21,6 +21,8 @@ import {
 import { DpopKeyPair, DpopOptions } from "../types/dpop.js";
 import {
   AccessTokenForConnectionOptions,
+  AnonymousSession,
+  AnonymousSessionConfig,
   AuthorizationParameters,
   BackchannelAuthenticationOptions,
   ConnectAccountOptions,
@@ -34,6 +36,7 @@ import {
   SessionDataStore,
   SessionTransferTokenOptions,
   SessionTransferTokenResult,
+  StartEnterpriseLoginOptions,
   StartInteractiveLoginOptions,
   User
 } from "../types/index.js";
@@ -45,6 +48,7 @@ import {
 import { isRequest } from "../utils/request.js";
 import { getSessionChangesAfterGetAccessToken } from "../utils/session-changes-helpers.js";
 import { buildSessionTransferRedirectUrl } from "../utils/session-transfer-helpers.js";
+import { isFederatedDomain } from "../utils/webfingerCache.js";
 import { AuthClientProvider } from "./auth-client-provider.js";
 import {
   AuthClient,
@@ -55,6 +59,7 @@ import {
 } from "./auth-client.js";
 import { RequestCookies, ResponseCookies } from "./cookies.js";
 import { DiscoveryCache } from "./discovery-cache.js";
+import { applyEnterpriseConnectRestrictions } from "./enterprise-connect.js";
 import { AccessTokenFactory, CustomFetchImpl, Fetcher } from "./fetcher.js";
 import * as withApiAuthRequired from "./helpers/with-api-auth-required.js";
 import {
@@ -87,6 +92,11 @@ import {
   TransactionStore
 } from "./transaction-store.js";
 
+/**
+ * Options to configure the Auth0 client. Many of them can also be set with environment variables, see each option.
+ *
+ * @category Configuration
+ */
 export interface Auth0ClientOptions {
   // authorization server configuration
   /**
@@ -215,6 +225,19 @@ export interface Auth0ClientOptions {
    */
   onCallback?: OnCallbackHook;
 
+  /**
+   * Enable Enterprise Connect mode.
+   *
+   * Set to `true` when Auth0 acts as a pure SSO relay and your application owns
+   * the session. `onCallback` must persist identity and return a `NextResponse`
+   * with your session cookie. Session-backed methods (`getSession`, `getAccessToken`,
+   * etc.) throw rather than returning `null`. Incompatible config (`offline_access`
+   * scope, static `organization`) is reported at initialization.
+   *
+   * @see [Enterprise Connect](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#enterprise-connect-b2b-integration) for additional details
+   */
+  enterpriseConnect?: true;
+
   // provide a session store to persist sessions in your own data store
   /**
    * A custom session store implementation used to persist sessions to a data store.
@@ -280,6 +303,15 @@ export interface Auth0ClientOptions {
    */
   noContentProfileResponseWhenUnauthenticated?: boolean;
 
+  /**
+   * Controls whether multiple parallel login transactions are allowed.
+   * When `false`, only one transaction cookie is kept at a time.
+   * When `true`, multiple transaction cookies can coexist, which supports multiple tabs.
+   *
+   * Defaults to `true`.
+   *
+   * @default true
+   */
   enableParallelTransactions?: boolean;
 
   /**
@@ -367,7 +399,7 @@ export interface Auth0ClientOptions {
    * ```
    *
    * @see {@link DpopKeyPair} for the key pair interface
-   * @see {@link generateDpopKeyPair} for generating new key pairs
+   * @see {@link server!generateDpopKeyPair} for generating new key pairs
    */
   dpopKeyPair?: DpopKeyPair;
 
@@ -514,12 +546,35 @@ export interface Auth0ClientOptions {
    * @see [MCD Examples](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#multiple-custom-domains-mcd)
    */
   discoveryCache?: DiscoveryCacheOptions;
+
+  /**
+   * Configuration for anonymous sessions (EA feature).
+   * When enabled, allows pre-login identity with 1KB metadata.
+   * Defaults to disabled; when disabled, routes are not mounted and methods return null.
+   */
+  anonymousSession?: AnonymousSessionConfig;
 }
 
+/**
+ * A request of the Pages Router, which is a Node.js incoming message or a Next.js API request.
+ *
+ * @category Session
+ */
 export type PagesRouterRequest = IncomingMessage | NextApiRequest;
+/**
+ * A response of the Pages Router, which is a Node.js server response or a Next.js API response.
+ *
+ * @category Session
+ */
 export type PagesRouterResponse =
   ServerResponse<IncomingMessage> | NextApiResponse;
 
+/**
+ * Main server-side entry point of the SDK. Create one instance per app and use
+ * it to mount the auth routes, read the session and get access tokens.
+ *
+ * @category Getting Started
+ */
 export class Auth0Client {
   private transactionStore: TransactionStore;
   private sessionStore: AbstractSessionStore;
@@ -530,6 +585,7 @@ export class Auth0Client {
   private _passkey?: ServerPasskeyClient;
   #options: Auth0ClientOptions;
 
+  /** @category Getting Started */
   constructor(options: Auth0ClientOptions = {}) {
     this.#options = options;
 
@@ -624,6 +680,14 @@ export class Auth0Client {
         options.transactionCookie?.domain ?? process.env.AUTH0_COOKIE_DOMAIN
     };
 
+    // Anonymous session cookies only support secure via options (no env var).
+    const anonSecureExplicit = options.anonymousSession?.cookie?.secure;
+    // Local spread copy so we never mutate the caller's options.anonymousSession.cookie
+    // in place (mirrors the session/transaction pattern of computing security on a local object).
+    const anonCookieOptions = options.anonymousSession?.cookie
+      ? { ...options.anonymousSession.cookie }
+      : options.anonymousSession?.cookie;
+
     if (appBaseUrl) {
       const usesHttps = Array.isArray(appBaseUrl)
         ? appBaseUrl.every((url) => new URL(url).protocol === "https:")
@@ -633,6 +697,10 @@ export class Auth0Client {
       if (usesHttps) {
         sessionCookieOptions.secure = true;
         transactionCookieOptions.secure = true;
+        // Force anonymous session cookie secure=true when appBaseUrl is https
+        if (anonCookieOptions) {
+          anonCookieOptions.secure = true;
+        }
       }
     } else if (process.env.NODE_ENV === "production") {
       // No appBaseUrl is configured, so the SDK relies on the request host at runtime.
@@ -650,16 +718,28 @@ export class Auth0Client {
         );
       }
 
+      if (anonSecureExplicit === false) {
+        throw new InvalidConfigurationError(
+          "Anonymous session cookies must be marked secure in production when appBaseUrl is not configured. Set anonymousSession.cookie.secure=true."
+        );
+      }
+
       sessionCookieOptions.secure = true;
       transactionCookieOptions.secure = true;
+      // Force anonymous session cookie secure=true in production with no appBaseUrl
+      if (anonCookieOptions) {
+        anonCookieOptions.secure = true;
+      }
     } else if (
       process.env.NODE_ENV === "development" &&
-      (sessionSecureExplicit === false || transactionSecureExplicit === false)
+      (sessionSecureExplicit === false ||
+        transactionSecureExplicit === false ||
+        anonSecureExplicit === false)
     ) {
       // Warn during development when dynamic base URL resolution is combined with
       // explicitly insecure cookies, since production will reject this configuration.
       console.warn(
-        "'appBaseUrl' is not configured and cookies are explicitly marked insecure. This is allowed in development, but will throw in production. Configure appBaseUrl or set secure=true for session/transaction cookies."
+        "'appBaseUrl' is not configured and cookies are explicitly marked insecure. This is allowed in development, but will throw in production. Configure appBaseUrl or set secure=true for session/transaction/anonymous-session cookies."
       );
     }
 
@@ -671,6 +751,9 @@ export class Auth0Client {
       profile: process.env.NEXT_PUBLIC_PROFILE_ROUTE || "/auth/profile",
       accessToken:
         process.env.NEXT_PUBLIC_ACCESS_TOKEN_ROUTE || "/auth/access-token",
+      federatedDomain:
+        process.env.NEXT_PUBLIC_FEDERATED_DOMAIN_ROUTE ||
+        "/auth/federated-domain",
       connectAccount: "/auth/connect",
       mfaAuthenticators:
         process.env.NEXT_PUBLIC_MFA_AUTHENTICATORS_ROUTE ||
@@ -708,6 +791,12 @@ export class Auth0Client {
       passkeyEnrollmentVerify:
         process.env.NEXT_PUBLIC_PASSKEY_ENROLLMENT_VERIFY_ROUTE ||
         "/auth/passkey/enrollment-verify",
+      anonymousSession:
+        process.env.NEXT_PUBLIC_ANONYMOUS_SESSION_ROUTE ||
+        "/auth/anonymous-session",
+      anonymousSessionLogout:
+        process.env.NEXT_PUBLIC_ANONYMOUS_SESSION_LOGOUT_ROUTE ||
+        "/auth/anonymous-session/logout",
       ...options.routes
     };
 
@@ -755,6 +844,34 @@ export class Auth0Client {
         return runtimeDomain;
       });
 
+    if (options.enterpriseConnect) {
+      this.disableSessionMembersForEnterpriseConnect();
+
+      const scope = options.authorizationParameters?.scope ?? DEFAULT_SCOPES;
+
+      if (
+        typeof scope === "string" &&
+        scope.split(/\s+/).includes("offline_access")
+      ) {
+        console.warn(
+          "WARNING: 'offline_access' is in scope but Enterprise Connect clients are not " +
+            "issued refresh tokens. Set authorizationParameters.scope to " +
+            "'openid profile email' to drop it — the default scope includes offline_access."
+        );
+      }
+
+      if (options.authorizationParameters?.organization) {
+        console.warn(
+          "WARNING: enterpriseConnect is true but a static 'organization' is set in " +
+            "authorizationParameters. In Enterprise Connect the organization is resolved " +
+            "per login by Home Realm Discovery from the login_hint email domain. A static " +
+            "value routes every enterprise customer to the same organization, breaking " +
+            "multi-customer deployments. Leave 'organization' unset unless this client " +
+            "serves exactly one organization."
+        );
+      }
+    }
+
     // Create provider that manages AuthClient instances
     // Note: We defer the provider reference in the factory to avoid circular reference during construction.
     // The factory captures 'this' by reference, and will read this.provider when called later (not during construction).
@@ -784,6 +901,7 @@ export class Auth0Client {
 
           beforeSessionSaved: options.beforeSessionSaved,
           onCallback: options.onCallback,
+          enterpriseConnect: options.enterpriseConnect,
 
           routes: this.routes,
 
@@ -802,6 +920,14 @@ export class Auth0Client {
           fetch: options.customFetch,
           mfaTokenTtl,
           cspNonce: options.cspNonce,
+          anonymousSession: options.anonymousSession
+            ? {
+                ...options.anonymousSession,
+                ...(anonCookieOptions !== undefined
+                  ? { cookie: anonCookieOptions }
+                  : {})
+              }
+            : options.anonymousSession,
           discoveryCache,
           provider: this.provider
         });
@@ -815,10 +941,22 @@ export class Auth0Client {
     if (staticClient) {
       staticClient.provider = this.provider;
     }
+
+    // Next.js 16's `proxy.ts` convention (and some `middleware.ts` setups) commonly
+    // re-export this method directly, e.g. `export default auth0.middleware;`, rather
+    // than wrapping it in a closure like `(req) => auth0.middleware(req)`. When the
+    // method is invoked that way, it is detached from the `Auth0Client` instance, so
+    // `this` is `undefined` inside the method body (per JS strict-mode semantics for
+    // unbound method calls), causing a `TypeError: Cannot read properties of
+    // undefined (reading 'provider')` on every request. Binding here makes
+    // `auth0.middleware` safe to pass around as a plain function reference.
+    this.middleware = this.middleware.bind(this);
   }
 
   /**
    * middleware mounts the SDK routes to run as a middleware function.
+   *
+   * @category Getting Started
    */
   async middleware(req: Request | NextRequest): Promise<NextResponse> {
     const nextReq = toNextRequest(req);
@@ -833,6 +971,8 @@ export class Auth0Client {
    * getSession returns the session data for the current request.
    *
    * This method can be used in Server Components, Server Actions, and Route Handlers in the **App Router**.
+   *
+   * @category Getting Started
    */
   async getSession(): Promise<SessionData | null>;
 
@@ -872,6 +1012,161 @@ export class Auth0Client {
   }
 
   /**
+   * getAnonymousSession returns the current anonymous session, or null when there is
+   * none (or the feature is disabled). It never throws for a missing, malformed, or
+   * expired cookie. Mirrors {@link getSession}.
+   *
+   * Use in Server Components, Server Actions, and Route Handlers in the **App Router**.
+   *
+   * @category Session
+   */
+  async getAnonymousSession(): Promise<AnonymousSession | null>;
+
+  /**
+   * getAnonymousSession returns the current anonymous session, or null when there is none.
+   *
+   * Use in middleware and `getServerSideProps`, API routes in the **Pages Router**.
+   */
+  async getAnonymousSession(
+    req: PagesRouterRequest | NextRequest
+  ): Promise<AnonymousSession | null>;
+
+  async getAnonymousSession(
+    req?: Request | PagesRouterRequest | NextRequest
+  ): Promise<AnonymousSession | null> {
+    const { authClient, normalizedReq } = await this.resolveRequestContext(req);
+
+    let reqCookies:
+      RequestCookies | import("./cookies.js").ReadonlyRequestCookies;
+    if (normalizedReq) {
+      reqCookies =
+        normalizedReq instanceof NextRequest
+          ? normalizedReq.cookies
+          : this.createRequestCookies(normalizedReq);
+    } else {
+      reqCookies = await cookies();
+    }
+
+    // Read-only surface: the method signature carries no response, so renewal
+    // is deferred (D7). Access-token renewal is persisted through the route
+    // handler (handleGetAnonymousSession), which owns a writable response.
+    return authClient.getAnonymousSession(reqCookies as RequestCookies);
+  }
+
+  /**
+   * createAnonymousSession creates a fresh anonymous session, persists the cookie, and
+   * returns the session. Throws `AnonymousSessionError` on any authorization-server error.
+   *
+   * Metadata is set once at creation and cannot be changed after (CASCADE-v2 M2).
+   * Validates metadata against 1KB cap before network call; oversize → metadata_too_large.
+   *
+   * **App Router only (creation).** Creating an anonymous session requires writing a
+   * Set-Cookie header onto a `NextResponse`, which is only possible in the App Router
+   * (Server Actions and Route Handlers). Use in Server Actions (zero-arg form).
+   *
+   * For reading an existing session in any context, use {@link getAnonymousSession},
+   * which is read-only and never creates or sets a cookie.
+   *
+   * @category Session
+   */
+  async createAnonymousSession(options?: {
+    metadata?: Record<string, unknown>;
+    audience?: string;
+    scope?: string;
+  }): Promise<AnonymousSession>;
+
+  /**
+   * createAnonymousSession creates a fresh anonymous session with optional creation-time metadata
+   * and persists the cookie onto the passed response.
+   *
+   * Metadata is set once at creation and cannot be changed after (CASCADE-v2 M2).
+   * Validates metadata against 1KB cap before network call; oversize → metadata_too_large.
+   *
+   * Use in Route Handlers (**App Router** only — `res` must be a `NextResponse`).
+   * The response writes cookies via `res.cookies`, which requires a `NextResponse`; a
+   * Pages Router `ServerResponse` / `NextApiResponse` does not have a `cookies` jar.
+   * Creation is App Router only for now. {@link getAnonymousSession} is read-only and
+   * never creates or sets a cookie, so it cannot be used to create a session in the
+   * Pages Router.
+   */
+  async createAnonymousSession(
+    req: PagesRouterRequest | NextRequest,
+    res: NextResponse,
+    options?: {
+      metadata?: Record<string, unknown>;
+      audience?: string;
+      scope?: string;
+    }
+  ): Promise<AnonymousSession>;
+
+  async createAnonymousSession(
+    req?:
+      | Request
+      | PagesRouterRequest
+      | NextRequest
+      | {
+          metadata?: Record<string, unknown>;
+          audience?: string;
+          scope?: string;
+        },
+    res?: NextResponse,
+    options?: {
+      metadata?: Record<string, unknown>;
+      audience?: string;
+      scope?: string;
+    }
+  ): Promise<AnonymousSession> {
+    // Resolve overload: zero-arg (options) vs req/res forms
+    let normalizedReq: NextRequest | PagesRouterRequest | undefined;
+    let opts:
+      | {
+          metadata?: Record<string, unknown>;
+          audience?: string;
+          scope?: string;
+        }
+      | undefined;
+
+    if (req && typeof req === "object" && !("url" in req)) {
+      // Zero-arg form: createAnonymousSession(options)
+      opts = req as {
+        metadata?: Record<string, unknown>;
+        audience?: string;
+        scope?: string;
+      };
+      normalizedReq = undefined;
+    } else {
+      // Req/res form: createAnonymousSession(req, res, options)
+      normalizedReq = req as NextRequest | PagesRouterRequest;
+      opts = options;
+    }
+
+    const { authClient, normalizedReq: resolvedReq } =
+      await this.resolveRequestContext(normalizedReq as any);
+
+    let reqCookies: RequestCookies;
+    let resCookies: ResponseCookies;
+    if (resolvedReq) {
+      if (!res) {
+        throw new TypeError(
+          "createAnonymousSession(req, res): The 'res' argument is missing. Both 'req' and 'res' must be provided together for Route Handler or Pages Router usage."
+        );
+      }
+      reqCookies =
+        resolvedReq instanceof NextRequest
+          ? resolvedReq.cookies
+          : (this.createRequestCookies(resolvedReq) as RequestCookies);
+      resCookies = res.cookies;
+    } else {
+      // Server Action (App Router): next/headers cookies() is writable here.
+      const cookieStore = await cookies();
+      reqCookies = cookieStore as unknown as RequestCookies;
+      resCookies = cookieStore as unknown as ResponseCookies;
+    }
+
+    return authClient.createAnonymousSession(reqCookies, resCookies, opts);
+  }
+
+  /**
    * Fetches session using an already-resolved AuthClient, avoiding double resolver invocation.
    * @internal
    */
@@ -900,12 +1195,13 @@ export class Auth0Client {
    *
    * This method can be used in Server Components, Server Actions, and Route Handlers in the **App Router**.
    *
-   * NOTE: Server Components cannot set cookies. Calling `getAccessToken()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not to be persisted.
+   * NOTE: Server Components cannot set cookies. Calling `getAccessToken()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not be persisted.
    * It is recommended to call `getAccessToken(req, res)` in the middleware if you need to retrieve the access token in a Server Component to ensure the updated token set is persisted.
-   */
-  /**
+   *
    * @param options Optional configuration for getting the access token.
    * @param options.refresh Force a refresh of the access token.
+   *
+   * @category Access Tokens
    */
   async getAccessToken(options?: GetAccessTokenOptions): Promise<{
     token: string;
@@ -944,7 +1240,7 @@ export class Auth0Client {
    * part of the Application's Refresh Token Policies in Auth0 when configuring Multi-Resource Refresh Tokens (MRRT).
    * {@link https://auth0.com/docs/secure/tokens/refresh-tokens/multi-resource-refresh-token | See Auth0 Documentation on Multi-resource Refresh Tokens}
    *
-   * NOTE: Server Components cannot set cookies. Calling `getAccessToken()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not to be persisted.
+   * NOTE: Server Components cannot set cookies. Calling `getAccessToken()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not be persisted.
    * It is recommended to call `getAccessToken(req, res)` in the middleware if you need to retrieve the access token in a Server Component to ensure the updated token set is persisted.
    */
   async getAccessToken(
@@ -1052,6 +1348,8 @@ export class Auth0Client {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
@@ -1059,7 +1357,8 @@ export class Auth0Client {
       // if not then filter id_token claims with default rules
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -1078,8 +1377,10 @@ export class Auth0Client {
    *
    * This method can be used in Server Components, Server Actions, and Route Handlers in the **App Router**.
    *
-   * NOTE: Server Components cannot set cookies. Calling `getAccessTokenForConnection()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not to be persisted.
+   * NOTE: Server Components cannot set cookies. Calling `getAccessTokenForConnection()` in a Server Component will cause the access token to be refreshed, if it is expired, and the updated token set will not be persisted.
    * It is recommended to call `getAccessTokenForConnection(req, res)` in the middleware if you need to retrieve the access token in a Server Component to ensure the updated token set is persisted.
+   *
+   * @category Access Tokens
    */
   async getAccessTokenForConnection(
     options: AccessTokenForConnectionOptions
@@ -1264,6 +1565,8 @@ export class Auth0Client {
    * ```
    *
    * @see {@link https://auth0.com/docs/authenticate/custom-token-exchange Auth0 CTE Documentation}
+   *
+   * @category Access Tokens
    */
   async customTokenExchange(
     options: CustomTokenExchangeOptions
@@ -1294,6 +1597,8 @@ export class Auth0Client {
    * @throws {TokenRevocationError} If no session or refresh token exists, or the revocation request fails.
    *
    * @see {@link https://datatracker.ietf.org/doc/html/rfc7009 RFC 7009 Token Revocation}
+   *
+   * @category Access Tokens
    */
   async revokeRefreshToken(options?: {
     req?: PagesRouterRequest | NextRequest;
@@ -1365,6 +1670,8 @@ export class Auth0Client {
    * });
    * return auth0.buildSessionTransferRedirect("https://app.example.com/auth/login", result);
    * ```
+   *
+   * @category Session
    */
   async requestSessionTransferToken(
     options: SessionTransferTokenOptions
@@ -1438,7 +1745,9 @@ export class Auth0Client {
       // path (e.g. executeGetAccessToken).
       const finalSession = await authClient.finalizeSession(
         refreshedSession,
-        refreshedSession.tokenSet.idToken
+        refreshedSession.tokenSet.idToken,
+        // refreshedSession shares nested data with `session`, so snapshot it
+        session ? structuredClone(session) : undefined
       );
       await this.saveToSession(finalSession, req, res);
     }
@@ -1461,6 +1770,8 @@ export class Auth0Client {
    * const result = await auth0.requestSessionTransferToken({ subjectToken, subjectTokenType });
    * return auth0.buildSessionTransferRedirect("https://app.example.com/auth/login", result);
    * ```
+   *
+   * @category Session
    */
   buildSessionTransferRedirect(
     targetLoginUrl: string,
@@ -1524,6 +1835,8 @@ export class Auth0Client {
    *   }
    * }
    * ```
+   *
+   * @category MFA
    */
   get mfa(): ServerMfaClient {
     if (!this._mfa) {
@@ -1536,6 +1849,8 @@ export class Auth0Client {
    * Access server-side passwordless authentication operations.
    * Use `auth0.passwordless.start()` to send an OTP, and
    * `auth0.passwordless.verify()` to verify the code and log the user in.
+   *
+   * @category Passwordless
    */
   get passwordless(): ServerPasswordlessClient {
     if (!this._passwordless) {
@@ -1549,6 +1864,8 @@ export class Auth0Client {
    *
    * Authentication: `auth0.passkey.register()`, `auth0.passkey.challenge()`, `auth0.passkey.getToken()`
    * Enrollment: `auth0.passkey.enrollmentChallenge()`, `auth0.passkey.enrollmentVerify()`
+   *
+   * @category Passkeys
    */
   get passkey(): ServerPasskeyClient {
     if (!this._passkey) {
@@ -1561,6 +1878,8 @@ export class Auth0Client {
    * updateSession updates the session of the currently authenticated user. If the user does not have a session, an error is thrown.
    *
    * This method can be used in middleware and `getServerSideProps`, API routes, and middleware in the **Pages Router**.
+   *
+   * @category Session
    */
   async updateSession(
     req: PagesRouterRequest | NextRequest | Request,
@@ -1692,6 +2011,11 @@ export class Auth0Client {
     return new RequestCookies(toHeadersFromIncomingMessage(req));
   }
 
+  /** @see applyEnterpriseConnectRestrictions */
+  private disableSessionMembersForEnterpriseConnect(): void {
+    applyEnterpriseConnectRestrictions(this);
+  }
+
   /**
    * Resolves request context from any Next.js server context into a uniform shape.
    *
@@ -1807,12 +2131,15 @@ export class Auth0Client {
     let persistedSession: SessionData = session;
     const sessionChanged = !!sessionChanges;
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (idTokenClaims) {
         session.user = idTokenClaims as User;
       }
       const finalSession = await authClient.finalizeSession(
         { ...session, ...sessionChanges },
-        tokenSet.idToken
+        tokenSet.idToken,
+        previousSession
       );
       persistedSession = finalSession;
       if (persist) {
@@ -1829,16 +2156,102 @@ export class Auth0Client {
     };
   }
 
+  /**
+   * startInteractiveLogin redirects the user to the authorization server to log in.
+   *
+   * Pass the request when one is available (Route Handlers, middleware, the Pages
+   * Router). The request is what lets the SDK read this browser's cookies, which
+   * is how an active anonymous session is linked to the login transaction. In a
+   * Server Action, where there is no request object, cookies are read through
+   * `next/headers` instead.
+   *
+   * @category Login & Logout
+   */
   async startInteractiveLogin(
-    options: StartInteractiveLoginOptions = {}
+    options: StartInteractiveLoginOptions = {},
+    req?: Request | PagesRouterRequest | NextRequest
   ): Promise<NextResponse> {
+    const { authClient, normalizedReq } = await this.resolveRequestContext(req);
+
+    if (normalizedReq instanceof NextRequest) {
+      return authClient.startInteractiveLogin(options, normalizedReq);
+    }
+
+    // No NextRequest to hand down, so supply the request cookies separately:
+    // the Pages Router request carries them in its headers, and a Server Action
+    // reads them through next/headers. Forwarding cookies is required so
+    // TransactionStore.save() can run __txn_* cookie eviction — without them
+    // stale transaction cookies accumulate unbounded for logins started from
+    // Server Actions.
+    const reqCookies = normalizedReq
+      ? (this.createRequestCookies(normalizedReq) as RequestCookies)
+      : ((await cookies()) as unknown as RequestCookies);
+
+    return authClient.startInteractiveLogin(options, undefined, reqCookies);
+  }
+
+  /**
+   * Login entry point for {@link Auth0ClientOptions.enterpriseConnect} mode.
+   *
+   * Runs Home Realm Discovery on the email domain. Returns a `NextResponse`
+   * redirect (with `login_hint` set) when the domain is federated, or `null`
+   * when it is not — allowing the caller to fall back to its own login.
+   *
+   * Must be called from a Route Handler (not a Server Action) so the transaction
+   * cookie is returned to the browser.
+   *
+   * @param options - `email` is required; `authorizationParameters`, `returnTo`,
+   *   and `challengeMode` are forwarded to the underlying login.
+   * @returns Redirect response for a federated domain, or `null`.
+   *
+   * @example
+   * ```ts
+   * // app/api/login/route.ts
+   * export async function POST(req: NextRequest) {
+   *   const email = String((await req.formData()).get("email") ?? "");
+   *   const res = await auth0.startEnterpriseLogin({ email, returnTo: "/dashboard" });
+   *   if (res) {
+   *     const redirect = NextResponse.redirect(res.headers.get("location")!, 303);
+   *     for (const c of res.cookies.getAll()) redirect.cookies.set(c);
+   *     return redirect;
+   *   }
+   *   return NextResponse.redirect(new URL("/existing-login", req.url));
+   * }
+   * ```
+   *
+   * @see [Enterprise Connect](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#enterprise-connect-b2b-integration) for the full flow.
+   *
+   * @category Login & Logout
+   */
+  async startEnterpriseLogin(
+    options: StartEnterpriseLoginOptions
+  ): Promise<NextResponse | null> {
+    const emailDomain = options.email.split("@")[1]?.toLowerCase();
+    if (!emailDomain) {
+      return null;
+    }
+
     const reqHeaders = await getHeaders();
     const authClient = await this.provider.forRequest(reqHeaders, undefined);
-    // Pass request cookies so the transaction store can evict accumulated
-    // `__txn_*` cookies before writing the new one — otherwise logins started
-    // from Server Components/Actions never trigger eviction.
+
+    const federated = await isFederatedDomain(authClient.domain, emailDomain, {
+      customFetch: authClient.createWebFingerFetch()
+    });
+    if (!federated) {
+      return null;
+    }
+
+    const { email, authorizationParameters, ...rest } = options;
+    const loginOptions = {
+      ...rest,
+      authorizationParameters: {
+        ...authorizationParameters,
+        login_hint: email
+      }
+    };
+    // Forward request cookies so stale `__txn_*` cookies can be evicted.
     return authClient.startInteractiveLogin(
-      options,
+      loginOptions,
       undefined,
       await cookies()
     );
@@ -1851,6 +2264,8 @@ export class Auth0Client {
    *
    * Using Client-Initiated Backchannel Authentication requires the feature to be enabled in the Auth0 dashboard.
    * @see https://auth0.com/docs/get-started/authentication-and-authorization-flow/client-initiated-backchannel-authentication-flow
+   *
+   * @category Login & Logout
    */
   async getTokenByBackchannelAuth(options: BackchannelAuthenticationOptions) {
     const reqHeaders = await getHeaders();
@@ -1870,6 +2285,8 @@ export class Auth0Client {
    * Initiates the Connect Account flow to connect a third-party account to the user's profile.
    *
    * This method can be used in Server Actions and Route Handlers in the **App Router**.
+   *
+   * @category Connected Accounts
    */
   async connectAccount(options: ConnectAccountOptions): Promise<NextResponse>;
 
@@ -2000,6 +2417,8 @@ export class Auth0Client {
    * Disconnects (unlinks) all connected accounts for the given connection.
    *
    * This method can be used in Server Actions and Route Handlers in the **App Router**.
+   *
+   * @category Connected Accounts
    */
   async disconnectAccount(options: DisconnectAccountOptions): Promise<void>;
 
@@ -2150,6 +2569,8 @@ export class Auth0Client {
    * Lists the connected accounts for the current user from the My Account API.
    *
    * This method can be used in Server Actions and Route Handlers in the **App Router**.
+   *
+   * @category Connected Accounts
    */
   async getConnectedAccounts(): Promise<ConnectedAccount[]>;
 
@@ -2281,6 +2702,7 @@ export class Auth0Client {
   }
 
   // Pages Router overload - no arguments
+  /** @category Route Protection */
   withPageAuthRequired(): PageRoute<{ [key: string]: any }, ParsedUrlQuery>;
   // Pages Router overload - with options
   withPageAuthRequired<
@@ -2312,6 +2734,7 @@ export class Auth0Client {
     return pageRouteHandler(fnOrOpts);
   }
 
+  /** @category Route Protection */
   withApiAuthRequired(
     apiRoute: withApiAuthRequired.AppRouteHandlerFn | NextApiHandler
   ) {
@@ -2511,7 +2934,9 @@ export class Auth0Client {
    * ```
    *
    * @see {@link Fetcher} for details on using the returned fetcher instance
-   * @see {@link FetcherMinimalConfig} for available configuration options
+   * @see `FetcherMinimalConfig` for available configuration options
+   *
+   * @category Access Tokens
    */
   public async createFetcher<TOutput extends Response = Response>(
     req: PagesRouterRequest | NextRequest | Request | undefined,

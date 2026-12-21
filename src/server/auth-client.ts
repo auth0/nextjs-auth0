@@ -6,10 +6,15 @@ import * as client from "openid-client";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
+  getStatusForAnonymousError,
+  mapAnonymousErrorCode
+} from "../errors/anonymous-session-errors.js";
+import {
   AccessTokenError,
   AccessTokenErrorCode,
   AccessTokenForConnectionError,
   AccessTokenForConnectionErrorCode,
+  AnonymousSessionError,
   AuthorizationCodeGrantError,
   AuthorizationCodeGrantRequestError,
   AuthorizationError,
@@ -26,6 +31,7 @@ import {
   DPoPError,
   DPoPErrorCode,
   InvalidConfigurationError,
+  InvalidRequestError,
   InvalidStateError,
   MfaChallengeError,
   MfaEnrollmentError,
@@ -49,12 +55,19 @@ import {
   PasswordlessVerifyError,
   SdkError,
   TokenRevocationError,
-  TokenRevocationErrorCode
+  TokenRevocationErrorCode,
+  type PasskeyGetTokenApiErrorResponse
 } from "../errors/index.js";
 import {
   IssuerValidationError,
   SessionDomainMismatchError
 } from "../errors/mcd.js";
+import { readPasskeyRateLimitError } from "../errors/passkey-errors.js";
+import {
+  isRecoverableAnonymousError,
+  type AnonymousCookiePayload,
+  type AnonymousTokenResponse
+} from "../types/anonymous-session.js";
 import {
   CompleteConnectAccountRequest,
   CompleteConnectAccountResponse,
@@ -68,6 +81,8 @@ import {
   AccessTokenForConnectionOptions,
   AccessTokenSet,
   ActClaim,
+  AnonymousSession,
+  AnonymousSessionConfig,
   AuthenticatorApiResponse,
   AuthorizationParameters,
   BackchannelAuthenticationOptions,
@@ -87,6 +102,7 @@ import {
   LogoutToken,
   PasskeyChallengeOptions,
   PasskeyChallengeResponse,
+  PasskeyDeliveryMethod,
   PasskeyEnrollmentChallengeOptions,
   PasskeyEnrollmentChallengeResponse,
   PasskeyEnrollmentVerifyOptions,
@@ -94,6 +110,8 @@ import {
   PasskeyGetTokenOptions,
   PasskeyRegisterOptions,
   PasskeyRegisterResponse,
+  PasskeyVerificationCodes,
+  PasskeyVerificationIdentifier,
   PasswordlessDbChallenge,
   PasswordlessDbChallengeEmailOptions,
   PasswordlessDbChallengePhoneOptions,
@@ -115,6 +133,15 @@ import {
 } from "../types/index.js";
 import type { SessionCheckResult } from "../types/mcd.js";
 import type { MfaTokenEndpointResponse } from "../types/mfa.js";
+import {
+  ANON_TRANSFER_AUDIENCE,
+  ANON_TRANSFER_TOKEN_PARAM,
+  ANONYMOUS_SUBJECT_PREFIX,
+  DEFAULT_ANONYMOUS_SESSION_COOKIE_NAME,
+  METADATA_SIZE_LIMIT_BYTES,
+  RESERVED_SESSION_TOKEN_PARAM,
+  transferCookies
+} from "../utils/anonymous-session-constants.js";
 import { resolveAppBaseUrl } from "../utils/app-base-url.js";
 import {
   mergeAuthorizationParamsIntoSearchParams,
@@ -139,7 +166,8 @@ import {
   encryptMfaToken,
   extractMfaErrorDetails,
   handleMfaError,
-  isMfaRequiredError
+  isMfaRequiredError,
+  toAuth0ChallengeType
 } from "../utils/mfa-utils.js";
 import {
   extractMfaToken,
@@ -185,9 +213,16 @@ import {
   tokenSetFromAccessTokenSet
 } from "../utils/token-set-helpers.js";
 import { isUrl, toSafeRedirect } from "../utils/url-helpers.js";
+import { isFederatedDomain } from "../utils/webfingerCache.js";
 import type { AuthClientProvider } from "./auth-client-provider.js";
 import {
   addCacheControlHeadersForSession,
+  decrypt,
+  deleteChunkedCookie,
+  encrypt,
+  getChunkedCookie,
+  setChunkedCookie,
+  type CookieOptions,
   type ReadonlyRequestCookies
 } from "./cookies.js";
 import { DiscoveryCache } from "./discovery-cache.js";
@@ -205,13 +240,39 @@ import {
   TransactionState,
   TransactionStore
 } from "./transaction-store.js";
-import { filterDefaultIdTokenClaims } from "./user.js";
+import {
+  filterDefaultIdTokenClaims,
+  isSameUserAndOrg,
+  MY_ORG_PERMISSIONS_CLAIM
+} from "./user.js";
 
+/**
+ * Called right before the session is persisted.
+ *
+ * `previousSession` is a snapshot of the session as it was stored before this
+ * update. It is provided when an existing session is updated, for example after
+ * a token refresh for another audience, and is `undefined` when a new session
+ * is created (login).
+ *
+ * Do not assume that `previousSession` means the ID token claims were replaced:
+ * a refresh that returns no ID token leaves `session.user` unchanged, and popup
+ * updates merge the new claims into the existing user. When the new ID token
+ * replaced `session.user`, use `previousSession.user` to carry over claims it
+ * does not include.
+ *
+ * @category Configuration
+ */
 export type BeforeSessionSavedHook = (
   session: SessionData,
-  idToken: string | null
+  idToken: string | null,
+  previousSession?: SessionData
 ) => Promise<SessionData>;
 
+/**
+ * Context that the callback hook receives about the callback being handled.
+ *
+ * @category Configuration
+ */
 export type OnCallbackContext = {
   /**
    * The type of response expected from the authorization server.
@@ -237,7 +298,21 @@ export type OnCallbackContext = {
    * Hook authors can use this to detect popup flows and adapt behavior.
    */
   challengeMode?: "redirect" | "popup";
+  /**
+   * True if an active anonymous session was linked at login time (digest-bound cookie matched at callback).
+   * False if a link was attempted but the anonymous cookie was missing or failed digest verification (session-fixation check).
+   * When false, the app SHOULD NOT treat the anonymous session as successfully linked.
+   * When true, onCallback hook can trigger migration logic (e.g., move cart to authenticated user).
+   */
+  anonymousSessionLinked?: boolean;
 };
+/**
+ * Hook that runs when the callback route finishes. It receives the error, if there is one, the callback context and the session, and returns the response to send.
+ *
+ * In popup flows (`challengeMode` of `popup`), the SDK calls the hook for successful completions, and for a session that has already expired, but ignores the response it returns and sends its own `postMessage` response, so headers or cookies added to the hook response are not sent. Some popup errors, such as a session from another domain in multiple custom domains mode or an expired session without an ID token, return before the hook runs, so do not rely on the hook to observe every popup error.
+ *
+ * @category Configuration
+ */
 export type OnCallbackHook = (
   error: SdkError | null,
   ctx: OnCallbackContext,
@@ -252,7 +327,9 @@ const INTERNAL_AUTHORIZE_PARAMS = [
   "code_challenge",
   "code_challenge_method",
   "state",
-  "nonce"
+  "nonce",
+  RESERVED_SESSION_TOKEN_PARAM,
+  ANON_TRANSFER_TOKEN_PARAM // strip any caller-supplied ticket; SDK mints its own
 ];
 
 /**
@@ -275,12 +352,18 @@ const GRANT_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
 const REQUESTED_TOKEN_TYPE_FEDERATED_CONNECTION_ACCESS_TOKEN =
   "http://auth0.com/oauth/token-type/federated-connection-access-token";
 
+/**
+ * The paths of the routes that the SDK handles, such as login, callback and profile.
+ *
+ * @category Configuration
+ */
 export interface Routes {
   login: string;
   logout: string;
   callback: string;
   profile: string;
   accessToken: string;
+  federatedDomain: string;
   backChannelLogout: string;
   connectAccount: string;
   mfaAuthenticators: string;
@@ -296,7 +379,14 @@ export interface Routes {
   passkeyGetToken: string;
   passkeyEnrollmentChallenge: string;
   passkeyEnrollmentVerify: string;
+  anonymousSession?: string;
+  anonymousSessionLogout?: string;
 }
+/**
+ * The routes to override. A route that is omitted keeps its default path. Omit the property to keep the default, because a property set to `undefined` replaces the default and that route is no longer handled.
+ *
+ * @category Configuration
+ */
 export type RoutesOptions = Partial<Routes>;
 
 /**
@@ -332,6 +422,8 @@ export interface AuthClientOptions {
 
   beforeSessionSaved?: BeforeSessionSavedHook;
   onCallback?: OnCallbackHook;
+
+  enterpriseConnect?: true;
 
   routes: Routes;
 
@@ -384,6 +476,13 @@ export interface AuthClientOptions {
    * Currently not used - placeholder for upcoming nonce persistence feature.
    */
   // dpopHandleStorage?: DPoPHandleStorageInterface; // Commented out until implementation
+
+  /**
+   * Configuration for anonymous sessions (EA feature).
+   * When enabled, allows pre-login identity with 1KB metadata.
+   * Defaults to disabled; when disabled, routes are not mounted and methods return null.
+   */
+  anonymousSession?: AnonymousSessionConfig;
 }
 
 /**
@@ -410,6 +509,8 @@ export class AuthClient {
 
   private beforeSessionSaved?: BeforeSessionSavedHook;
   private onCallback: OnCallbackHook;
+
+  private enterpriseConnect?: true;
 
   private routes: Routes;
 
@@ -439,6 +540,16 @@ export class AuthClient {
   private readonly cspNonce?: string;
 
   private proxyDpopHandles: { [audience: string]: oauth.DPoPHandle } = {};
+
+  // Anonymous session properties
+  private readonly secret: string;
+  private readonly anonymousSessionEnabled: boolean;
+  private readonly anonymousCookieName: string;
+  private readonly anonymousCookieOptions: CookieOptions;
+  private readonly anonymousCookieMaxAge: number;
+  private readonly anonymousAudience?: string;
+  private readonly anonymousScope?: string;
+  private readonly anonymousClearOnLogin: boolean;
 
   /**
    * Maximum allowed response body size (1 MB). Responses exceeding this limit
@@ -574,6 +685,8 @@ export class AuthClient {
     this.beforeSessionSaved = options.beforeSessionSaved;
     this.onCallback = options.onCallback || this.defaultOnCallback;
 
+    this.enterpriseConnect = options.enterpriseConnect;
+
     // routes
     this.routes = options.routes;
 
@@ -626,6 +739,24 @@ export class AuthClient {
 
     // Store keypair if provided, but validate lazily to avoid crypto bundling
     this.dpopKeyPair = options.dpopKeyPair;
+
+    // Anonymous session configuration
+    this.secret = options.secret;
+    const anonConfig = options.anonymousSession ?? { enabled: false };
+    this.anonymousSessionEnabled = anonConfig.enabled;
+    this.anonymousCookieName =
+      anonConfig.cookie?.name ?? DEFAULT_ANONYMOUS_SESSION_COOKIE_NAME;
+    this.anonymousCookieMaxAge = anonConfig.cookie?.maxAge ?? 2592000; // 30 days default (CASCADE §C)
+    this.anonymousAudience = anonConfig.audience;
+    this.anonymousScope = anonConfig.scope;
+    this.anonymousClearOnLogin =
+      anonConfig.clearAnonymousSessionOnLogin ?? true;
+    this.anonymousCookieOptions = {
+      httpOnly: true,
+      secure: anonConfig.cookie?.secure ?? true,
+      sameSite: anonConfig.cookie?.sameSite ?? "lax",
+      path: "/"
+    };
   }
 
   /**
@@ -709,6 +840,12 @@ export class AuthClient {
       return this.handleAccessToken(req);
     } else if (
       method === "POST" &&
+      sanitizedPathname === this.routes.federatedDomain &&
+      this.enterpriseConnect
+    ) {
+      return this.handleFederatedDomain(req);
+    } else if (
+      method === "POST" &&
       sanitizedPathname === this.routes.backChannelLogout
     ) {
       return this.handleBackChannelLogout(req);
@@ -783,7 +920,24 @@ export class AuthClient {
       sanitizedPathname === this.routes.passkeyEnrollmentVerify
     ) {
       return this.handlePasskeyEnrollmentVerify(req);
-    } else if (sanitizedPathname.startsWith("/me/")) {
+    } else if (
+      method === "GET" &&
+      sanitizedPathname === this.routes.anonymousSession
+    ) {
+      // The three anonymous routes are matched on path and method regardless of
+      // whether the feature is enabled. Each handler owns the enabled check and
+      // answers 404 when the feature is off, which is the documented contract; a
+      // dispatcher-level gate would instead fall through to the default handler
+      // and answer 200.
+      return this.handleGetAnonymousSession(req);
+    } else if (
+      method === "POST" &&
+      sanitizedPathname === this.routes.anonymousSessionLogout
+    ) {
+      return this.handleAnonymousLogout(req);
+    }
+
+    if (sanitizedPathname.startsWith("/me/")) {
       return this.handleMyAccount(req);
     } else if (sanitizedPathname.startsWith("/my-org/")) {
       return this.handleMyOrg(req);
@@ -819,6 +973,30 @@ export class AuthClient {
     }
   }
 
+  /**
+   * Returns a fetch function pre-loaded with the SDK telemetry headers and the
+   * configured size-limited fetch. Used by isFederatedDomain so WebFinger calls
+   * share the same fetch pipeline (proxy, size limit, telemetry) as all other
+   * Auth0 requests.
+   *
+   * @internal
+   */
+  createWebFingerFetch(): typeof fetch {
+    return (url, init) => {
+      const { headers } = this.httpOptions();
+      const merged = new Headers(headers);
+      for (const [k, v] of new Headers(init?.headers ?? {})) merged.set(k, v);
+      return this.fetch(url as string, { ...init, headers: merged });
+    };
+  }
+
+  /**
+   * @param options Login options.
+   * @param req The incoming request, when one is available.
+   * @param reqCookies Request cookies to read for this login when there is no
+   * request object, which is the case for the programmatic Server Action form.
+   * Ignored when `req` is supplied, since the request carries its own cookies.
+   */
   async startInteractiveLogin(
     options: StartInteractiveLoginOptions = {},
     req?: NextRequest,
@@ -886,6 +1064,53 @@ export class AuthClient {
             "This is required for secure DPoP binding. Please check your key configuration.",
           error instanceof Error ? error : undefined
         );
+      }
+    }
+
+    // SEC-1: Three-layer session-fixation mitigation for anonymous session transfer.
+    // Layer 1 (reserved-param stripping) already ran via mergeAuthorizationParamsIntoSearchParams:
+    //   RESERVED_SESSION_TOKEN_PARAM and ANON_TRANSFER_TOKEN_PARAM stripped from caller input.
+    // Layers 2 (own-cookie sourcing) and 3 (transaction digest binding) applied below.
+    let anonymousSessionLinked = false;
+    let anonymousSessionRef: string | undefined;
+    const anonymousLoginCookies = req?.cookies ?? reqCookies;
+    if (this.anonymousSessionEnabled && anonymousLoginCookies) {
+      try {
+        const anonCookie = await this.readAnonymousCookie(
+          anonymousLoginCookies
+        );
+        if (anonCookie?.session_token) {
+          // Layer 2: session_token is sourced ONLY from the SDK's own encrypted cookie.
+          // Never from request params (those were stripped by Layer 1 above).
+          //
+          // No client-side gate for Enterprise Connections or passwordless logins:
+          // Auth0 handles anonymous session linking for EC/passwordless at the server
+          // level; the server ignores an anon_transfer_token it cannot use, so minting
+          // is unconditional (matches auth0-auth-js/server-js precedent).
+          //
+          // PAR: NOT an exclusion. When pushedAuthorizationRequests is true, the ticket
+          // is submitted to the PAR endpoint as a normal authorizationParams entry.
+          // Verified against EA tenant (Sep 21).
+          const ticket = await this.mintTransferToken(anonCookie.session_token);
+          if (ticket !== null) {
+            // Layer 3: digest FIRST — if digestAnonymousSessionToken throws, none of
+            // the three assignments below execute, keeping all three unset and preserving
+            // the fail-open invariant. digestAnonymousSessionToken stores SHA-256 of
+            // session_token, never the token itself.
+            const ref = await digestAnonymousSessionToken(
+              anonCookie.session_token
+            );
+            // Append ticket to /authorize (replaces the old session_token injection)
+            authorizationParams.set(ANON_TRANSFER_TOKEN_PARAM, ticket);
+            // "link attempted, not confirmed": Auth0 may silently discard expired or
+            // replayed tickets; authoritative confirmation requires the platform event.
+            anonymousSessionRef = ref;
+            anonymousSessionLinked = true;
+          }
+          // else: ticket null → fail-open, login continues without ticket
+        }
+      } catch {
+        // Fail-open: any error in cookie-read, mint, or append must not block login.
       }
     }
 
@@ -967,7 +1192,11 @@ export class AuthClient {
       challengeMode: challengeMode !== "redirect" ? challengeMode : undefined,
       // Store origin domain and issuer for callback delegation in resolver mode
       originDomain: this.provider?.isResolverMode ? this.domain : undefined,
-      originIssuer: this.provider?.isResolverMode ? this.issuer : undefined
+      originIssuer: this.provider?.isResolverMode ? this.issuer : undefined,
+      // Store anonymous session linked flag for callback migration logic
+      anonymousSessionLinked: anonymousSessionLinked || undefined,
+      // Bind the flag to the anonymous session it was derived from (SEC-1 layer 3)
+      anonymousSessionRef
     };
 
     // Generate authorization URL with PAR handling
@@ -1011,6 +1240,16 @@ export class AuthClient {
     ) {
       return new NextResponse(
         `Invalid challengeMode query param: ${queryChallengeMode}. Expected 'redirect', 'popup', or omit.`,
+        { status: 400 }
+      );
+    }
+
+    // Popup mode is not supported in Enterprise Connect mode: the callback
+    // returns the app's own session cookie via onCallback, not postMessage HTML,
+    // so the popup never closes and the parent window never receives the result.
+    if (this.enterpriseConnect && queryChallengeMode === "popup") {
+      return new NextResponse(
+        "challengeMode=popup is not supported in Enterprise Connect mode.",
         { status: 400 }
       );
     }
@@ -1069,7 +1308,11 @@ export class AuthClient {
     const appBaseUrl = resolveAppBaseUrl(this.appBaseUrl, req);
     const returnTo = req.nextUrl.searchParams.get("returnTo") || appBaseUrl;
     const logoutState = req.nextUrl.searchParams.get("state");
-    const federated = req.nextUrl.searchParams.has("federated");
+    const federatedParam = req.nextUrl.searchParams.get("federated");
+    const federated =
+      federatedParam === "false"
+        ? false
+        : req.nextUrl.searchParams.has("federated") || !!this.enterpriseConnect;
 
     const createV2LogoutResponse = (): NextResponse => {
       const url = new URL("/v2/logout", this.issuer);
@@ -1204,7 +1447,11 @@ export class AuthClient {
       responseType: transactionState.responseType,
       returnTo: transactionState.returnTo,
       challengeMode: transactionState.challengeMode || "redirect",
-      appBaseUrl
+      appBaseUrl,
+      anonymousSessionLinked: await this.verifyAnonymousSessionLink(
+        transactionState,
+        req
+      )
     };
 
     // Callback domain delegation in resolver mode
@@ -1478,15 +1725,19 @@ export class AuthClient {
       }
 
       if (existingSession) {
+        // snapshot before the merge, which updates the session in place
+        const previousSession = structuredClone(existingSession);
         mergePopupTokenIntoSession(
           existingSession,
           oidcRes,
           transactionState,
-          idTokenClaims
+          idTokenClaims,
+          { domain: this.domain, issuer: this.issuer }
         );
         const mergedSession = await this.finalizeSession(
           existingSession,
-          oidcRes.id_token
+          oidcRes.id_token,
+          previousSession
         );
 
         // Call onCallback after finalization with the actual saved session
@@ -1507,6 +1758,10 @@ export class AuthClient {
           true
         );
         addCacheControlHeadersForSession(popupResponse);
+        this.#clearAnonymousSessionCookieOnLogin(
+          req.cookies,
+          popupResponse.cookies
+        );
         await this.transactionStore.delete(popupResponse.cookies, state);
         return popupResponse;
       } else {
@@ -1577,6 +1832,10 @@ export class AuthClient {
           true
         );
         addCacheControlHeadersForSession(popupResponse);
+        this.#clearAnonymousSessionCookieOnLogin(
+          req.cookies,
+          popupResponse.cookies
+        );
         await this.transactionStore.delete(popupResponse.cookies, state);
         return popupResponse;
       }
@@ -1621,6 +1880,24 @@ export class AuthClient {
 
     const res = await this.onCallback(null, onCallbackCtx, session);
 
+    // Enterprise Connect: Auth0 acts as an SSO relay only. No Auth0 session
+    // cookie is written and beforeSessionSaved is not run. The hook's response is
+    // the only way a cookie reaches the browser on the callback, so the app is
+    // expected to attach its own session cookie to it.
+    if (this.enterpriseConnect) {
+      if (!res) {
+        console.warn(
+          "[nextjs-auth0] onCallback returned a falsy value in Enterprise Connect mode. " +
+            "Ensure your hook returns a NextResponse on all code paths — the response is the " +
+            "only way a session cookie reaches the browser in this mode."
+        );
+      } else {
+        await this.transactionStore.delete(res.cookies, state);
+      }
+
+      return res;
+    }
+
     // call beforeSessionSaved callback if present
     // if not then filter id_token claims with default rules
     session = await this.finalizeSession(session, oidcRes.id_token);
@@ -1639,9 +1916,52 @@ export class AuthClient {
     await this.sessionStore.set(req.cookies, res.cookies, session, true);
     addCacheControlHeadersForSession(res);
 
+    // Clear the local anonymous cookie after a successful authentication.
+    // Placed here (after session is established) so that abandoned logins leave
+    // the anon cookie intact. Local cookie only: the tenant-domain auth0_anon
+    // cookie cannot be cleared server-to-server.
+    this.#clearAnonymousSessionCookieOnLogin(req.cookies, res.cookies);
+
+    // Clean up the current transaction cookie after successful authentication
     await this.transactionStore.delete(res.cookies, state);
 
     return res;
+  }
+
+  /**
+   * Clears the anonymous session cookie after a successful login, if
+   * `anonymousSession.clearOnLogin` is enabled. The guard, try/catch, and
+   * `deleteChunkedCookie` call are consolidated here so every successful-
+   * callback branch (standard redirect and both popup sub-branches) uses the
+   * same implementation with no duplication.
+   *
+   * Called AFTER the session is persisted and ONLY on successful-authentication
+   * paths — not on error or abandoned-login paths.
+   */
+  #clearAnonymousSessionCookieOnLogin(
+    reqCookies: RequestCookies,
+    resCookies: ResponseCookies
+  ): void {
+    if (this.anonymousSessionEnabled && this.anonymousClearOnLogin) {
+      try {
+        deleteChunkedCookie(
+          this.anonymousCookieName,
+          reqCookies,
+          resCookies,
+          false,
+          {
+            path: this.anonymousCookieOptions.path,
+            domain: this.anonymousCookieOptions.domain,
+            secure: this.anonymousCookieOptions.secure,
+            sameSite: this.anonymousCookieOptions.sameSite,
+            httpOnly: this.anonymousCookieOptions.httpOnly
+          }
+        );
+      } catch {
+        // Fail-open: a cookie-clear error must not prevent the session response
+        // from reaching the caller.
+      }
+    }
   }
 
   async handleProfile(req: NextRequest): Promise<NextResponse> {
@@ -1662,6 +1982,42 @@ export class AuthClient {
     const res = NextResponse.json(session?.user);
     addCacheControlHeadersForSession(res);
     return res;
+  }
+
+  /**
+   * Route: POST /auth/federated-domain
+   * Server-side Home Realm Discovery for Enterprise Connect. Reads `{ email }`
+   * from the request body and returns `{ isFederated }`. Backs the client-side
+   * `startEnterpriseLogin` helper so the browser never calls WebFinger directly
+   * (which would expose the tenant's customer domains to enumeration).
+   */
+  async handleFederatedDomain(req: NextRequest): Promise<NextResponse> {
+    let email: unknown;
+    try {
+      ({ email } = await req.json());
+    } catch {
+      return NextResponse.json(
+        { error: "invalid request body" },
+        { status: 400 }
+      );
+    }
+
+    if (
+      typeof email !== "string" ||
+      /\s/.test(email) ||
+      email.indexOf("@") <= 0 ||
+      email.indexOf("@") !== email.lastIndexOf("@") ||
+      email.endsWith("@")
+    ) {
+      return NextResponse.json({ error: "invalid email" }, { status: 400 });
+    }
+
+    const emailDomain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+    const isFederated = await isFederatedDomain(this.domain, emailDomain, {
+      customFetch: this.createWebFingerFetch()
+    });
+
+    return NextResponse.json({ isFederated });
   }
 
   /**
@@ -2849,6 +3205,887 @@ export class AuthClient {
     }
 
     return response;
+  }
+
+  // ====== ANONYMOUS SESSION: CORE SERVER METHODS (a2) ======
+
+  /**
+   * Core renewal logic (ERROR-DRIVEN): evaluate cookie payload against current time.
+   * - Access token valid? → return session as-is
+   * - Access expired + writable context? → try renewAccessToken(); on session_expired /
+   *   invalid_session_token it clears the dead cookie and throws AnonymousSessionError
+   * - Access expired + read-only context? → return decrypted as-is (D7 deferral)
+   *
+   * NO session_expires_at check; renewal discovers session expiry by trying.
+   * Implements CASCADE §B + DESIGN §5.I2 + test matrix T1.
+   */
+  private async resolveAnonymousSession(
+    reqCookies: RequestCookies,
+    resCookies?: ResponseCookies
+  ): Promise<AnonymousSession | null> {
+    // Step 1: Read + decrypt auth0_anon cookie from request
+    const cookieValue = getChunkedCookie(this.anonymousCookieName, reqCookies);
+    if (!cookieValue) {
+      return null; // No cookie → T1.1
+    }
+
+    // Step 2: Decrypt payload; return null if malformed (T1.2)
+    const decrypted = await decrypt<AnonymousCookiePayload>(
+      cookieValue,
+      this.secret
+    );
+    if (!decrypted) {
+      return null; // Malformed or expired by encrypt expiration
+    }
+
+    const state = decrypted.payload;
+    const now = Math.floor(Date.now() / 1000);
+
+    // Step 3: Evaluate expiry against renewal state machine
+    if (state.expires_at > now) {
+      // Access token still valid → return session, no renewal needed (T1.3)
+      return this.readPublicSession(state);
+    }
+
+    // Access token is expired; can we write cookies?
+    if (resCookies) {
+      // Writable context → attempt renewal.
+      // renewAccessToken clears the dead cookie on session_expired /
+      // invalid_session_token and throws; all errors surface to the caller.
+      return await this.renewAccessToken(state, reqCookies, resCookies);
+    }
+
+    // Can't write cookie (Server Component read-only context) → defer renewal (D7, T1.6)
+    // Return the decrypted session as-is; renewal will happen on next route handler call
+    return this.readPublicSession(state);
+  }
+
+  /**
+   * Read-path conversion of a decrypted cookie payload into the public session.
+   *
+   * Reading an anonymous session never throws for a cookie the SDK cannot use
+   * (§3.C2): a missing cookie and a cookie that fails to decrypt already report
+   * no session, and an access token that cannot be decoded, or whose subject is
+   * not an anonymous subject, is unusable in exactly the same way. It is reported
+   * as no session so a Server Component render cannot be broken by a corrupt
+   * cookie. The write paths (create, renew, metadata update) keep throwing,
+   * because there the caller asked for an operation that either succeeds or fails.
+   */
+  private readPublicSession(
+    payload: AnonymousCookiePayload
+  ): AnonymousSession | null {
+    try {
+      return this.toPublicSession(payload);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Mint new access token from existing session token.
+   * Called when access token expired but session token still valid.
+   * Throws AnonymousSessionError when the session is permanently gone.
+   */
+  private async renewAccessToken(
+    state: AnonymousCookiePayload,
+    reqCookies: RequestCookies,
+    resCookies: ResponseCookies
+  ): Promise<AnonymousSession | null> {
+    try {
+      const res = await this.anonymousTokenRequest({
+        session_token: state.session_token,
+        // The audience and scope are re-sent so the re-minted access token keeps
+        // the audience the session was created with.
+        ...this.anonymousTokenAudienceAndScope()
+        // No metadata in renewal request
+      });
+
+      // toCookiePayload owns the response-to-payload conversion for every mode, so
+      // a rotated session token and any metadata the authorization server merged
+      // are adopted here rather than discarded in favour of the prior values.
+      const renewedPayload = this.toCookiePayload(
+        res,
+        state.session_token,
+        state.metadata
+      );
+
+      await this.persistAnonymousCookie(renewedPayload, reqCookies, resCookies);
+      try {
+        return this.toPublicSession(renewedPayload);
+      } catch {
+        // Renewal toPublicSession threw (e.g. malformed access_token sub).
+        // Per getAnonymousSession's never-throws contract, treat as absent.
+        return null;
+      }
+    } catch (err) {
+      if (isRecoverableAnonymousError(err)) {
+        // Session is permanently gone server-side. Clear the dead cookie so
+        // the next request doesn't retry with an unusable token, then surface
+        // the error so the caller can decide whether to start a new session.
+        deleteChunkedCookie(
+          this.anonymousCookieName,
+          reqCookies,
+          resCookies,
+          false,
+          {
+            path: this.anonymousCookieOptions.path,
+            domain: this.anonymousCookieOptions.domain,
+            secure: this.anonymousCookieOptions.secure,
+            sameSite: this.anonymousCookieOptions.sameSite,
+            httpOnly: this.anonymousCookieOptions.httpOnly
+          }
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * The configured audience and scope for anonymous access tokens, shaped for
+   * spreading into an /anonymous/token body. Either field is omitted when it is
+   * not configured, which lets the authorization server apply the tenant default.
+   *
+   * These come from the `anonymousSession` configuration block only. They are
+   * deliberately not defaulted from `authorizationParameters`, whose audience and
+   * scope belong to the interactive login flow and are not necessarily granted to
+   * anonymous subjects.
+   */
+  private anonymousTokenAudienceAndScope(): {
+    audience?: string;
+    scope?: string;
+  } {
+    return {
+      ...(this.anonymousAudience && { audience: this.anonymousAudience }),
+      ...(this.anonymousScope && { scope: this.anonymousScope })
+    };
+  }
+
+  /**
+   * Create fresh anonymous session with optional creation-time metadata.
+   * Called by: public createAnonymousSession() (developer-facing), silent recovery on session expiry.
+   *
+   * Per CASCADE-v2 M2: when called by recovery path (no options), metadata is omitted from request body.
+   * When called by public create (options.metadata present), metadata is sent in create-mode body.
+   * Validates metadata against 1KB cap BEFORE network call (FR-15 + M2).
+   * Validates that Auth0 response includes session_token before persisting.
+   */
+  private async createAndPersist(
+    reqCookies: RequestCookies,
+    resCookies: ResponseCookies,
+    options?: {
+      metadata?: Record<string, unknown>;
+      audience?: string;
+      scope?: string;
+    }
+  ): Promise<AnonymousSession> {
+    // Validate metadata type and size BEFORE network call (CASCADE-v2 M2 + FR-15)
+    if (options?.metadata !== undefined) {
+      // Type validation: metadata must be a plain object
+      if (
+        options.metadata === null ||
+        typeof options.metadata !== "object" ||
+        Array.isArray(options.metadata)
+      ) {
+        throw new AnonymousSessionError(
+          "invalid_request",
+          "Metadata must be a plain object"
+        );
+      }
+      // Size validation
+      const size = new TextEncoder().encode(
+        JSON.stringify(options.metadata)
+      ).byteLength;
+      if (size > METADATA_SIZE_LIMIT_BYTES) {
+        throw new AnonymousSessionError(
+          "metadata_too_large",
+          "Metadata exceeds 1KB limit",
+          `Metadata size: ${size} bytes (max: ${METADATA_SIZE_LIMIT_BYTES})`,
+          { size, limit: METADATA_SIZE_LIMIT_BYTES }
+        );
+      }
+    }
+
+    // Call /anonymous/token in create mode: send metadata when supplied
+    const res = await this.anonymousTokenRequest({
+      ...this.anonymousTokenAudienceAndScope(),
+      ...(options?.audience && { audience: options.audience }),
+      ...(options?.scope && { scope: options.scope }),
+      ...(options?.metadata && { metadata: options.metadata })
+    });
+
+    // Validate that session_token is always present on create response
+    if (!res.session_token) {
+      throw new AnonymousSessionError(
+        "invalid_response",
+        "Auth0 did not return session token in create response"
+      );
+    }
+
+    // Route through toCookiePayload: owns expires_in validation (both bounds),
+    // server-rotation (res.session_token ?? prior), and metadata merge precedence
+    // (res.metadata wins over caller-supplied options.metadata).
+    // The `!` is safe: `res.session_token` is guarded non-null immediately above,
+    // but TypeScript cannot carry that narrowing across the intervening call, so
+    // the assertion restates the invariant rather than accessing a nullable value.
+    const payload = this.toCookiePayload(
+      res,
+      res.session_token!,
+      options?.metadata
+    );
+
+    await this.persistAnonymousCookie(payload, reqCookies, resCookies);
+    return this.toPublicSession(payload);
+  }
+
+  /**
+   * Public reader for the current anonymous session (mirrors getSession).
+   * Returns the session or null for a missing or malformed cookie. When resCookies
+   * is supplied (request/response context) an expired access token triggers renewal;
+   * if renewal reports `session_expired` or `invalid_session_token` it throws
+   * `AnonymousSessionError` — callers can catch it and create a new session if needed.
+   * Without resCookies (Server Component read path, D7) a valid decrypted session is
+   * returned as-is and renewal defers to the next route call.
+   * Short-circuits to null when the feature is disabled (§3.C2 / FR-1 / T8.5).
+   *
+   * NOTE (read-only contexts — RSC, getServerSideProps): when called without
+   * resCookies, the returned session's access token may already be expired because
+   * the renewed cookie cannot be written back to the response. Callers that forward
+   * `accessToken` to downstream services should be prepared to handle a possibly-
+   * expired token and trigger re-validation via the route handler if needed.
+   */
+  async getAnonymousSession(
+    reqCookies: RequestCookies,
+    resCookies?: ResponseCookies
+  ): Promise<AnonymousSession | null> {
+    if (!this.anonymousSessionEnabled) {
+      return null;
+    }
+    return this.resolveAnonymousSession(reqCookies, resCookies);
+  }
+
+  /**
+   * Public creator for a fresh anonymous session with optional creation-time metadata.
+   *
+   * Implements FR-2 + CASCADE-v2 M2: metadata is set once at session creation; cannot be changed after.
+   * Validates metadata against 1KB cap BEFORE network call (FR-15 + M2).
+   *
+   * Options:
+   *   - metadata: set-once metadata object (max 1KB serialized UTF-8); oversize → metadata_too_large
+   *   - audience: per-call audience override
+   *   - scope: per-call scope override
+   *
+   * Calls /anonymous/token in create mode, persists the cookie, returns the session.
+   * Throws AnonymousSessionError on any authorization-server error.
+   */
+  async createAnonymousSession(
+    reqCookies: RequestCookies,
+    resCookies: ResponseCookies,
+    options?: {
+      metadata?: Record<string, unknown>;
+      audience?: string;
+      scope?: string;
+    }
+  ): Promise<AnonymousSession> {
+    // Disabled feature short-circuits locally (T8.1) rather than making a
+    // network call that the authorization server would reject anyway. The
+    // non-nullable return contract (§3.C3) means we throw rather than return null.
+    if (!this.anonymousSessionEnabled) {
+      throw new AnonymousSessionError(
+        "unauthorized_client",
+        "Anonymous sessions are not enabled for this client."
+      );
+    }
+    return this.createAndPersist(reqCookies, resCookies, options);
+  }
+
+  /**
+   * Persist encrypted anonymous session cookie.
+   * Cookie TTL from configured maxAge (CASCADE §C). Handles chunked cookies for payloads >4KB.
+   */
+  private async persistAnonymousCookie(
+    payload: AnonymousCookiePayload,
+    reqCookies: RequestCookies,
+    resCookies: ResponseCookies
+  ): Promise<void> {
+    // JWT exp claim: cookie lifetime is maxAge from now (client-side cleanup).
+    // Encryption expiration set to epoch + maxAge (CASCADE: no session_expires_at field).
+    const expiration = this.epoch() + this.anonymousCookieMaxAge;
+    const encrypted = await encrypt(payload, this.secret, expiration);
+
+    // Use setChunkedCookie to handle large encrypted payloads (D2: re-wrap in app-domain cookie)
+    // Signature: setChunkedCookie(name, value, options, reqCookies, resCookies)
+    // anonymousCookieOptions does NOT include maxAge; we add it here per call.
+    // setChunkedCookie is synchronous (returns the written byte count); no await.
+    setChunkedCookie(
+      this.anonymousCookieName,
+      encrypted,
+      { ...this.anonymousCookieOptions, maxAge: this.anonymousCookieMaxAge },
+      reqCookies,
+      resCookies
+    );
+  }
+
+  /**
+   * Decrypt + validate cookie, return opaque payload (internal use only).
+   * Used during login to read session_token for injection (D1 fixation: own-cookie source).
+   *
+   * SECURITY NOTE (SEC-1 three-layer mitigation, layer 2: own-cookie sourcing):
+   * This method is the ONLY source of session_token for login injection. The token is
+   * sourced from the SDK's own encrypted app-domain cookie (this.anonymousCookieName).
+   * Decryption via this.secret guarantees the token came from this app, not attacker input.
+   * No caller-supplied data is mixed in.
+   */
+  private async readAnonymousCookie(
+    reqCookies: RequestCookies | ReadonlyRequestCookies
+  ): Promise<AnonymousCookiePayload | null> {
+    const cookieValue = getChunkedCookie(
+      this.anonymousCookieName,
+      reqCookies as RequestCookies
+    );
+    if (!cookieValue) {
+      return null;
+    }
+
+    const decrypted = await decrypt<AnonymousCookiePayload>(
+      cookieValue,
+      this.secret
+    );
+    return decrypted?.payload ?? null;
+  }
+
+  /**
+   * Decide whether this callback may report an anonymous session as linked.
+   *
+   * SEC-1 layer 3 is enforcement, not notification. Login stored a digest of the
+   * anonymous session token it injected; the callback recomputes the digest from
+   * the anonymous cookie on this request and only reports a link when the two
+   * agree. A cookie that was swapped between the authorization request and the
+   * callback therefore reports no link, so application code never attributes an
+   * anonymous identity to a login it does not belong to.
+   *
+   * A transaction with no digest is treated as unbound and keeps whatever flag it
+   * carries: that covers transactions written before the digest existed and, when
+   * the feature is disabled, every transaction, so behaviour is unchanged there.
+   */
+  private async verifyAnonymousSessionLink(
+    transactionState: TransactionState,
+    req: NextRequest
+  ): Promise<boolean> {
+    const linked = transactionState.anonymousSessionLinked ?? false;
+
+    if (
+      !this.anonymousSessionEnabled ||
+      !transactionState.anonymousSessionRef
+    ) {
+      return linked;
+    }
+
+    try {
+      const anonCookie = await this.readAnonymousCookie(req.cookies);
+      if (!anonCookie?.session_token) {
+        return false;
+      }
+
+      const ref = await digestAnonymousSessionToken(anonCookie.session_token);
+      return ref === transactionState.anonymousSessionRef && linked;
+    } catch {
+      // An unreadable anonymous cookie cannot be shown to match the bound digest,
+      // so the link is not reported and login is not failed over it. Swallow the
+      // error silently, matching every other Phase 2 fail-open path: the error
+      // object can carry decryption/JOSE internals and this method is on the
+      // security-critical callback path, so it is never logged.
+      return false;
+    }
+  }
+
+  /**
+   * Convert encrypted cookie payload to public AnonymousSession object.
+   * Extracts identity (anon@{uuid}) from access token sub claim, validates format,
+   * surfaces access token + metadata. Session token intentionally omitted (stays server-side).
+   *
+   * Throws AnonymousSessionError if access token is malformed or sub is invalid.
+   */
+  private toPublicSession(payload: AnonymousCookiePayload): AnonymousSession {
+    try {
+      // Decode access token JWT using jose to extract 'sub' claim
+      const claims = jose.decodeJwt(payload.access_token);
+      const id = claims.sub;
+
+      // Validate that sub is a string and matches anonymous subject format
+      if (
+        !id ||
+        typeof id !== "string" ||
+        !id.startsWith(ANONYMOUS_SUBJECT_PREFIX)
+      ) {
+        throw new AnonymousSessionError(
+          "invalid_session_token",
+          "Access token sub claim is not a valid anonymous session ID"
+        );
+      }
+
+      return {
+        id,
+        accessToken: payload.access_token,
+        expiresAt: payload.expires_at,
+        ...(payload.metadata && { metadata: payload.metadata })
+      };
+    } catch (err) {
+      if (err instanceof AnonymousSessionError) {
+        throw err;
+      }
+      throw new AnonymousSessionError(
+        "invalid_session_token",
+        "Failed to decode access token"
+      );
+    }
+  }
+
+  /**
+   * Convert auth server token response to cookie payload.
+   * Handles both create (session_token present) and renew (session_token omitted) responses.
+   *
+   * Validates expires_in: must be finite, positive (> 0), and within the 30-day cap.
+   * Test mocks MUST supply a valid positive expires_in value.
+   *
+   * Merge precedence: res.session_token ?? priorSessionToken (server rotation wins);
+   * res.metadata wins over caller-supplied metadata when the server returns metadata.
+   *
+   * NOTE: Per DESIGN §5.I4, Auth0 returns merged metadata in the response (authorization
+   * server performs the merge, not the SDK). This method extracts metadata from tokenRes
+   * if present. Caller must ensure metadata from Auth0 response is used, not raw input.
+   */
+  private toCookiePayload(
+    res: AnonymousTokenResponse,
+    priorSessionToken: string,
+    metadata?: Record<string, unknown>
+  ): AnonymousCookiePayload {
+    // Validate expires_in: must be finite, positive (> 0), and within the 30-day cap.
+    // Test mocks MUST supply a valid positive expires_in value.
+    const MAX_EXPIRES_IN = 2592000; // 30 days (matches platform session_expires_in max)
+    if (
+      !Number.isFinite(res.expires_in) ||
+      res.expires_in <= 0 ||
+      res.expires_in > MAX_EXPIRES_IN
+    ) {
+      throw new AnonymousSessionError(
+        "invalid_response",
+        `expires_in out of bounds: ${res.expires_in}`
+      );
+    }
+
+    return {
+      // session_token is returned only on create; on renew/update the server omits
+      // it and the prior opaque handle MUST be retained so later renewals succeed (D6/§5.I2).
+      session_token: res.session_token ?? priorSessionToken,
+      access_token: res.access_token,
+      expires_at: this.epoch() + res.expires_in,
+      // Use metadata from Auth0 response if present (merged by server), else use provided metadata
+      ...(res.metadata
+        ? { metadata: res.metadata }
+        : metadata
+          ? { metadata }
+          : {})
+    };
+  }
+
+  /**
+   * Return current Unix seconds epoch.
+   */
+  private epoch(): number {
+    return Math.floor(Date.now() / 1000);
+  }
+
+  /**
+   * Base URL (origin) to use for anonymous endpoint requests.
+   *
+   * When mTLS is enabled, routes through the mTLS alias origin from the discovery
+   * document (mirrors the guard in withMtlsEndpoint). Falls back to
+   * `https://${this.domain}` when mTLS is off, when discovery fails, or when the
+   * discovery document does not advertise an mTLS token endpoint alias.
+   */
+  private async anonymousBaseUrl(): Promise<string> {
+    if (this.useMtls) {
+      const [err, as] = await this.discoverAuthorizationServerMetadata();
+      if (!err && as.mtls_endpoint_aliases?.token_endpoint) {
+        return new URL(as.mtls_endpoint_aliases.token_endpoint).origin;
+      }
+    }
+    return `https://${this.domain}`;
+  }
+
+  /**
+   * Resolve the authorization server metadata that the client authentication
+   * callable is handed.
+   *
+   * Only assertion-based authentication reads it: `PrivateKeyJwt` signs an `aud`
+   * claim taken from `as.issuer`, so it needs the real metadata. The secret-based
+   * and mTLS methods ignore the argument entirely, so they must not pay for a
+   * discovery round trip. When discovery fails the configured issuer is used, which
+   * is the value discovery would have validated the document against anyway.
+   */
+  private async anonymousClientAuthServer(): Promise<oauth.AuthorizationServer> {
+    const signsClientAssertion =
+      !this.useMtls && !!this.clientAssertionSigningKey;
+
+    if (signsClientAssertion) {
+      const [discoveryError, authorizationServerMetadata] =
+        await this.discoverAuthorizationServerMetadata();
+
+      if (!discoveryError) {
+        return authorizationServerMetadata;
+      }
+    }
+
+    return { issuer: this.issuer };
+  }
+
+  /**
+   * Build the fetch options for a request to one of the anonymous endpoints,
+   * applying the client's configured authentication method.
+   *
+   * The anonymous endpoints are not standard grant endpoints, so the oauth4webapi
+   * grant helpers cannot issue them, but client authentication still has to be the
+   * method the client is configured with. oauth4webapi models an authentication
+   * method as a callable that writes form parameters into a `URLSearchParams` and
+   * authentication headers into a `Headers`. This helper invokes that callable
+   * against scratch collections, folds the parameters into the JSON body these
+   * endpoints expect, and folds the headers onto the outgoing headers. Without the
+   * invocation the request would carry `client_id` alone and the authorization
+   * server would answer 401 `invalid_client`.
+   */
+  private async anonymousRequestInit(
+    body: Record<string, unknown>
+  ): Promise<RequestInit> {
+    const httpOpts = this.httpOptions();
+
+    const headers: Record<string, string> = {
+      "content-type": "application/json"
+    };
+    httpOpts.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+
+    const requestBody: Record<string, unknown> = {
+      client_id: this.clientMetadata.client_id,
+      ...body
+    };
+
+    const clientAuth = await this.getClientAuth();
+    const authParams = new URLSearchParams();
+    const authHeaders = new Headers();
+    await clientAuth(
+      await this.anonymousClientAuthServer(),
+      this.clientMetadata,
+      authParams,
+      authHeaders
+    );
+
+    authParams.forEach((value, key) => {
+      requestBody[key] = value;
+    });
+    authHeaders.forEach((value, key) => {
+      headers[key] = value;
+    });
+
+    return {
+      method: "POST",
+      headers,
+      body: JSON.stringify(requestBody),
+      // Never follow a 3xx from the anonymous endpoints; a redirect here would
+      // forward client-auth material to an unintended origin (parity with
+      // auth0-auth-js mintTransferToken).
+      redirect: "error",
+      signal: httpOpts.signal
+    };
+  }
+
+  /**
+   * POST /anonymous/token with optional session_token and/or metadata.
+   * Three modes:
+   *   - Create: {} → new session
+   *   - Renew: { session_token } → mint new access token
+   *   - Update: { session_token, metadata } → update metadata
+   *
+   * Called by: createAndPersist(), renewAccessToken(), update route handler.
+   * Throws AnonymousSessionError on server-reported error (§4.W1 error table).
+   * Returns AnonymousTokenResponse on 200.
+   */
+  private async anonymousTokenRequest(body: {
+    session_token?: string;
+    metadata?: unknown;
+    audience?: string;
+    scope?: string;
+  }): Promise<AnonymousTokenResponse> {
+    const url = new URL(`/anonymous/token`, await this.anonymousBaseUrl());
+
+    const res = await this.fetch(
+      url.toString(),
+      await this.anonymousRequestInit(body)
+    );
+
+    if (!res.ok) {
+      const errorData = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      const code = String(errorData.error ?? `http_${res.status}`);
+      const description =
+        typeof errorData.error_description === "string"
+          ? errorData.error_description
+          : undefined;
+      throw this.mapAnonymousError(code, description, errorData);
+    }
+
+    return res.json() as Promise<AnonymousTokenResponse>;
+  }
+
+  /**
+   * POST /anonymous/logout — body contains client_id only, session_token NOT in body.
+   * Per CASCADE-v2 M3: session_token rides as auth0_anon cookie (credentials:'include'), NEVER in body.
+   * Body = {client_id} (from clientAuthParams) or {}.
+   * Idempotent: returns 200 even with no session.
+   * Called by: logout route handler.
+   *
+   * SAFETY (CASCADE-v2 M3 WARNING): Server-to-server call from Next.js backend cannot forward
+   * the browser's tenant-domain auth0_anon cookie, so this call clears nothing server-side.
+   * The only effective logout action is the SDK's local deleteChunkedCookie (route handler).
+   * Tokens issued before logout remain valid until natural expiry; no server revocation exists.
+   *
+   * Ending a session that no longer exists is not an error, so a 404 and a 200 are
+   * both treated as success. A rejected client authentication or a client that is
+   * not allowed to end anonymous sessions is a real failure and must surface, so
+   * 401 and 403 throw alongside the 5xx range.
+   */
+  private async anonymousLogoutRequest(): Promise<void> {
+    const url = new URL(`/anonymous/logout`, await this.anonymousBaseUrl());
+
+    const body = this.clientMetadata.client_id
+      ? { client_id: this.clientMetadata.client_id }
+      : {};
+
+    const res = await this.fetch(
+      url.toString(),
+      await this.anonymousRequestInit(body)
+    );
+
+    const isAuthenticationFailure = res.status === 401 || res.status === 403;
+
+    if (isAuthenticationFailure || res.status >= 500) {
+      const errorData = (await res.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      const code = String(
+        errorData.error ??
+          (isAuthenticationFailure ? "invalid_client" : "server_error")
+      );
+      const description =
+        typeof errorData.error_description === "string"
+          ? errorData.error_description
+          : undefined;
+      throw this.mapAnonymousError(code, description, errorData);
+    }
+  }
+
+  // ── Transfer ticket mint ───────────────────────────────────────────────────
+
+  /**
+   * Mint a 30-second single-use JWE transfer ticket for anonymous session linking.
+   *
+   * POSTs to /anonymous/token with:
+   *   { client_id, session_token, audience: "urn:auth0:anon_transfer", ...clientAuth }
+   *
+   * Fail-open: returns null on ANY error (network, non-2xx, missing field,
+   * wrong-type field, client-auth-build failure). Never throws. Never surfaces
+   * AnonymousSessionError. The caller appends the ticket to /authorize only on
+   * a non-null return.
+   *
+   * Timeout: inherits the SDK-wide httpTimeout via anonymousRequestInit's signal,
+   * so a hung /anonymous/token endpoint cannot stall the login flow indefinitely.
+   *
+   * PAR compatibility: when pushedAuthorizationRequests is true, anon_transfer_token
+   * is submitted to the PAR endpoint as a normal authorizationParams entry and
+   * reaches /authorize normally (verified Sep 21 against EA tenant).
+   */
+  private async mintTransferToken(
+    sessionToken: string
+  ): Promise<string | null> {
+    try {
+      const url = new URL("/anonymous/token", await this.anonymousBaseUrl());
+      const init = await this.anonymousRequestInit({
+        session_token: sessionToken,
+        audience: ANON_TRANSFER_AUDIENCE
+      });
+      const res = await this.fetch(url.toString(), init);
+      if (!res.ok) {
+        return null;
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return typeof data.anon_transfer_token === "string"
+        ? data.anon_transfer_token
+        : null;
+    } catch (err) {
+      console.error(
+        "[nextjs-auth0] Anonymous transfer token mint failed (login proceeds):",
+        err instanceof Error ? err.message : String(err)
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Map authorization server error response to AnonymousSessionError.
+   * Populates description and cause fields (CASCADE §D).
+   * Per DESIGN §3.C7 error table + RFC OAuth 2.0 error codes.
+   */
+  private mapAnonymousError(
+    code: string,
+    description?: string,
+    rawBody?: unknown
+  ): AnonymousSessionError {
+    return mapAnonymousErrorCode(code, description, rawBody);
+  }
+
+  // ====== ANONYMOUS SESSION: ROUTE HANDLERS (a3) ======
+
+  /**
+   * GET /auth/anonymous-session
+   *
+   * Read current session, applying renewal state machine.
+   * Returns 200 + JSON session object, or 204 No Content if no session (client hook maps to null).
+   *
+   * Test: T1 (read + renewal), T8.1 (disabled → 404)
+   */
+  private async handleGetAnonymousSession(
+    req: NextRequest
+  ): Promise<NextResponse> {
+    if (!this.anonymousSessionEnabled) {
+      return new NextResponse("Not found", { status: 404 });
+    }
+
+    // Temp jar collects any cookies written during the renewal state machine.
+    // Hoisted outside try so the catch block can transfer the deletion cookie
+    // written by renewAccessToken when a session expires.
+    const pending = new NextResponse();
+
+    try {
+      const session = await this.resolveAnonymousSession(
+        req.cookies,
+        pending.cookies
+      );
+
+      if (!session) {
+        const empty = new NextResponse(null, { status: 204 });
+        transferCookies(pending, empty);
+        addCacheControlHeadersForSession(empty);
+        return empty;
+      }
+
+      const jsonRes = NextResponse.json(session);
+      transferCookies(pending, jsonRes);
+      addCacheControlHeadersForSession(jsonRes);
+      return jsonRes;
+    } catch (err) {
+      const code =
+        err instanceof AnonymousSessionError ? err.code : "server_error";
+      const errRes = this.anonymousErrorResponse(
+        code,
+        getStatusForAnonymousError(code)
+      );
+      transferCookies(pending, errRes);
+      return errRes;
+    }
+  }
+
+  /**
+   * POST /auth/anonymous-session/logout
+   *
+   * Clear anonymous session.
+   * Reads session_token from cookie, calls /anonymous/logout, clears cookie.
+   * Idempotent: 200 even if no session.
+   *
+   * Test: T4.1 (logout), T4.2 (no session), T4.3 (idempotent)
+   */
+  private async handleAnonymousLogout(req: NextRequest): Promise<NextResponse> {
+    try {
+      if (!this.anonymousSessionEnabled) {
+        return new NextResponse("Not found", { status: 404 });
+      }
+
+      // Call Auth0 /anonymous/logout (body = {client_id}/{}, no session_token; CASCADE-v2 M3).
+      // The SDK does not read the session_token here; the server-to-server call cannot
+      // forward the browser's auth0_anon cookie, so it clears nothing server-side.
+      // Swallow network errors; the local cookie clear below is the only effective logout.
+      try {
+        await this.anonymousLogoutRequest();
+      } catch (err) {
+        console.warn(
+          "[nextjs-auth0] Anonymous logout failed (ignored):",
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+
+      // Clear the cookie, including any chunk fragments, so a chunked session
+      // (metadata >4KB) does not leave orphaned auth0_anon__N cookies behind.
+      const res = new NextResponse(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+
+      deleteChunkedCookie(
+        this.anonymousCookieName,
+        req.cookies,
+        res.cookies,
+        false,
+        {
+          path: this.anonymousCookieOptions.path,
+          domain: this.anonymousCookieOptions.domain,
+          secure: this.anonymousCookieOptions.secure,
+          sameSite: this.anonymousCookieOptions.sameSite,
+          httpOnly: this.anonymousCookieOptions.httpOnly
+        }
+      );
+
+      addCacheControlHeadersForSession(res);
+      return res;
+    } catch (err) {
+      // Even on error, attempt to clear the cookie (and its chunks).
+      const res = new NextResponse(JSON.stringify({ ok: true }), {
+        status: 200
+      });
+      deleteChunkedCookie(
+        this.anonymousCookieName,
+        req.cookies,
+        res.cookies,
+        false,
+        {
+          path: this.anonymousCookieOptions.path,
+          domain: this.anonymousCookieOptions.domain,
+          secure: this.anonymousCookieOptions.secure,
+          sameSite: this.anonymousCookieOptions.sameSite,
+          httpOnly: this.anonymousCookieOptions.httpOnly
+        }
+      );
+      return res;
+    }
+  }
+
+  /**
+   * Build error response: JSON with error code + message, correct HTTP status.
+   */
+  private anonymousErrorResponse(
+    code: string,
+    status: number = 500
+  ): NextResponse {
+    const res = NextResponse.json(
+      {
+        error: code,
+        error_description: mapAnonymousErrorCode(code).message
+      },
+      { status }
+    );
+    addCacheControlHeadersForSession(res);
+    return res;
   }
 
   async verifyLogoutToken(
@@ -4136,16 +5373,60 @@ export class AuthClient {
    * If a `beforeSessionSaved` callback is configured, it will be invoked to allow
    * custom processing of the session and ID token. Otherwise, default filtering
    * will be applied to remove standard ID token claims from the user object.
+   *
+   * When an existing session is updated (`previousSession` is set), the My
+   * Organization permissions claim already stored on it is kept, because Auth0
+   * only adds it to ID tokens for the My Organization audience and a refresh for
+   * another audience would otherwise drop it. A value carried by the new ID token
+   * always wins; the stored one is only a fallback when the new token has none.
+   * It is not kept when the stored and the new user have different `sub` or
+   * `org_id` values (e.g. a popup login for another organization), or when the
+   * stored session was created for a different domain or issuer (MCD). This
+   * runs before `beforeSessionSaved`, which can still override it.
    */
   async finalizeSession(
     session: SessionData,
-    idToken?: string
+    idToken?: string,
+    previousSession?: SessionData
   ): Promise<SessionData> {
+    const previousUser = previousSession?.user;
+    const previousPermissions = previousUser?.[MY_ORG_PERMISSIONS_CLAIM];
+    // Only keep the stored permissions when they belong to the same user and
+    // organization. A value missing on either side is not treated as a mismatch.
+    const sameIdentity = isSameUserAndOrg(previousUser, session.user);
+    // In resolver (MCD) mode the stored session records the domain and issuer it
+    // was created for. Permissions from another domain/issuer must not carry over.
+    const previousMcd = previousSession?.internal?.mcd;
+    const sameDomainAndIssuer =
+      !previousMcd ||
+      (previousMcd.domain === this.domain &&
+        previousMcd.issuer === this.issuer);
+    if (
+      previousPermissions !== undefined &&
+      session.user?.[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+      sameIdentity &&
+      sameDomainAndIssuer
+    ) {
+      session = {
+        ...session,
+        user: {
+          ...session.user,
+          // copy, so a hook mutating it does not change `previousSession`
+          [MY_ORG_PERMISSIONS_CLAIM]: structuredClone(previousPermissions)
+        }
+      };
+    }
+
     if (this.beforeSessionSaved) {
-      const updatedSession = await this.beforeSessionSaved(
-        session,
-        idToken ?? null
-      );
+      // only pass `previousSession` when updating an existing session so the
+      // hook is called exactly as before on login
+      const updatedSession = previousSession
+        ? await this.beforeSessionSaved(
+            session,
+            idToken ?? null,
+            previousSession
+          )
+        : await this.beforeSessionSaved(session, idToken ?? null);
       session = {
         ...updatedSession,
         internal: session.internal
@@ -4819,7 +6100,7 @@ export class AuthClient {
    * Initiate an MFA challenge.
    *
    * @param encryptedToken - Encrypted MFA token from MfaRequiredError
-   * @param challengeType - Challenge type (otp, oob)
+   * @param challengeType - `otp` or `oob`; factor names from mfa_requirements (phone, email, push-notification, ...) are mapped to `oob`
    * @param authenticatorId - Optional authenticator ID
    * @returns Challenge response (snake_case ApiResponse format)
    * @throws {MfaTokenInvalidError} If token cannot be decrypted
@@ -4838,23 +6119,18 @@ export class AuthClient {
       this.sessionStore.secret
     );
 
-    // Validate mfaRequirements has challenge types only when requirements are present.
-    // When mfa_requirements is absent (e.g. webauthn grant), all challenge types are allowed.
-    if (context.mfaRequirements?.challenge) {
-      const allowedTypes = new Set(
-        context.mfaRequirements.challenge.map((c) => c.type.toLowerCase())
+    // When mfa_requirements is present it must offer at least one challenge type.
+    // When absent (e.g. webauthn grant) there is nothing to check.
+    // The requested type is deliberately not compared against mfa_requirements:
+    // that list holds factor names (phone, email, push-notification, ...) while
+    // /mfa/challenge only accepts otp/oob. Auth0 enforces the allowed set itself.
+    if (
+      context.mfaRequirements?.challenge &&
+      context.mfaRequirements.challenge.length === 0
+    ) {
+      throw new MfaNoAvailableFactorsError(
+        "No MFA challenge types available in mfa_requirements"
       );
-
-      if (allowedTypes.size === 0) {
-        throw new MfaNoAvailableFactorsError(
-          "No MFA challenge types available in mfa_requirements"
-        );
-      }
-      if (!allowedTypes.has(challengeType.toLowerCase())) {
-        throw new MfaNoAvailableFactorsError(
-          `Challenge type "${challengeType}" is not allowed by mfa_requirements. Allowed: ${[...allowedTypes].join(", ")}`
-        );
-      }
     }
 
     // Extract raw mfaToken for Auth0 API call
@@ -4867,7 +6143,7 @@ export class AuthClient {
     try {
       const body: any = {
         client_id: this.clientMetadata.client_id,
-        challenge_type: challengeType,
+        challenge_type: toAuth0ChallengeType(challengeType),
         mfa_token: mfaToken
       };
 
@@ -5246,6 +6522,7 @@ export class AuthClient {
     if (options?.userMetadata) body.user_metadata = options.userMetadata;
     if (options?.connection) body.realm = options.connection;
     if (options?.organization) body.organization = options.organization;
+    if (options?.deliveryMethod) body.delivery_method = options.deliveryMethod;
 
     try {
       const response = await this.fetch(url, {
@@ -5253,6 +6530,13 @@ export class AuthClient {
         body: JSON.stringify(body),
         ...httpOptions
       });
+
+      // The limiter can answer with a plain-text body, so check before parsing.
+      if (response.status === 429) {
+        const { error, error_description, cause } =
+          await readPasskeyRateLimitError(response);
+        throw new PasskeyRegisterError(error, error_description, cause);
+      }
 
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({
@@ -5270,7 +6554,10 @@ export class AuthClient {
       const result = await response.json();
       return {
         authSession: result.auth_session,
-        authnParamsPublicKey: result.authn_params_public_key
+        authnParamsPublicKey: result.authn_params_public_key,
+        ...(result.verification_required && {
+          verificationRequired: result.verification_required
+        })
       };
     } catch (e) {
       if (e instanceof PasskeyRegisterError) throw e;
@@ -5311,6 +6598,12 @@ export class AuthClient {
         ...httpOptions
       });
 
+      if (response.status === 429) {
+        const { error, error_description, cause } =
+          await readPasskeyRateLimitError(response);
+        throw new PasskeyChallengeError(error, error_description, cause);
+      }
+
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({
           error: "unknown_error",
@@ -5348,6 +6641,8 @@ export class AuthClient {
     reqCookies: RequestCookies | ReadonlyRequestCookies,
     resCookies: ResponseCookies
   ): Promise<void> {
+    const verification = normalizePasskeyVerification(options.verification);
+
     await this.ensureDpopValidated();
 
     const [discoveryError, authorizationServerMetadata] =
@@ -5392,6 +6687,7 @@ export class AuthClient {
       jsonBody.audience = this.authorizationParameters.audience;
     if (options.connection) jsonBody.realm = options.connection;
     if (options.organization) jsonBody.organization = options.organization;
+    if (verification) jsonBody.verification = verification;
 
     // Create DPoP handle once outside the retry closure so the handle can
     // learn and reuse the server-issued nonce across attempts (RFC 9449).
@@ -5466,6 +6762,18 @@ export class AuthClient {
         }
       }
 
+      // A 429 is identified by its status. oauth4webapi reports it with the parsed
+      // JSON error body as `cause`, or with the raw Response when it could not
+      // read an OAuth error body (plain text, for example).
+      if (
+        err?.status === 429 ||
+        (err?.cause instanceof Response && err.cause.status === 429)
+      ) {
+        const { error, error_description, cause } =
+          await readPasskeyRateLimitError(err.cause);
+        throw new PasskeyGetTokenError(error, error_description, cause);
+      }
+
       const oauthErr = await extractOAuthErrorDetails(err);
       await this.#throwIfMfaRequired(
         err,
@@ -5473,6 +6781,11 @@ export class AuthClient {
         this.authorizationParameters.audience as string | undefined,
         scope
       );
+
+      // ResponseBodyError (4xx) keeps the parsed JSON body as `cause`. Auth0 adds
+      // auth_session and verification_required when a verification code is wrong.
+      const errorBody =
+        err?.cause && !(err.cause instanceof Response) ? err.cause : undefined;
       throw new PasskeyGetTokenError(
         oauthErr.error || "unknown_error",
         oauthErr.error_description ||
@@ -5481,7 +6794,13 @@ export class AuthClient {
         oauthErr.error
           ? {
               error: oauthErr.error,
-              error_description: oauthErr.error_description ?? ""
+              error_description: oauthErr.error_description ?? "",
+              ...(errorBody?.auth_session != null && {
+                auth_session: errorBody.auth_session
+              }),
+              ...(errorBody?.verification_required != null && {
+                verification_required: errorBody.verification_required
+              })
             }
           : undefined
       );
@@ -5547,10 +6866,17 @@ export class AuthClient {
       if (bodyRecord.connection) options.connection = bodyRecord.connection;
       if (bodyRecord.organization)
         options.organization = bodyRecord.organization;
+      if (typeof bodyRecord.deliveryMethod === "string")
+        // Auth0 validates the value and rejects unsupported channels.
+        options.deliveryMethod =
+          bodyRecord.deliveryMethod as PasskeyDeliveryMethod;
       const challenge = await this.passkeyRegister(options);
       return NextResponse.json(challenge);
     } catch (e) {
       if (e instanceof PasskeyRegisterError) {
+        if (e.error === "too_many_requests") {
+          return NextResponse.json(e.toJSON(), { status: 429 });
+        }
         if (e.error === "unexpected_error") {
           return NextResponse.json(
             {
@@ -5588,6 +6914,9 @@ export class AuthClient {
       return NextResponse.json(challenge);
     } catch (e) {
       if (e instanceof PasskeyChallengeError) {
+        if (e.error === "too_many_requests") {
+          return NextResponse.json(e.toJSON(), { status: 429 });
+        }
         if (e.error === "unexpected_error") {
           return NextResponse.json(
             {
@@ -5642,6 +6971,8 @@ export class AuthClient {
         options.connection = bodyRecord.connection;
       if (typeof bodyRecord.organization === "string")
         options.organization = bodyRecord.organization;
+      if (bodyRecord.verification !== undefined)
+        options.verification = bodyRecord.verification;
 
       const res = NextResponse.json({ success: true });
       await this.passkeyGetToken(options, req.cookies, res.cookies);
@@ -5665,7 +6996,21 @@ export class AuthClient {
             { status: 500 }
           );
         }
-        return NextResponse.json(e.toJSON(), { status: 403 });
+        if (e.error === "too_many_requests") {
+          return NextResponse.json(e.toJSON(), { status: 429 });
+        }
+        // The browser needs these to re-prompt for codes and resubmit the session.
+        const body: PasskeyGetTokenApiErrorResponse & {
+          is_retryable: boolean;
+        } = {
+          ...e.toJSON(),
+          is_retryable: e.isRetryable,
+          ...(e.authSession && { auth_session: e.authSession }),
+          ...(e.verificationRequired && {
+            verification_required: e.verificationRequired
+          })
+        };
+        return NextResponse.json(body, { status: 403 });
       }
       if (e instanceof SdkError) {
         return NextResponse.json(
@@ -6549,6 +7894,9 @@ export class AuthClient {
     };
 
     let tokenSetSideEffect!: GetTokenSetResponse;
+    // Error returned by getTokenSet(), kept so the catch block can tell token
+    // failures (user must re-authenticate) apart from other proxy failures.
+    let tokenSetError: SdkError | undefined;
 
     const getAccessToken: AccessTokenFactory = async (authParams) => {
       const cacheKey = JSON.stringify([
@@ -6569,6 +7917,7 @@ export class AuthClient {
       });
 
       if (error) {
+        tokenSetError = error;
         throw error;
       }
 
@@ -6643,12 +7992,36 @@ export class AuthClient {
         return this.#createMfaRequiredResponse(req, requestSession, e);
       }
 
-      // Return 401 for missing refresh token (cannot refresh expired token)
-      if (
-        e instanceof AccessTokenError &&
-        e.code === AccessTokenErrorCode.MISSING_REFRESH_TOKEN
-      ) {
-        return new NextResponse(e.message, { status: 401 });
+      // Return 401 for any error returned by getTokenSet() (e.g. missing,
+      // stale or revoked refresh token), matching handleAccessToken.
+      if (tokenSetError && e === tokenSetError) {
+        // A failed refresh carries the OAuth error (e.g. `invalid_grant`,
+        // `unmet_authentication_requirements`). Return it as JSON so clients can
+        // tell the failures apart; other token errors keep the plain-text body.
+        // `unknown_error` is the fallback code used when the authorization
+        // server reported no OAuth error (e.g. a network failure or a non-JSON
+        // 5xx), so those keep the plain-text body too.
+        const oauthError =
+          e.code === AccessTokenErrorCode.FAILED_TO_REFRESH_TOKEN &&
+          e.cause?.code !== "unknown_error"
+            ? e.cause
+            : undefined;
+        const errorRes = oauthError
+          ? NextResponse.json(
+              { error: oauthError.code, error_description: oauthError.message },
+              { status: 401 }
+            )
+          : new NextResponse(e.message, { status: 401 });
+
+        if (oauthError) {
+          addCacheControlHeadersForSession(errorRes);
+        }
+
+        if (e.code === AccessTokenErrorCode.SESSION_EXPIRED) {
+          await this.sessionStore.delete(req.cookies, errorRes.cookies);
+        }
+
+        return errorRes;
       }
 
       // Generic error handling for other errors
@@ -6691,6 +8064,8 @@ export class AuthClient {
     );
 
     if (sessionChanges) {
+      // snapshot before `session.user` is replaced below
+      const previousSession = structuredClone(session);
       if (tokenSetResponse.idTokenClaims) {
         session.user = tokenSetResponse.idTokenClaims as User;
       }
@@ -6701,7 +8076,8 @@ export class AuthClient {
           ...session,
           ...sessionChanges
         },
-        tokenSetResponse.tokenSet.idToken
+        tokenSetResponse.tokenSet.idToken,
+        previousSession
       );
       await this.sessionStore.set(req.cookies, res.cookies, finalSession);
       addCacheControlHeadersForSession(res);
@@ -6947,6 +8323,26 @@ const encodeBase64 = (input: string) => {
   return btoa(arr.join(""));
 };
 
+/**
+ * Hex-encoded SHA-256 digest of an anonymous session token.
+ *
+ * The digest is what the login transaction stores in place of the token, so the
+ * transaction cookie carries no material that could be replayed against the
+ * authorization server if it were ever decrypted. WebCrypto is used directly so
+ * the helper works on the Edge runtime as well as on Node.
+ */
+async function digestAnonymousSessionToken(
+  sessionToken: string
+): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(sessionToken)
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 type GetTokenSetResponse = {
   tokenSet: TokenSet;
   idTokenClaims?: { [key: string]: any };
@@ -7107,4 +8503,53 @@ function extractIssuerDomainFromToken(
   } catch (err) {
     return [err instanceof Error ? err : new Error(String(err)), null];
   }
+}
+
+const PASSKEY_VERIFICATION_IDENTIFIERS: readonly PasskeyVerificationIdentifier[] =
+  ["email", "phone"];
+
+/**
+ * Validates passkey signup verification codes before they are sent.
+ * Keys must be `email` or `phone` and codes must be strings. Blank codes are
+ * dropped, and `undefined` is returned when nothing is left, so Auth0 never
+ * receives an empty `verification` object.
+ *
+ * @throws {InvalidRequestError} On an unknown key or a non-string code.
+ */
+function normalizePasskeyVerification(
+  verification: unknown
+): PasskeyVerificationCodes | undefined {
+  if (verification === undefined || verification === null) return undefined;
+  if (typeof verification !== "object" || Array.isArray(verification)) {
+    throw new InvalidRequestError("verification must be an object");
+  }
+
+  for (const key of Object.keys(verification)) {
+    if (
+      !PASSKEY_VERIFICATION_IDENTIFIERS.includes(
+        key as PasskeyVerificationIdentifier
+      )
+    ) {
+      throw new InvalidRequestError(
+        "verification keys must be 'email' or 'phone'"
+      );
+    }
+  }
+
+  // Keys come from the fixed identifier list, never from the request.
+  const input = verification as Record<string, unknown>;
+  const codes: PasskeyVerificationCodes = {};
+  for (const identifier of PASSKEY_VERIFICATION_IDENTIFIERS) {
+    const code = input[identifier];
+    if (code === undefined || code === null) continue;
+    if (typeof code !== "string") {
+      throw new InvalidRequestError(
+        `the '${identifier}' verification code must be a string`
+      );
+    }
+    if (code.trim()) {
+      codes[identifier] = code;
+    }
+  }
+  return Object.keys(codes).length > 0 ? codes : undefined;
 }

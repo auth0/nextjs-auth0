@@ -1,3 +1,9 @@
+/**
+ * Server-side API, imported from `@auth0/nextjs-auth0/server`: `Auth0Client`,
+ * session and transaction stores, route protection, and related types and errors.
+ *
+ * @packageDocumentation
+ */
 export { Auth0Client } from "./client.js";
 
 export { TransactionStore } from "./transaction-store.js";
@@ -8,6 +14,12 @@ export { filterDefaultIdTokenClaims, DEFAULT_ID_TOKEN_CLAIMS } from "./user.js";
 
 // DPoP utilities
 export { generateDpopKeyPair } from "../utils/dpopRetry.js";
+
+// Enterprise Connect domain discovery (server-side only)
+export {
+  isFederatedDomain,
+  type IsFederatedDomainOptions
+} from "../utils/webfingerCache.js";
 
 // MFA error classes for handling MFA step-up authentication
 export {
@@ -58,3 +70,5 @@ export {
   CustomTokenExchangeError,
   CustomTokenExchangeErrorCode
 } from "../errors/oauth-errors.js";
+
+export { EnterpriseConnectError } from "../errors/oauth-errors.js";

@@ -45,6 +45,7 @@
     - [Usage Example](#usage-example)
     - [Token Management Best Practices](#token-management-best-practices)
   - [Mitigating Token Expiration Race Conditions in Latency-Sensitive Operations](#mitigating-token-expiration-race-conditions-in-latency-sensitive-operations)
+- [Experiment Center](guides/experiment-center.md)
 - [Multi-Factor Authentication (MFA)](guides/mfa.md)
 - [Passwordless Authentication](#passwordless-authentication)
   - [Auth0 Setup](#auth0-setup)
@@ -56,20 +57,13 @@
   - [Error Types](#error-types)
 - [Passwordless OTP on Database Connections](#passwordless-otp-on-database-connections)
   - [How it differs from Passwordless Authentication](#how-it-differs-from-passwordless-authentication)
-  - [Auth0 Setup](#auth0-setup-2)
-  - [Route Handler Setup](#route-handler-setup-2)
-  - [Client-Side Usage](#client-side-usage-2)
-  - [Server-Side (Headless) Usage](#server-side-headless-usage-2)
-  - [Route Configuration](#route-configuration-2)
-  - [Error Types](#error-types-2)
-- [Passkey Authentication](#passkey-authentication)
   - [Auth0 Setup](#auth0-setup-1)
   - [Route Handler Setup](#route-handler-setup-1)
   - [Client-Side Usage](#client-side-usage-1)
   - [Server-Side (Headless) Usage](#server-side-headless-usage-1)
-  - [Error Handling](#error-handling-3)
   - [Route Configuration](#route-configuration-1)
   - [Error Types](#error-types-1)
+- [Passkey Authentication](guides/passkeys.md)
 - [Silent authentication](#silent-authentication)
 - [DPoP (Demonstrating Proof-of-Possession)](#dpop-demonstrating-proof-of-possession)
   - [What is DPoP?](#what-is-dpop)
@@ -82,7 +76,7 @@
   - [DPoP Configuration Options](#dpop-configuration-options)
     - [Clock Tolerance and Skew](#clock-tolerance-and-skew)
     - [Environment Variable Configuration](#environment-variable-configuration)
-  - [Error Handling](#error-handling)
+  - [Error Handling](#error-handling-1)
     - [Handling DPoP Errors](#handling-dpop-errors)
     - [Automatic Nonce Error Retry](#automatic-nonce-error-retry)
   - [Advanced Usage](#advanced-usage)
@@ -109,20 +103,17 @@
   - [Example Application](#example-application)
   - [Testing](#testing)
   - [Important Notes](#important-notes)
+- [Routing Auth0 Requests Through an HTTP Proxy](guides/http-proxy.md)
 - [Proxy Handler for My Account and My Organization APIs](#proxy-handler-for-my-account-and-my-organization-apis)
   - [Overview](#overview)
   - [How It Works](#how-it-works)
-  - [My Account API Proxy](#my-account-api-proxy)
-    - [Configuration](#configuration)
-    - [Client-Side Usage](#client-side-usage)
-    - [`scope` Header](#scope-header)
+  - [My Account API Proxy](guides/my-account.md)
   - [My Organization API Proxy](#my-organization-api-proxy)
-    - [Configuration](#configuration-1)
+    - [Configuration](#configuration)
     - [Client-Side Usage](#client-side-usage-1)
-  - [Integration with UI Components](#integration-with-ui-components)
   - [HTTP Methods](#http-methods)
   - [CORS Handling](#cors-handling)
-  - [Error Handling](#error-handling-1)
+  - [Error Handling](#error-handling-2)
   - [Token Management](#token-management)
   - [Security Considerations](#security-considerations)
   - [Debugging](#debugging)
@@ -168,7 +159,7 @@
   - [Basic Usage](#basic-usage)
   - [With Organization](#with-organization)
   - [With Actor Token (Delegation)](#with-actor-token-delegation)
-  - [Error Handling](#error-handling-2)
+  - [Error Handling](#error-handling-3)
   - [Token Type Requirements](#token-type-requirements)
   - [Limitations](#limitations)
   - [DPoP Support](#dpop-support)
@@ -176,7 +167,7 @@
   - [Basic Usage](#basic-usage-1)
   - [Actor Override](#actor-override)
   - [With Organization](#with-organization-1)
-  - [Error Handling](#error-handling-5)
+  - [Error Handling](#error-handling-4)
   - [Reading the `act` claim on the established session](#reading-the-act-claim-on-the-established-session)
   - [Limitations](#limitations-1)
 - [Customizing Auth Handlers](#customizing-auth-handlers)
@@ -2075,7 +2066,7 @@ export function PasswordlessDbForm() {
 ```
 
 > [!NOTE]
-> If the user has MFA configured, `loginWithOtp` throws a raw `mfa_required` error with an encrypted `mfa_token`. Pass it to `mfa.getAuthenticators()` to continue — the full flow is identical to the [MFA handling in Passwordless Authentication](#error-handling) and [Passkey Authentication](#error-handling-3). See the [`with-passwordless-db`](examples/with-passwordless-db) example for a working implementation.
+> If the user has MFA configured, `loginWithOtp` throws a raw `mfa_required` error with an encrypted `mfa_token`. Pass it to `mfa.getAuthenticators()` to continue: the full flow is identical to the [MFA handling in Passwordless Authentication](#error-handling) and [Passkey Authentication](guides/passkeys.md#error-handling). See the [`with-passwordless-db`](examples/with-passwordless-db) example for a working implementation.
 
 ### Server-Side (Headless) Usage
 
@@ -2142,361 +2133,9 @@ Both error classes expose `error` and `error_description` fields matching the Au
 
 ## Passkey Authentication
 
-Auth0 supports passkey (WebAuthn) authentication — users sign in with device biometrics or a PIN instead of a password. The private key never leaves the device's secure enclave.
+Passkey examples, covering Universal Login, the headless passkey API (signup, login, and identifier verification), and passkey enrollment for signed-in users, now live in a dedicated guide:
 
-The SDK exposes:
-- **Built-in route handlers** served via `auth0.handler` (catch-all route) or `auth0.middleware` (proxy pattern) that handle the full passkey lifecycle server-side
-- **`auth0.passkey`** — a server-side client for calling challenge/verify from Server Actions or API routes directly
-- **`passkey`** from `@auth0/nextjs-auth0/client` — a client-side singleton that drives the full WebAuthn ceremony and calls the route handlers
-
-### Universal Login (Recommended)
-
-The simplest approach: redirect to Auth0's Universal Login page with passkey support enabled. Auth0 handles the entire WebAuthn ceremony on its hosted page — your app needs no custom form.
-
-```tsx
-<a href="/auth/login">Sign in</a>
-```
-
-After the user completes the flow, Auth0 redirects to `/auth/callback` and the SDK creates a session — identical to a standard OAuth callback.
-
-> [!NOTE]
-> The rest of this section documents the **custom (headless) API** — `auth0.passkey` and the `passkey` client singleton — for cases where you need full control over the login UI.
-
-### Auth0 Setup
-
-Before using passkeys, enable passkey support in the Auth0 Dashboard:
-
-1. Go to **Security → Attack Protection → Multi-factor Authentication** and ensure your application is configured for passkeys.
-2. Go to **Applications → \<your app\> → Settings** and ensure:
-   - **Allowed Callback URLs** includes your app's callback URL
-   - **Allowed Web Origins** includes your app's origin (required for WebAuthn's `rpId` check)
-3. If using a **custom domain**, the passkey `rpId` is your custom domain. Ensure it is configured under **Branding → Custom Domains**.
-
-> [!IMPORTANT]
-> The `/oauth/token` passkey grant requires a JSON request body (`Content-Type: application/json`) because `authn_response` must be a nested object. The SDK handles this automatically.
-
-> [!NOTE]
-> Default database connections require an `email` field in the signup options. Connections with custom `attributes` configuration may not require it — Auth0 will return an error if a required field is missing.
-
-### Route Handler Setup
-
-The SDK registers three handlers automatically when you mount `auth0.handler`:
-
-| Method | Default Path | Purpose |
-|--------|--------------|---------|
-| `POST` | `/auth/passkey/register` | Get a WebAuthn credential creation challenge for a new user |
-| `POST` | `/auth/passkey/challenge` | Get a WebAuthn credential assertion challenge for an existing user |
-| `POST` | `/auth/passkey/get-token` | Verify the WebAuthn credential and create a session |
-
-**App Router** — add `POST` to your existing catch-all auth route:
-
-```typescript
-// app/auth/[auth0]/route.ts
-import { auth0 } from "@/lib/auth0";
-
-export const GET = auth0.handler;
-export const POST = auth0.handler;
-```
-
-**Pages Router** — mount the handler in your API route:
-
-```typescript
-// pages/api/auth/[auth0].ts
-import { auth0 } from "@/lib/auth0";
-
-export default auth0.handler;
-```
-
-### Client-Side Usage
-
-Import the `passkey` singleton from `@auth0/nextjs-auth0/client`. Use `signup()` for new users and `login()` for returning users — each method handles the full WebAuthn ceremony internally (challenge fetch → `navigator.credentials.create/get()` → verify).
-
-```tsx
-"use client";
-import { useState } from "react";
-import { passkey } from "@auth0/nextjs-auth0/client";
-
-export function PasskeyForm() {
-  const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSignup(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await passkey.signup({ email, name: email });
-      window.location.href = "/dashboard";
-    } catch (err: any) {
-      if (err.error === "webauthn_error") {
-        setError(err.error_description ?? "Passkey operation was cancelled.");
-      } else {
-        setError(err.error_description ?? "Something went wrong.");
-      }
-    }
-  }
-
-  async function handleLogin() {
-    setError(null);
-    try {
-      await passkey.login();
-      window.location.href = "/dashboard";
-    } catch (err: any) {
-      if (err.error === "webauthn_error") {
-        setError(err.error_description ?? "Passkey operation was cancelled.");
-      } else {
-        setError(err.error_description ?? "Something went wrong.");
-      }
-    }
-  }
-
-  return (
-    <>
-      <form onSubmit={handleSignup}>
-        {error && <p>{error}</p>}
-        <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="Email" />
-        <button type="submit">Sign up with passkey</button>
-      </form>
-      <button onClick={handleLogin}>Sign in with passkey</button>
-    </>
-  );
-}
-```
-
-**Step-by-step (full control):**
-
-For cases where you need to inspect the challenge or credential before verifying, you can call each step individually:
-
-```typescript
-import { passkey } from "@auth0/nextjs-auth0/client";
-
-// Signup — step by step (via Server Actions)
-const challenge = await getSignupChallenge({ email: "user@example.com", name: "Jane" });
-const credential = await navigator.credentials.create({ publicKey: decodeCreationOptions(challenge.authnParamsPublicKey) });
-await verifyPasskey({ authSession: challenge.authSession, authResponse: serializeCredential(credential) });
-
-// Login — step by step (via Server Actions)
-const challenge = await getLoginChallenge();
-const credential = await navigator.credentials.get({ publicKey: decodeRequestOptions(challenge.authnParamsPublicKey) });
-await verifyPasskey({ authSession: challenge.authSession, authResponse: serializeCredential(credential) });
-```
-
-> [!NOTE]
-> `authnParamsPublicKey` is returned as a plain object with base64url-encoded buffers. When using the step-by-step API you must decode the `challenge`, `user.id`, and `allowCredentials[].id` fields back to `ArrayBuffer` before passing them to the WebAuthn API. The one-call `signup()` and `login()` methods handle this automatically.
-
-### Server-Side (Headless) Usage
-
-Use `auth0.passkey` directly in **Server Actions** or **API Routes** when you want full control over the request/response cycle.
-
-**App Router — Server Action:**
-
-```typescript
-"use server";
-import { auth0 } from "@/lib/auth0";
-import type { PasskeyRegisterOptions } from "@auth0/nextjs-auth0";
-
-export async function getSignupChallenge(options: PasskeyRegisterOptions) {
-  return auth0.passkey.register(options);
-}
-
-export async function getLoginChallenge() {
-  return auth0.passkey.challenge();
-}
-```
-
-**Pages Router — API Route:**
-
-```typescript
-import { auth0 } from "@/lib/auth0";
-import type { NextApiRequest, NextApiResponse } from "next";
-import { NextRequest, NextResponse } from "next/server";
-
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host;
-  const proto = (Array.isArray(req.headers["x-forwarded-proto"])
-    ? req.headers["x-forwarded-proto"][0]
-    : req.headers["x-forwarded-proto"]) ?? "https";
-  const nextReq = new NextRequest(
-    host ? new URL(req.url!, `${proto}://${host}`) : new URL(req.url!, "https://localhost"),
-    { method: req.method, headers: req.headers as HeadersInit }
-  );
-  const nextRes = new NextResponse();
-
-  await auth0.passkey.getToken(nextReq, nextRes, {
-    authSession: req.body.authSession,
-    authResponse: req.body.authResponse
-  });
-
-  const cookies = nextRes.headers.getSetCookie();
-  if (cookies.length > 0) res.setHeader("Set-Cookie", cookies);
-  res.status(200).json({ success: true });
-}
-```
-
-### Error Handling
-
-Passkey errors expose `error` (the error code) and `error_description`. Check `error === "webauthn_error"` to distinguish user cancellation or device capability issues from server errors.
-
-```typescript
-import {
-  PasskeyRegisterError,
-  PasskeyChallengeError,
-  PasskeyGetTokenError
-} from "@auth0/nextjs-auth0/errors";
-
-try {
-  await passkey.signup({ email });
-} catch (err) {
-  if (err instanceof PasskeyRegisterError) {
-    // err.error           — e.g. 'passkeys_not_enabled', 'invalid_request'
-    // err.error_description — human-readable message
-  }
-  if (err instanceof PasskeyGetTokenError) {
-    if (err.error === "webauthn_error") {
-      // User cancelled the browser dialog, or device doesn't support passkeys
-    }
-  }
-}
-
-try {
-  await passkey.login();
-} catch (err) {
-  if (err instanceof PasskeyChallengeError) {
-    // Challenge request failed
-  }
-  if (err instanceof PasskeyGetTokenError) {
-    if (err.error === "webauthn_error") {
-      // User cancelled or device doesn't support passkeys
-    }
-  }
-}
-```
-
-### Passkey Enrollment
-
-Authenticated users can enroll additional passkeys — useful for backup devices or shared computers. Enrollment uses the Auth0 MyAccount API and requires an active session.
-
-#### Auth0 Setup for Enrollment
-
-1. Configure a **Multi-Resource Refresh Token (MRRT)** policy for your application:
-   - **Audience**: `https://{your-domain}/me/`
-   - **Scope**: `create:me:authentication_methods`
-3. The SDK exchanges the session refresh token for a MyAccount-scoped access token automatically at call time.
-
-#### Enrollment Route Handlers
-
-Two additional routes are registered automatically:
-
-| Method | Default Path | Purpose |
-|--------|--------------|---------|
-| `POST` | `/auth/passkey/enrollment-challenge` | Request a WebAuthn creation challenge for the current user (requires session) |
-| `POST` | `/auth/passkey/enrollment-verify` | Verify the attestation and complete enrollment (requires session) |
-
-#### Server-Side Enrollment
-
-Call `auth0.passkey.enrollmentChallenge()` and `auth0.passkey.enrollmentVerify()` directly from a Server Action or API Route:
-
-```typescript
-"use server";
-import { auth0 } from "@/lib/auth0";
-import type { PasskeyEnrollmentVerifyOptions } from "@auth0/nextjs-auth0";
-
-export async function getEnrollmentChallenge() {
-  // Requires an active session — throws PasskeyEnrollmentChallengeError if not authenticated
-  return auth0.passkey.enrollmentChallenge();
-}
-
-export async function verifyEnrollment(options: PasskeyEnrollmentVerifyOptions) {
-  return auth0.passkey.enrollmentVerify(options);
-}
-```
-
-#### Client-Side Enrollment
-
-Call the enrollment route handlers from a client component:
-
-```tsx
-"use client";
-import { useState } from "react";
-
-export function PasskeyEnrollForm() {
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleEnroll() {
-    // Step 1 — get enrollment challenge
-    const challengeRes = await fetch("/auth/passkey/enrollment-challenge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({})
-    });
-    if (!challengeRes.ok) {
-      const err = await challengeRes.json().catch(() => ({}));
-      setError(err.error_description ?? "Failed to get enrollment challenge");
-      return;
-    }
-    const { authenticationMethodId, authSession, authnParamsPublicKey } = await challengeRes.json();
-
-    // Step 2 — WebAuthn ceremony
-    const credential = await navigator.credentials.create({
-      publicKey: decodeCreationOptions(authnParamsPublicKey) // decode base64url → ArrayBuffer
-    }) as PublicKeyCredential | null;
-    if (!credential) return;
-
-    // Step 3 — verify enrollment
-    const verifyRes = await fetch("/auth/passkey/enrollment-verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ authenticationMethodId, authSession, authResponse: serializeCredential(credential) })
-    });
-    if (!verifyRes.ok) {
-      const err = await verifyRes.json().catch(() => ({}));
-      setError(err.error_description ?? "Enrollment verification failed");
-      return;
-    }
-    const method = await verifyRes.json(); // PasskeyAuthenticationMethod
-    console.log("Enrolled:", method.id, method.key_id);
-  }
-
-  return <button onClick={handleEnroll}>Enroll a passkey</button>;
-}
-```
-
-> [!NOTE]
-> `authnParamsPublicKey` contains base64url-encoded `ArrayBuffer` fields (`challenge`, `user.id`, `excludeCredentials[].id`). You must decode them before passing to `navigator.credentials.create()`. See `examples/with-passkeys/components/passkey-enroll-form.tsx` for a complete implementation.
-
-### Route Configuration
-
-The default route paths can be overridden with environment variables:
-
-```bash
-# .env.local
-NEXT_PUBLIC_PASSKEY_REGISTER_ROUTE=/auth/passkey/register
-NEXT_PUBLIC_PASSKEY_CHALLENGE_ROUTE=/auth/passkey/challenge
-NEXT_PUBLIC_PASSKEY_GET_TOKEN_ROUTE=/auth/passkey/get-token
-NEXT_PUBLIC_PASSKEY_ENROLLMENT_CHALLENGE_ROUTE=/auth/passkey/enrollment-challenge
-NEXT_PUBLIC_PASSKEY_ENROLLMENT_VERIFY_ROUTE=/auth/passkey/enrollment-verify
-```
-
-Because these variables are prefixed with `NEXT_PUBLIC_`, they are inlined by the Next.js bundler and available on the client without an extra API call.
-
-### Error Types
-
-| Error Class | `error` Code | When Thrown |
-|-------------|--------------|-------------|
-| `PasskeyRegisterError` | `passkeys_not_enabled` | Passkeys not enabled for the application |
-| `PasskeyRegisterError` | `invalid_request` | Missing or malformed body field |
-| `PasskeyRegisterError` | `client_error` | Network failure or unparseable response |
-| `PasskeyChallengeError` | `invalid_request` | Missing or malformed body field |
-| `PasskeyChallengeError` | `client_error` | Network failure or unparseable response |
-| `PasskeyGetTokenError` | `webauthn_error` | User cancelled the browser dialog, or device doesn't support passkeys |
-| `PasskeyGetTokenError` | `invalid_grant` | Invalid or replayed passkey assertion |
-| `PasskeyGetTokenError` | `client_error` | Network failure or unparseable response |
-| `PasskeyEnrollmentChallengeError` | — | No active session when enrollment challenge was requested |
-| `PasskeyEnrollmentChallengeError` | — | Enrollment not enabled on the tenant |
-| `PasskeyEnrollmentChallengeError` | — | Auth0 did not return a `Location` header |
-| `PasskeyEnrollmentVerifyError` | — | No active session when enrollment verify was called |
-| `PasskeyEnrollmentVerifyError` | — | Invalid or replayed attestation |
+➡️ **[Passkey Authentication examples](guides/passkeys.md)**
 
 ## Silent authentication
 
@@ -3319,6 +2958,12 @@ This spins up a local HTTPS server that requests a client certificate and valida
 
 7. **Passwordless Start Not Supported:** `/passwordless/start` does not accept mTLS client authentication — Auth0's passport strategy list for that endpoint omits both mTLS strategies. An mTLS-only client (no `clientSecret`) will receive `invalid_client` when calling `passwordlessStart`. All other SDK interactive flows — `mfaVerify` (`/mfa/challenge`), `passkeyGetToken` (`/passkey/challenge`, `/passkey/register`) — accept mTLS and route token exchange through the mTLS alias automatically.
 
+## Routing Auth0 Requests Through an HTTP Proxy
+
+How to send the SDK's requests to Auth0 through a corporate HTTP(S) proxy, on both the Node.js and Edge runtimes, now lives in a dedicated guide:
+
+➡️ **[Routing Auth0 Requests Through an HTTP Proxy](guides/http-proxy.md)**
+
 ## Proxy Handler for My Account and My Organization APIs
 
 The SDK provides built-in proxy handler support for Auth0's My Account and My Organization Management APIs. This enables browser-initiated requests to these APIs while maintaining server-side DPoP authentication and token management.
@@ -3349,110 +2994,9 @@ When a client makes a request to `/me/*` or `/my-org/*` on your Next.js applicat
 
 ### My Account API Proxy
 
-The My Account API proxy handles all requests to Auth0's My Account API at `/me/v1/*`.
+My Account API examples (configuration, client-side usage, the `scope` header, managing the user's profile, and integration with Auth0 UI Components) now live in a dedicated guide:
 
-#### Configuration
-
-Enable My Account API access by configuring the audience and scopes:
-
-```ts
-import { Auth0Client } from "@auth0/nextjs-auth0/server";
-
-export const auth0 = new Auth0Client({
-  useDPoP: true,
-  authorizationParameters: {
-    audience: "urn:your-api-identifier",
-    scope: {
-      [`https://${process.env.AUTH0_DOMAIN}/me/`]:
-        "profile:read profile:write factors:manage"
-    }
-  }
-});
-```
-
-#### Client-Side Usage
-
-Make requests to the My Account API through the `/me/*` path:
-
-```tsx
-"use client";
-
-import { useState } from "react";
-
-export default function MyAccountProfile() {
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(false);
-
-  const fetchProfile = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/me/v1/profile", {
-        method: "GET",
-        headers: {
-          scope: "profile:read"
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      const data = await response.json();
-      setProfile(data);
-    } catch (error) {
-      console.error("Failed to fetch profile:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const updateProfile = async (updates) => {
-    try {
-      const response = await fetch("/me/v1/profile", {
-        method: "PATCH",
-        headers: {
-          "content-type": "application/json",
-          scope: "profile:write"
-        },
-        body: JSON.stringify(updates)
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error("Failed to update profile:", error);
-      throw error;
-    }
-  };
-
-  return (
-    <div>
-      <button onClick={fetchProfile} disabled={loading}>
-        {loading ? "Loading..." : "Load Profile"}
-      </button>
-      {profile && <pre>{JSON.stringify(profile, null, 2)}</pre>}
-    </div>
-  );
-}
-```
-
-#### `scope` Header
-
-The `scope` header specifies the scope required for the request. The SDK uses this to retrieve an access token with the appropriate scope for the My Account API audience.
-
-Format: `"scope": "scope1 scope2 scope3"`
-
-Common scopes for My Account API:
-
-- `profile:read` - Read user profile information
-- `profile:write` - Update user profile information
-- `factors:read` - Read enrolled MFA factors
-- `factors:manage` - Manage MFA factors
-- `identities:read` - Read linked identities
-- `identities:manage` - Link and unlink identities
+➡️ **[My Account API examples](guides/my-account.md)**
 
 ### My Organization API Proxy
 
@@ -3567,7 +3111,7 @@ Common scopes for My Organization API:
 
 Auth0 includes a `urn:auth0:my_org_current_user_permissions` claim in the ID token containing all `my_org:*` permissions the authenticated user holds in their current organization. The SDK passes this claim through to `session.user` automatically — no additional scope or `beforeSessionSaved` configuration is required.
 
-The permissions are cached in the encrypted session cookie and refreshed only when the ID token is re-issued, so there is no extra network call on each component mount.
+The permissions are cached in the encrypted session cookie, so there is no extra network call on each component mount. Auth0 only adds the claim to ID tokens issued for the My Organization audience, so the SDK keeps the value stored in the session when the session is later updated with an ID token for another audience (for example after a My Account call). If the new ID token carries the claim, that value is used; the stored one is only a fallback when the new token has none. Permission changes made in Auth0 therefore show up on the next login or on a refresh for the My Organization audience, but not on a refresh for another audience. It is not kept if the stored and the new user have a different `sub` or `org_id` (such as a popup login for another organization), or if the stored session was created for a different domain or issuer (multiple custom domains). A `beforeSessionSaved` hook can override this.
 
 #### Server Component
 
@@ -3618,34 +3162,6 @@ export function OrgActions() {
 > [!NOTE]
 > This claim is for UI gating only. The My Organization API enforces authorization server-side on every request regardless of what the claim contains.
 
-### Integration with UI Components
-
-When using Auth0 UI Components with the proxy handler, configure the client to target the proxy endpoints:
-
-```tsx
-import { MyAccountClient } from "@auth0/my-account-js";
-
-const myAccountClient = new MyAccountClient({
-  domain: process.env.NEXT_PUBLIC_AUTH0_DOMAIN,
-  baseUrl: "/me",
-  fetcher: (url, init, authParams) => {
-    return fetch(url, {
-      ...init,
-      headers: {
-        ...init?.headers,
-        scope: authParams?.scope?.join(" ") || ""
-      }
-    });
-  }
-});
-```
-
-This configuration:
-
-- Sets `baseUrl` to `/me` to route requests through the proxy
-- Passes the required scope via the `scope` header
-- Ensures the SDK middleware handles authentication transparently
-
 ### HTTP Methods
 
 The proxy handler supports all standard HTTP methods:
@@ -3668,7 +3184,7 @@ CORS headers from the upstream API are forwarded to the client transparently.
 
 The proxy handler returns appropriate HTTP status codes:
 
-- `401 Unauthorized` - No active session or token refresh failed
+- `401 Unauthorized` - No active session, or the access token could not be obtained. For a missing, expired or revoked refresh token, the user must re-authenticate. When the token refresh fails with an OAuth error, the body is JSON (`{ "error": "<oauth error>", "error_description": "..." }`, for example `invalid_grant` or `unmet_authentication_requirements`) instead of plain text, so you can tell the failures apart. Other `401` responses, and refresh failures where Auth0 reported no OAuth error (for example a network failure), keep the plain-text body, so check the response `Content-Type` before parsing it as JSON. The same status is also returned when the token refresh fails temporarily (for example if Auth0 discovery or the token endpoint is unreachable), in which case the session may still be valid and retrying the request later can succeed
 - `4xx Client Error` - Forwarded from upstream API
 - `5xx Server Error` - Forwarded from upstream API or proxy internal error
 
@@ -3752,7 +3268,7 @@ The SDK exposes hooks to enable you to provide custom logic that would be run at
 
 The `beforeSessionSaved` hook is run right before the session is persisted. It provides a mechanism to modify the session claims before persisting them.
 
-The hook recieves a `SessionData` object and an ID token. The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData) => Promise<SessionData>`. For example:
+The hook recieves a `SessionData` object, an ID token and, when an existing session is being updated, the previous session (see [Keeping claims from the previous session](#keeping-claims-from-the-previous-session)). The function must return a Promise that resolves to a `SessionData` object: `(session: SessionData, idToken: string | null, previousSession?: SessionData) => Promise<SessionData>`. For example:
 
 ```ts
 import {
@@ -3795,6 +3311,33 @@ export const auth0 = new Auth0Client({
 ```
 
 Do realize that this has an impact on the size of the cookie being issued, so it's best to limit the claims to only those that are necessary for your application.
+
+#### Keeping claims from the previous session
+
+When an existing session is updated (for example after `getAccessToken()` or the `/me/*` and `/my-org/*` proxies refresh the session for another audience, or after a popup flow or session transfer token request updates it), the hook receives a snapshot of the session as it was stored before the update as an optional third argument, `previousSession`. Its `tokenSet` is the old one; `session` carries the new tokens. It is `undefined` whenever a new session is created, such as on login.
+
+Do not assume that `previousSession` means the ID token claims were replaced. A refresh that returns no ID token leaves `session.user` unchanged, and popup updates merge the new claims into the existing user. Compare `session.user` with `previousSession.user` instead of relying on its presence.
+
+Use it to carry over claims that the new ID token does not include. (`urn:auth0:my_org_current_user_permissions` is already kept by the SDK, see [Reading Organization Permissions](#reading-organization-permissions).)
+
+```ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+
+export const auth0 = new Auth0Client({
+  async beforeSessionSaved(session, idToken, previousSession) {
+    const claim = "https://example.com/plan";
+
+    return {
+      ...session,
+      user: {
+        ...session.user,
+        // keep the previous value when the new ID token does not include it
+        [claim]: session.user[claim] ?? previousSession?.user[claim]
+      }
+    };
+  }
+});
+```
 
 ### `onCallback`
 
@@ -5857,3 +5400,218 @@ if (session) {
   console.log("Session issuer:", session.internal.mcd?.issuer);
 }
 ```
+
+## Enterprise Connect (B2B Integration)
+
+> **Note:** Enterprise Connect is in Early Access. Please contact Auth0 Support to get it enabled for your tenant.
+
+Enterprise Connect lets a B2B SaaS application layer enterprise SSO on top of its own auth server without replacing it. Auth0 acts as a pure SSO relay — it federates to the customer's enterprise IdP (Okta, Azure AD, SAML, etc.) and returns an ID token. The SaaS app's own auth server remains the session authority.
+
+Set `enterpriseConnect: true` to put the SDK into this mode.
+
+### How it works
+
+1. The user enters their email on your login page.
+2. Your app calls `startEnterpriseLogin({ email })`. It runs domain discovery internally.
+3. If the domain is federated, the SDK redirects to `/auth/login` with the email as `login_hint`. Auth0's Home Realm Discovery resolves the connection and organization from the domain — no database lookup needed.
+4. Auth0 federates to the enterprise IdP, validates the assertion, and redirects back to `/auth/callback`.
+5. `onCallback` fires with the ID token claims — your app writes its own session and returns a `NextResponse`.
+6. Auth0 never writes a session cookie. `getSession()` is unavailable in this mode.
+
+### Initialize the SDK
+
+```ts
+// lib/auth0.ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
+
+const enc = new TextEncoder();
+const key = () =>
+  crypto.subtle.importKey(
+    "raw",
+    enc.encode(process.env.AUTH0_SECRET!),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+
+export const auth0 = new Auth0Client({
+  enterpriseConnect: true,
+  authorizationParameters: {
+    scope: "openid profile email", // no offline_access, no static organization
+  },
+  async onCallback(error, ctx, session) {
+    if (error) throw error;
+    if (!session?.user) {
+      return NextResponse.redirect(
+        new URL("/login?error=no-session", process.env.APP_BASE_URL)
+      );
+    }
+
+    const user = session.user;
+    const orgId = user["org_id"] as string;
+
+    // Optional: validate orgId against your approved-org list.
+    // if (!(await myDb.isKnownOrg(orgId))) throw new Error("Organization mismatch");
+
+    // session.user holds the OIDC claims; keep only the fields you need.
+    const appSession = { sub: user.sub, email: user.email, orgId };
+
+    // Sign the payload so the cookie can't be forged: "<body>.<signature>".
+    const body = Buffer.from(JSON.stringify(appSession)).toString("base64url");
+    const signature = Buffer.from(
+      await crypto.subtle.sign("HMAC", await key(), enc.encode(body))
+    ).toString("base64url");
+
+    const returnTo = ctx.returnTo ?? "/dashboard";
+    const res = NextResponse.redirect(new URL(returnTo, process.env.APP_BASE_URL));
+    res.cookies.set("app_session", `${body}.${signature}`, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+    });
+    return res;
+  },
+});
+
+export async function getAppSession() {
+  const raw = (await cookies()).get("app_session")?.value;
+  if (!raw) return null;
+  const [body, signature] = raw.split(".");
+  if (!body || !signature) return null;
+  try {
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      await key(),
+      Buffer.from(signature, "base64url"),
+      enc.encode(body)
+    );
+    return valid ? JSON.parse(Buffer.from(body, "base64url").toString()) : null;
+  } catch {
+    return null;
+  }
+}
+```
+
+`session.user` in `onCallback` contains all raw ID token claims unfiltered, including `org_id`, any UAP-mapped enterprise IdP claims (`department`, `employee_id`, etc.), and OIDC protocol claims (`iss`, `aud`, `exp`). Persist only the claims you need.
+
+The access token issued in EC mode expires (Auth0 default: 24 hours) and cannot be renewed — there is no refresh token, and `getAccessToken()` throws in EC mode. Use the ID token claims from `session.user` for user identity. For downstream API calls, issue your own app tokens rather than forwarding the Auth0 access token.
+
+### Login form
+
+`startEnterpriseLogin` is the single login entry point. It runs domain discovery and, for a federated domain, redirects to Auth0 with the email as `login_hint`. For a non-federated domain it hands control back so you route to your own login.
+
+Call `startEnterpriseLogin` from a **Route Handler**, not a Server Action. The redirect it returns carries the transaction (`__txn_*`) cookie that must survive to `/auth/callback`, and only a Route Handler returns that `NextResponse` to the browser. A Server Action does not, so the transaction cookie would be lost.
+
+```ts
+// app/api/login/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { auth0 } from "@/lib/auth0";
+
+export async function POST(req: NextRequest) {
+  const formData = await req.formData();
+  const email = String(formData.get("email") ?? "");
+
+  const res = await auth0.startEnterpriseLogin({ email, returnTo: "/dashboard" });
+
+  if (res) {
+    // startEnterpriseLogin returns a 307, which preserves the POST method, so
+    // the browser would POST to Auth0's /authorize endpoint (GET only) and fail.
+    // Re-emit as 303 See Other to force GET, carrying over the __txn_* cookie so
+    // it survives to /auth/callback.
+    const location = res.headers.get("location");
+    if (!location) return res;
+
+    const redirect = NextResponse.redirect(location, 303);
+    for (const cookie of res.cookies.getAll()) {
+      redirect.cookies.set(cookie);
+    }
+    return redirect;
+  }
+
+  // Not federated: route to your own login.
+  return NextResponse.redirect(new URL("/existing-login", req.url));
+}
+```
+
+```tsx
+// app/login/page.tsx
+export default function LoginPage() {
+  return (
+    <form method="POST" action="/api/login">
+      <input name="email" type="email" required />
+      <button type="submit">Continue</button>
+    </form>
+  );
+}
+```
+
+To trigger login from a client component, use the client flavour, which asks the SDK's mounted `/auth/federated-domain` route whether the domain is federated before navigating:
+
+```tsx
+"use client";
+import { startEnterpriseLogin } from "@auth0/nextjs-auth0";
+
+async function onSubmit(email: string) {
+  const redirected = await startEnterpriseLogin({ email, returnTo: "/dashboard" });
+  if (!redirected) await yourExistingLogin(email);  // not a federated domain
+}
+```
+
+In the **Pages Router**, use this client-side `startEnterpriseLogin` helper. It calls the SDK's mounted `/auth/federated-domain` and `/auth/login` routes over HTTP, so it is router-agnostic. The server `auth0.startEnterpriseLogin` relies on `next/headers`, which is App Router only.
+
+Auth0 resolves the connection and organization from the email domain via Home Realm Discovery, so you do not pass `connection` or `organization`. Do not set a static `organization` in `authorizationParameters` — a static value routes every enterprise customer to the same organization. If a domain maps to multiple connections, enable **Display connection as button** on each so Auth0 can present a picker.
+
+`isFederatedDomain` (the underlying discovery primitive used by `startEnterpriseLogin`) remains exported from `@auth0/nextjs-auth0/server` for advanced server-side use. Call it server-side only — never from the browser, which would let anyone enumerate your enterprise customer domains.
+
+### Protected pages
+
+```ts
+// app/dashboard/page.tsx
+import { redirect } from "next/navigation";
+import { getAppSession } from "@/lib/session"; // your own store
+
+export default async function Dashboard() {
+  const session = await getAppSession(); // auth0.getSession() throws in EC mode
+  if (!session) redirect("/login");
+  return <p>Welcome, {session.email}</p>;
+}
+```
+
+### Logout
+
+```ts
+// app/api/logout/route.ts
+import { NextResponse } from "next/server";
+
+export async function GET() {
+  // In EC mode, federated logout is the default — no need to pass ?federated.
+  // Pass ?federated explicitly to override on a non-EC client.
+  const logoutUrl = new URL("/auth/logout", process.env.APP_BASE_URL);
+  logoutUrl.searchParams.set("returnTo", new URL("/login", process.env.APP_BASE_URL).toString());
+
+  const res = NextResponse.redirect(logoutUrl);
+  res.cookies.set("app_session", "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
+  return res;
+}
+```
+
+Clear your own session cookie, then redirect to the SDK's shared `/auth/logout` route. It logs the user out of Auth0 through the OIDC `end_session_endpoint`, and the `federated` flag terminates the enterprise IdP session (via SAML SLO for SAML connections). There is no EC-specific logout path: EC simply has no Auth0 session cookie for the shared route to clear.
+
+> **Note:** You can suppress the automatic federated logout by passing `?federated=false` to `/auth/logout`. This leaves the enterprise IdP session alive, so the next login will silently reuse the previous user's session. Only use this if you have a specific reason to skip IdP logout.
+
+For SAML IdPs, ensure the IdP application has `logout.callback` configured in the SAML addon settings, otherwise the IdP session persists after logout and the next login reuses the previous user's session.
+
+### Unavailable methods
+
+The following throw `EnterpriseConnectError` (a subclass of `InvalidConfigurationError`, code `enterprise_connect_not_supported`) in EC mode because they require an Auth0-managed session or refresh token that EC does not create:
+
+`getSession`, `getAccessToken`, `getAccessTokenForConnection`, `revokeRefreshToken`, `requestSessionTransferToken`, `updateSession`, `connectAccount`, `createFetcher`, `buildSessionTransferRedirect`, `getTokenByBackchannelAuth`, `withPageAuthRequired`, `withApiAuthRequired`, `passwordless`, `passkey`, `mfa`
+
+Use your own session guard (e.g. `getAppSession()` from your app's session store) in place of `withPageAuthRequired` and `withApiAuthRequired`.
+
+`challengeMode: "popup"` is not supported in EC mode. The popup callback must return a `postMessage` HTML page to the opener window, but EC mode's `onCallback` returns a `NextResponse` to the browser directly, so the popup never receives the signal to close. Passing `challengeMode: "popup"` to `startEnterpriseLogin` is a TypeScript compile error; sending `?challengeMode=popup` to `/auth/login` returns `400`.
+
+See `examples/with-enterprise-connect` for a working end-to-end example.

@@ -3,7 +3,7 @@
 The Auth0 Next.js SDK is a library for implementing user authentication in Next.js applications.
 
 [![Auth0 Next.js SDK Release](https://img.shields.io/npm/v/@auth0/nextjs-auth0)](https://www.npmjs.com/package/@auth0/nextjs-auth0)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/auth0/nextjs-auth0)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue)](https://deepwiki.com/auth0/nextjs-auth0)
 ![Auth0 Next.js SDK Downloads](https://img.shields.io/npm/dw/@auth0/nextjs-auth0)
 [![Auth0 Next.js SDK License](https://img.shields.io/:license-mit-blue.svg?style=flat)](https://opensource.org/licenses/MIT)
 
@@ -13,6 +13,7 @@ The Auth0 Next.js SDK is a library for implementing user authentication in Next.
 
 - [QuickStart](https://auth0.com/docs/quickstart/webapp/nextjs) - our guide for adding Auth0 to your Next.js app.
 - [Examples](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md) - lots of examples for your different use cases.
+- [Anonymous Sessions](./docs/anonymous-sessions.md) - enable pre-login identity with access tokens and metadata.
 - [Security](https://github.com/auth0/nextjs-auth0/blob/main/SECURITY.md) - Some important security notices that you should check.
 - [Docs Site](https://auth0.com/docs) - explore our docs site and learn more about Auth0.
 
@@ -380,7 +381,7 @@ export const auth0 = new Auth0Client({
   authorizationParameters: {
     audience: "urn:your-api-identifier",
     scope: {
-      [`https://${process.env.AUTH0_DOMAIN}/me/`]: "profile:read profile:write",
+      [`https://${process.env.AUTH0_DOMAIN}/me/`]: "read:me:profile update:me:profile",
       [`https://${process.env.AUTH0_DOMAIN}/my-org/`]: "org:read org:write"
     }
   }
@@ -394,7 +395,7 @@ Make requests through the proxy paths:
 ```tsx
 // My Account API
 const response = await fetch("/me/v1/profile", {
-  headers: { "scope": "profile:read" }
+  headers: { "scope": "read:me:profile" }
 });
 
 // My Organization API
@@ -405,7 +406,7 @@ const response = await fetch("/my-org/organizations", {
 
 The `scope` header specifies the required scope. The SDK retrieves an access token with the appropriate audience and scope, then forwards the request with authentication headers.
 
-For complete documentation, examples, and integration patterns with UI Components, see [Proxy Handler for My Account and My Organization APIs](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#proxy-handler-for-my-account-and-my-organization-apis).
+For complete documentation and examples, see [Proxy Handler for My Account and My Organization APIs](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#proxy-handler-for-my-account-and-my-organization-apis). For My Account API examples, including managing the user's profile and integration with UI Components, see [My Account API in guides/my-account.md](https://github.com/auth0/nextjs-auth0/blob/main/guides/my-account.md).
 
 ## Base Path
 
@@ -479,7 +480,7 @@ The SDK mounts following routes:
 > The passwordless DB OTP routes (`/auth/passwordless/otp/challenge` and `/auth/passwordless/otp/token`) work with standard **database connections** configured with `email_otp` or `phone_otp` — not dedicated passwordless connections. Use `passwordless.challengeWithEmail()`, `passwordless.challengeWithPhoneNumber()`, and `passwordless.loginWithOtp()` from `@auth0/nextjs-auth0/client`. See [Passwordless OTP on Database Connections](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#passwordless-otp-on-database-connections) in EXAMPLES.md for full setup and usage details.
 
 > [!NOTE]
-> The passkey routes implement the WebAuthn ceremony server-side. Use the `passkey` singleton from `@auth0/nextjs-auth0/client` for the full one-call API (`passkey.signup()`, `passkey.login()`), or call each route individually for step-by-step control. See [Passkey Authentication](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#passkey-authentication) in EXAMPLES.md for full setup and usage details.
+> The passkey routes implement the WebAuthn ceremony server-side. Use the `passkey` singleton from `@auth0/nextjs-auth0/client` for the full one-call API (`passkey.signup()`, `passkey.login()`), or call each route individually for step-by-step control. See [Passkey Authentication in guides/passkeys.md](https://github.com/auth0/nextjs-auth0/blob/main/guides/passkeys.md) for full setup and usage details.
 
 > [!NOTE]  
 > The `/auth/access-token` response includes `token`, `expires_at` (seconds since epoch), `expires_in` (TTL seconds), optional `scope`, and optional `token_type`. If you're using the client helper `getAccessToken()`, it returns only the token string by default; pass `{ includeFullResponse: true }` to get the full response payload.
@@ -495,6 +496,21 @@ The SDK mounts following routes:
 For enterprise connections, the upstream identity provider can cap how long a user's session lives. When the connection is configured to honor it, Auth0 includes a `session_expiry` claim in the ID token (set via a Post-Login Action, value must be Unix seconds), and the SDK enforces this ceiling on every session read. Once it is reached, `getSession()` returns `null`, `useUser()` reflects the logged-out state, and `getAccessToken()` throws an `AccessTokenError` with code `session_expired`. If the ceiling is already in the past at login, the callback rejects the session immediately. Apps that assumed a session always exists after login should add a null check and redirect back to login.
 
 For more details, see [Session Expiry from the Upstream IdP](https://github.com/auth0/nextjs-auth0/blob/main/EXAMPLES.md#session-expiry-from-the-upstream-idp) in EXAMPLES.md.
+
+## Experiment Center
+
+> [!NOTE]
+> Experiment Center support via SDKs is currently in Early Access. To request access to this feature, contact your Auth0 representative.
+
+[Experiment Center](https://auth0.com/docs/customize/experiment-center/overview) lets you A/B test your login flow. Force a specific variant by passing `experiment_id` and `variation_id` per-login, either as query params on `/auth/login` or via `startInteractiveLogin`:
+
+```html
+<a href="/auth/login?experiment_id=<EXPERIMENT_ID>&variation_id=<VARIATION_ID>">
+  Log in
+</a>
+```
+
+For usage guidance, segment targeting, and testing patterns, see [Experiment Center in guides/experiment-center.md](https://github.com/auth0/nextjs-auth0/blob/main/guides/experiment-center.md).
 
 ## Feedback
 

@@ -1,6 +1,7 @@
 import * as oauth from "oauth4webapi";
 
 import { TransactionState } from "../server/transaction-store.js";
+import { isSameUserAndOrg, MY_ORG_PERMISSIONS_CLAIM } from "../server/user.js";
 import type { AccessTokenSet, SessionData } from "../types/index.js";
 
 const SESSION_EXPIRY_LEEWAY_SECONDS = 30;
@@ -85,7 +86,8 @@ export function mergePopupTokenIntoSession(
   session: SessionData,
   oidcRes: oauth.TokenEndpointResponse,
   transactionState: TransactionState,
-  idTokenClaims?: oauth.IDToken
+  idTokenClaims?: oauth.IDToken,
+  current?: { domain: string; issuer: string }
 ): void {
   session.accessTokens = session.accessTokens || [];
 
@@ -124,7 +126,24 @@ export function mergePopupTokenIntoSession(
   if (oidcRes.id_token) {
     session.tokenSet.idToken = oidcRes.id_token;
     if (idTokenClaims) {
-      session.user = { ...session.user, ...idTokenClaims };
+      const previousUser = session.user;
+      session.user = { ...previousUser, ...idTokenClaims };
+      // The spread above would carry the stored permissions onto a different
+      // user or organization when the new ID token has none of its own.
+      // The same applies when the stored session was created for another
+      // domain or issuer (multiple custom domains).
+      const storedMcd = session.internal?.mcd;
+      const otherDomainOrIssuer =
+        !!storedMcd &&
+        !!current &&
+        (storedMcd.domain !== current.domain ||
+          storedMcd.issuer !== current.issuer);
+      if (
+        idTokenClaims[MY_ORG_PERMISSIONS_CLAIM] === undefined &&
+        (!isSameUserAndOrg(previousUser, idTokenClaims) || otherDomainOrIssuer)
+      ) {
+        delete session.user[MY_ORG_PERMISSIONS_CLAIM];
+      }
     }
   }
 }

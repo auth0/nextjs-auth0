@@ -89,6 +89,11 @@ export function clampReturnTo(returnTo: string, fallback: string): string {
   return clampTransactionField("returnTo", returnTo, fallback);
 }
 
+/**
+ * The state of a login transaction. It is kept in an encrypted cookie until the callback completes the login. The cookie can expire first (`transactionCookie.maxAge`, 1 hour by default) or be evicted when the transaction cookies grow too large, and the callback then fails because the transaction cannot be found.
+ *
+ * @category Login & Logout
+ */
 export interface TransactionState extends jose.JWTPayload {
   codeVerifier?: string;
   responseType: RESPONSE_TYPES;
@@ -127,8 +132,34 @@ export interface TransactionState extends jose.JWTPayload {
    * @internal
    */
   originIssuer?: string;
+
+  /**
+   * True when a transfer ticket was successfully minted and appended to /authorize
+   * (link attempted, not confirmed — Auth0 may silently discard expired or replayed
+   * tickets). Indicates to the onCallback hook that post-login migration logic may apply.
+   */
+  anonymousSessionLinked?: boolean;
+
+  /**
+   * SHA-256 digest, hex encoded, of the anonymous session token that was
+   * injected into this login transaction. The raw token is never stored here.
+   * The callback recomputes the digest from the anonymous cookie it receives and
+   * refuses to report a link when the two do not match, which is what binds the
+   * linkage signal to the browser that started the transaction.
+   *
+   * Absent on transactions created before this field existed, and on
+   * transactions where no anonymous session was injected. Both cases are treated
+   * as unbound rather than as a mismatch.
+   * @internal
+   */
+  anonymousSessionRef?: string;
 }
 
+/**
+ * Options of the cookie that stores the state of a login transaction.
+ *
+ * @category Configuration
+ */
 export interface TransactionCookieOptions {
   /**
    * The prefix of the cookie used to store the transaction state.
@@ -167,6 +198,11 @@ export interface TransactionCookieOptions {
   maxAge?: number;
 }
 
+/**
+ * Options for creating a transaction store.
+ *
+ * @category Login & Logout
+ */
 export interface TransactionStoreOptions {
   secret: string;
   cookieOptions?: TransactionCookieOptions;
@@ -184,6 +220,8 @@ export interface TransactionStoreOptions {
  * TransactionStore is responsible for storing the state required to successfully complete
  * an authentication transaction. The store relies on encrypted, stateless cookies to store
  * the transaction state.
+ *
+ * @category Login & Logout
  */
 export class TransactionStore {
   private readonly secret: string;

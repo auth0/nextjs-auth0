@@ -9,16 +9,22 @@ import {
   AccessTokenForConnectionError,
   AccessTokenForConnectionErrorCode,
   DomainResolutionError,
+  EnterpriseConnectError,
   InvalidConfigurationError,
   TokenRevocationError,
   TokenRevocationErrorCode
 } from "../errors/index.js";
 import { SessionData } from "../types/index.js";
+import { isFederatedDomain } from "../utils/webfingerCache.js";
 import { Auth0Client } from "./client.js";
 
 vi.mock("next/headers.js", () => ({
   headers: vi.fn().mockResolvedValue(new Headers()),
   cookies: vi.fn().mockResolvedValue({ getAll: () => [] })
+}));
+
+vi.mock("../utils/webfingerCache.js", () => ({
+  isFederatedDomain: vi.fn()
 }));
 
 // Define ENV_VARS at the top level for broader scope
@@ -521,6 +527,45 @@ describe("Auth0Client", () => {
       await client.getAccessToken(mockReq as any, mockRes, { refresh: true });
 
       expect(accessToken).toBe("new_access_token");
+    });
+
+    it("should pass the pre-update session to finalizeSession when the ID token claims are replaced", async () => {
+      vi.spyOn(client as any, "saveToSession").mockResolvedValue(undefined);
+      const originalUser = { ...mockSession.user };
+      const mockAuthClient = {
+        getSessionWithDomainCheck: vi.fn().mockResolvedValue({
+          session: mockSession,
+          error: null
+        }),
+        getTokenSet: vi.fn().mockResolvedValue([
+          null,
+          {
+            tokenSet: mockRefreshedTokenSet,
+            idTokenClaims: { sub: "user_123", refreshed: true }
+          }
+        ]),
+        finalizeSession: vi.fn<
+          (
+            session: SessionData,
+            idToken?: string,
+            previousSession?: SessionData
+          ) => Promise<SessionData>
+        >(async (session) => session)
+      };
+      vi.spyOn(client["provider"] as any, "forRequest").mockResolvedValue(
+        mockAuthClient
+      );
+
+      await client.getAccessToken(
+        new Request("https://myapp.test/api/test") as any,
+        new NextResponse(),
+        { refresh: true }
+      );
+
+      const [session, , previousSession] =
+        mockAuthClient.finalizeSession.mock.calls[0];
+      expect(session.user).toEqual({ sub: "user_123", refreshed: true });
+      expect(previousSession?.user).toEqual(originalUser);
     });
 
     it("should honor changes made to the tokenSet in beforeSessionSaved hook", async () => {
@@ -2468,8 +2513,11 @@ describe("Auth0Client", () => {
 
       expect(finalizeSession).toHaveBeenCalledWith(
         refreshedSession,
-        refreshedSession.tokenSet.idToken
+        refreshedSession.tokenSet.idToken,
+        mockSession
       );
+      // a snapshot, not the live session
+      expect(finalizeSession.mock.calls[0][2]).not.toBe(mockSession);
       expect(saveToSession).toHaveBeenCalledWith(
         finalizedSession,
         undefined,
@@ -2851,6 +2899,41 @@ describe("Auth0Client", () => {
       );
       warnSpy.mockRestore();
     });
+
+    it("should throw when anonymousSession.cookie.secure is explicitly false in production", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      expect(
+        () =>
+          new Auth0Client({
+            anonymousSession: {
+              enabled: true,
+              cookie: {
+                secure: false
+              }
+            }
+          })
+      ).toThrowError(InvalidConfigurationError);
+    });
+
+    it("should not throw when anonymousSession.cookie.secure is explicitly false in development", () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect(
+        () =>
+          new Auth0Client({
+            anonymousSession: {
+              enabled: true,
+              cookie: {
+                secure: false
+              }
+            }
+          })
+      ).not.toThrow();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("'appBaseUrl' is not configured")
+      );
+      warnSpy.mockRestore();
+    });
   });
 
   describe("cookie security when appBaseUrl is configured via options", () => {
@@ -2873,13 +2956,23 @@ describe("Auth0Client", () => {
 
     it("should force secure cookies when appBaseUrl is a single https string", () => {
       const client = new Auth0Client({
-        appBaseUrl: "https://app.example.com"
+        appBaseUrl: "https://app.example.com",
+        anonymousSession: {
+          enabled: true,
+          cookie: {
+            secure: false // Should be overridden
+          }
+        }
       });
       const sessionStore = client["sessionStore"] as any;
       const transactionStore = (client as any).transactionStore;
 
       expect(sessionStore.cookieConfig.secure).toBe(true);
       expect(transactionStore.cookieOptions.secure).toBe(true);
+      // Verify anon cookie secure was forced to true despite being set to false
+      const provider = (client as any).provider;
+      const authClient = provider.getAuthClientForStaticMode();
+      expect(authClient.anonymousCookieOptions.secure).toBe(true);
     });
 
     it("should not force secure cookies when appBaseUrl is a single http string", () => {
@@ -3246,6 +3339,24 @@ describe("Auth0Client", () => {
       expect(handlerSpy).toHaveBeenCalledTimes(1);
       expect(result).toBeInstanceOf(NextResponse);
     });
+
+    it("should not throw when middleware is detached from the Auth0Client instance (e.g. `export default auth0.middleware` in proxy.ts/middleware.ts)", async () => {
+      const authClient = await client["provider"].forRequest(new Headers());
+      const handlerSpy = vi
+        .spyOn(authClient, "handler")
+        .mockResolvedValue(NextResponse.next());
+
+      // Simulate Next.js 16's `proxy.ts` convention of re-exporting the method
+      // directly as the default export, e.g. `export default auth0.middleware;`,
+      // which detaches it from the `client` instance.
+      const detachedMiddleware = client.middleware;
+
+      const req = new Request("https://myapp.test/", { method: "GET" });
+      const result = await detachedMiddleware(req as any);
+
+      expect(handlerSpy).toHaveBeenCalledTimes(1);
+      expect(result).toBeInstanceOf(NextResponse);
+    });
   });
 
   describe("Pages Router Set-Cookie header handling", () => {
@@ -3413,6 +3524,515 @@ describe("Auth0Client", () => {
     });
   });
 
+  describe("Enterprise Connect mode (enterpriseConnect: true)", () => {
+    let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      process.env[ENV_VARS.DOMAIN] = "test.auth0.com";
+      process.env[ENV_VARS.CLIENT_ID] = "test_client_id";
+      process.env[ENV_VARS.CLIENT_SECRET] = "test_client_secret";
+      process.env[ENV_VARS.APP_BASE_URL] = "https://myapp.test";
+      process.env[ENV_VARS.SECRET] = "test_secret";
+      consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      consoleWarnSpy.mockRestore();
+    });
+
+    /** Minimal EC client with no configuration warnings triggered. */
+    function ecClient(overrides: Record<string, unknown> = {}) {
+      return new Auth0Client({
+        enterpriseConnect: true,
+        authorizationParameters: {
+          scope: "openid profile email"
+          // No static organization: it is resolved per login via HRD. Setting a
+          // static value here would trigger the multi-customer warning.
+        },
+        ...overrides
+      });
+    }
+
+    describe("unavailable session-backed methods", () => {
+      // Every async member NOT in EC_ALLOWED_METHODS, with the argument
+      // shape each one needs to be callable at all.
+      const METHODS: Array<[string, () => unknown[]]> = [
+        ["getSession", () => []],
+        ["getAccessToken", () => []],
+        [
+          "getAccessTokenForConnection",
+          () => [{ connection: "google-oauth2" }]
+        ],
+        ["revokeRefreshToken", () => []],
+        ["requestSessionTransferToken", () => []],
+        ["updateSession", () => [{ user: { sub: "user_1" } }]],
+        ["connectAccount", () => [{ connection: "google-oauth2" }]],
+        ["createFetcher", () => []]
+      ];
+
+      it.each(METHODS)("rejects from %s", async (method, args) => {
+        const client = ecClient() as unknown as Record<
+          string,
+          (...a: unknown[]) => Promise<unknown>
+        >;
+
+        await expect(client[method](...args())).rejects.toThrow(
+          InvalidConfigurationError
+        );
+      });
+
+      it.each(METHODS)(
+        "names %s in the error message",
+        async (method, args) => {
+          const client = ecClient() as unknown as Record<
+            string,
+            (...a: unknown[]) => Promise<unknown>
+          >;
+
+          await expect(client[method](...args())).rejects.toThrow(
+            new RegExp(
+              `${method}\\(\\) is not available when enterpriseConnect is true`
+            )
+          );
+        }
+      );
+
+      it("rejects rather than throwing synchronously, so await/catch works", () => {
+        const client = ecClient();
+
+        // Calling without awaiting must not throw — otherwise `.catch()` and
+        // `try { await ... }` would both miss it.
+        let promise: Promise<unknown>;
+        expect(() => {
+          promise = client.getSession();
+        }).not.toThrow();
+
+        return expect(promise!).rejects.toThrow(EnterpriseConnectError);
+      });
+
+      it("carries method-specific guidance, not just a generic refusal", async () => {
+        const client = ecClient();
+
+        await expect(client.getSession()).rejects.toThrow(
+          /Read the user from the session store you populated in onCallback/
+        );
+        await expect(client.getAccessToken()).rejects.toThrow(
+          /not issued refresh tokens/
+        );
+        await expect(client.revokeRefreshToken()).rejects.toThrow(
+          /nothing to revoke/
+        );
+        await expect(client.updateSession({} as SessionData)).rejects.toThrow(
+          /Write to your own session store instead/
+        );
+      });
+
+      it("rejects before touching request context, so no request is needed", async () => {
+        // Regression guard: replacing the method means resolveRequestContext is
+        // never reached, so the developer sees the mode error rather than a
+        // cookies/headers error.
+        await expect(ecClient().getSession()).rejects.toThrow(
+          /not available when enterpriseConnect/
+        );
+      });
+    });
+
+    describe("unavailable sub-clients", () => {
+      it.each(["passwordless", "passkey"])(
+        "throws on %s property access",
+        (member) => {
+          const client = ecClient() as unknown as Record<string, unknown>;
+
+          // Getters throw on access: there is no sub-client to hand back.
+          expect(() => client[member]).toThrow(EnterpriseConnectError);
+          expect(() => client[member]).toThrow(
+            new RegExp(`${member} is not available when enterpriseConnect`)
+          );
+        }
+      );
+
+      it("throws on mfa access, since MFA requires Auth0 session state EC does not create", () => {
+        expect(() => ecClient().mfa).toThrow(EnterpriseConnectError);
+        expect(() => ecClient().mfa).toThrow(
+          /mfa is not available when enterpriseConnect/
+        );
+      });
+    });
+
+    describe("synchronous members throw rather than reject", () => {
+      // buildSessionTransferRedirect returns NextResponse, not a Promise.
+      // Rejecting would contradict its signature and escape try/catch as an
+      // unhandled rejection.
+      it("throws synchronously from buildSessionTransferRedirect", () => {
+        const client = ecClient();
+
+        expect(() =>
+          client.buildSessionTransferRedirect(
+            "https://app.example.com/auth/login",
+            {
+              sessionTransferToken: "stt"
+            } as never
+          )
+        ).toThrow(InvalidConfigurationError);
+      });
+
+      it("is catchable with a plain try/catch, with no await", () => {
+        const client = ecClient();
+        let caught: unknown;
+
+        try {
+          client.buildSessionTransferRedirect(
+            "https://app.example.com/auth/login",
+            {
+              sessionTransferToken: "stt"
+            } as never
+          );
+        } catch (e) {
+          caught = e;
+        }
+
+        expect(caught).toBeInstanceOf(EnterpriseConnectError);
+        expect((caught as Error).message).toMatch(
+          /buildSessionTransferRedirect\(\) is not available when enterpriseConnect/
+        );
+      });
+    });
+
+    describe("members the flow depends on stay available", () => {
+      // Guarding any of these would break Enterprise Connect itself.
+      it("keeps middleware, which mounts the auth routes", () => {
+        expect(typeof ecClient().middleware).toBe("function");
+      });
+
+      it.each([
+        "startInteractiveLogin",
+        "startEnterpriseLogin",
+        "customTokenExchange"
+      ])("keeps %s callable", (member) => {
+        const client = ecClient() as unknown as Record<string, unknown>;
+        expect(typeof client[member]).toBe("function");
+      });
+
+      it("blocks getTokenByBackchannelAuth, since CIBA needs cross-request state", async () => {
+        const client = ecClient() as unknown as Record<
+          string,
+          () => Promise<unknown>
+        >;
+
+        await expect(client.getTokenByBackchannelAuth()).rejects.toThrow(
+          InvalidConfigurationError
+        );
+        await expect(client.getTokenByBackchannelAuth()).rejects.toThrow(
+          /auth_req_id/
+        );
+      });
+    });
+
+    describe("private field access after member replacement", () => {
+      it("does not break methods that read #options", async () => {
+        // Replacing members with own properties (rather than wrapping the
+        // instance in a Proxy) keeps `this` as the real instance, so private
+        // field reads still work.
+        const client = ecClient();
+
+        expect(() => client.middleware).not.toThrow();
+        await expect(
+          client.middleware(
+            new NextRequest(new URL("https://myapp.test/"), { method: "GET" })
+          )
+        ).resolves.toBeDefined();
+      });
+    });
+
+    describe("configuration warnings", () => {
+      it("warns when offline_access is in an explicit scope", () => {
+        ecClient({
+          authorizationParameters: {
+            scope: "openid profile email offline_access",
+            organization: "org_abc123"
+          }
+        });
+
+        expect(consoleWarnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("'offline_access' is in scope")
+        );
+      });
+
+      it("warns when scope is left at the default, which includes offline_access", () => {
+        ecClient({
+          authorizationParameters: { organization: "org_abc123" }
+        });
+
+        expect(consoleWarnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("'offline_access' is in scope")
+        );
+      });
+
+      it("does not warn about scope when offline_access is absent", () => {
+        ecClient();
+
+        expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("'offline_access' is in scope")
+        );
+      });
+
+      it("does not treat a scope merely containing the substring as offline_access", () => {
+        ecClient({
+          authorizationParameters: {
+            scope: "openid profile email offline_access_audit",
+            organization: "org_abc123"
+          }
+        });
+
+        expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("'offline_access' is in scope")
+        );
+      });
+
+      it("warns when a static organization is configured", () => {
+        ecClient({
+          authorizationParameters: {
+            scope: "openid profile email",
+            organization: "org_abc123"
+          }
+        });
+
+        expect(consoleWarnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("a static 'organization' is set")
+        );
+      });
+
+      it("does not warn about organization when none is configured", () => {
+        ecClient();
+
+        expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("a static 'organization' is set")
+        );
+      });
+    });
+
+    describe("without enterpriseConnect (no regression)", () => {
+      it("leaves getSession returning null rather than throwing", async () => {
+        const { cookies } = await import("next/headers.js");
+        vi.mocked(cookies).mockResolvedValue({
+          getAll: () => [],
+          get: () => undefined
+        } as unknown as Awaited<ReturnType<typeof cookies>>);
+
+        const client = new Auth0Client({
+          authorizationParameters: { scope: "openid profile email" }
+        });
+
+        await expect(client.getSession()).resolves.toBeNull();
+      });
+
+      it("emits no Enterprise Connect warnings", () => {
+        new Auth0Client({});
+
+        expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("'offline_access' is in scope")
+        );
+        expect(consoleWarnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining("a static 'organization' is set")
+        );
+      });
+    });
+  });
+
+  describe("startEnterpriseLogin", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      process.env[ENV_VARS.DOMAIN] = "test.auth0.com";
+      process.env[ENV_VARS.CLIENT_ID] = "test_client_id";
+      process.env[ENV_VARS.CLIENT_SECRET] = "test_client_secret";
+      process.env[ENV_VARS.APP_BASE_URL] = "https://myapp.test";
+      process.env[ENV_VARS.SECRET] = "test_secret";
+    });
+
+    function ecClient() {
+      return new Auth0Client({
+        enterpriseConnect: true,
+        authorizationParameters: { scope: "openid profile email" }
+      });
+    }
+
+    // startEnterpriseLogin resolves the per-request AuthClient via
+    // provider.forRequest and runs discovery + login against THAT client's
+    // resolved domain. Mock forRequest to return an AuthClient stub exposing a
+    // `domain` and a spyable `startInteractiveLogin`.
+    function mockResolvedClient(
+      client: Auth0Client,
+      domain: string,
+      startInteractiveLogin = vi.fn()
+    ) {
+      const mockAuthClient = {
+        domain,
+        startInteractiveLogin,
+        createWebFingerFetch: vi.fn().mockReturnValue(globalThis.fetch)
+      };
+      vi.spyOn(client["provider"] as any, "forRequest").mockResolvedValue(
+        mockAuthClient
+      );
+      return mockAuthClient;
+    }
+
+    it("redirects with login_hint when the domain is federated", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(true);
+      const client = ecClient();
+      const redirect = NextResponse.redirect(
+        new URL("https://test.auth0.com/authorize?login_hint=jane%40acme.com")
+      );
+      const resolved = mockResolvedClient(
+        client,
+        "test.auth0.com",
+        vi.fn().mockResolvedValue(redirect)
+      );
+
+      const res = await client.startEnterpriseLogin({
+        email: "jane@acme.com",
+        returnTo: "/dashboard"
+      });
+
+      expect(isFederatedDomain).toHaveBeenCalledWith(
+        "test.auth0.com",
+        "acme.com",
+        expect.any(Object)
+      );
+      expect(resolved.startInteractiveLogin.mock.calls[0][0]).toEqual({
+        authorizationParameters: { login_hint: "jane@acme.com" },
+        returnTo: "/dashboard"
+      });
+      expect(res).toBe(redirect);
+    });
+
+    it("forwards authorizationParameters and challengeMode passthrough", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(true);
+      const client = ecClient();
+      const redirect = NextResponse.redirect(
+        new URL("https://test.auth0.com/authorize")
+      );
+      const resolved = mockResolvedClient(
+        client,
+        "test.auth0.com",
+        vi.fn().mockResolvedValue(redirect)
+      );
+
+      await client.startEnterpriseLogin({
+        email: "jane@acme.com",
+        authorizationParameters: {
+          organization: "org_123",
+          connection: "acme-saml"
+        },
+        returnTo: "/dashboard"
+      });
+
+      expect(resolved.startInteractiveLogin.mock.calls[0][0]).toEqual({
+        authorizationParameters: {
+          organization: "org_123",
+          connection: "acme-saml",
+          login_hint: "jane@acme.com"
+        },
+        returnTo: "/dashboard"
+      });
+    });
+
+    it("sets login_hint from email over a caller-supplied login_hint", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(true);
+      const client = ecClient();
+      const redirect = NextResponse.redirect(
+        new URL("https://test.auth0.com/authorize")
+      );
+      const resolved = mockResolvedClient(
+        client,
+        "test.auth0.com",
+        vi.fn().mockResolvedValue(redirect)
+      );
+
+      await client.startEnterpriseLogin({
+        email: "jane@acme.com",
+        authorizationParameters: { login_hint: "someone-else@acme.com" }
+      });
+
+      expect(resolved.startInteractiveLogin.mock.calls[0][0]).toEqual({
+        authorizationParameters: { login_hint: "jane@acme.com" }
+      });
+    });
+
+    it("returns null when the domain is not federated", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(false);
+      const client = ecClient();
+      const resolved = mockResolvedClient(client, "test.auth0.com");
+
+      const res = await client.startEnterpriseLogin({ email: "jane@acme.com" });
+
+      expect(res).toBeNull();
+      expect(resolved.startInteractiveLogin).not.toHaveBeenCalled();
+    });
+
+    it("returns null when the email has no domain", async () => {
+      const client = ecClient();
+      const res = await client.startEnterpriseLogin({ email: "not-an-email" });
+
+      expect(res).toBeNull();
+      expect(isFederatedDomain).not.toHaveBeenCalled();
+    });
+
+    it("lowercases the email domain before discovery", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(false);
+      const client = ecClient();
+      mockResolvedClient(client, "test.auth0.com");
+
+      await client.startEnterpriseLogin({ email: "Jane@ACME.com" });
+
+      expect(isFederatedDomain).toHaveBeenCalledWith(
+        "test.auth0.com",
+        "acme.com",
+        expect.any(Object)
+      );
+    });
+
+    it("runs discovery against the per-request resolved domain (MCD resolver mode)", async () => {
+      // In resolver mode the resolved custom domain differs from the static
+      // option. Discovery must use the resolved domain (the one the redirect
+      // targets), not the static/AUTH0_DOMAIN value.
+      vi.mocked(isFederatedDomain).mockResolvedValue(true);
+      const client = ecClient();
+      const redirect = NextResponse.redirect(
+        new URL("https://tenant-a.custom.example/authorize")
+      );
+      const resolved = mockResolvedClient(
+        client,
+        "tenant-a.custom.example",
+        vi.fn().mockResolvedValue(redirect)
+      );
+
+      const res = await client.startEnterpriseLogin({ email: "jane@acme.com" });
+
+      // Discovery used the resolved custom domain, NOT process.env AUTH0_DOMAIN.
+      expect(isFederatedDomain).toHaveBeenCalledWith(
+        "tenant-a.custom.example",
+        "acme.com",
+        expect.any(Object)
+      );
+      expect(resolved.startInteractiveLogin).toHaveBeenCalled();
+      expect(res).toBe(redirect);
+    });
+
+    it("forwards request cookies so transaction-cookie eviction can run", async () => {
+      vi.mocked(isFederatedDomain).mockResolvedValue(true);
+      const client = ecClient();
+      const mockCookieJar = { getAll: () => [] };
+      vi.mocked(nextCookies).mockResolvedValue(mockCookieJar as any);
+      const resolved = mockResolvedClient(client, "test.auth0.com");
+
+      await client.startEnterpriseLogin({ email: "jane@acme.com" });
+
+      const [, req, reqCookies] = resolved.startInteractiveLogin.mock.calls[0];
+      expect(req).toBeUndefined();
+      expect(reqCookies).toBe(mockCookieJar);
+    });
+  });
+
   describe("startInteractiveLogin", () => {
     it("forwards request cookies to AuthClient.startInteractiveLogin so transaction-cookie eviction can run", async () => {
       process.env[ENV_VARS.DOMAIN] = "env.auth0.com";
@@ -3448,6 +4068,34 @@ describe("Auth0Client", () => {
       // started this way (e.g. from a Server Action).
       expect(reqCookies).toBe(mockCookieJar);
     });
+  });
+});
+
+describe("GUARDING TEST: C2/C3 - Public Auth0Client anonymous session wrappers", () => {
+  it("C2/C3: Auth0Client exports public methods for anonymous sessions", () => {
+    // Verify the Auth0Client class has the required public methods
+    expect(Auth0Client.prototype).toHaveProperty("createAnonymousSession");
+    expect(Auth0Client.prototype).toHaveProperty("getAnonymousSession");
+
+    // Verify they are functions
+    expect(typeof Auth0Client.prototype.createAnonymousSession).toBe(
+      "function"
+    );
+    expect(typeof Auth0Client.prototype.getAnonymousSession).toBe("function");
+  });
+
+  it("C2/C3: Auth0Client can be instantiated with anonymous session config", () => {
+    const testClient = new Auth0Client({
+      domain: "test.auth0.com",
+      clientId: "test-id",
+      clientSecret: "test-secret",
+      secret: "test-secret-32-bytes-minimum-1234567890ab"
+    });
+
+    // Client instantiated successfully
+    expect(testClient).toBeInstanceOf(Auth0Client);
+    // Verify method signatures
+    expect(typeof testClient.createAnonymousSession).toBe("function");
   });
 });
 

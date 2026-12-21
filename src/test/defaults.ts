@@ -12,6 +12,9 @@ export function getDefaultRoutes(): Routes {
     profile: process.env.NEXT_PUBLIC_PROFILE_ROUTE || "/auth/profile",
     accessToken:
       process.env.NEXT_PUBLIC_ACCESS_TOKEN_ROUTE || "/auth/access-token",
+    federatedDomain:
+      process.env.NEXT_PUBLIC_FEDERATED_DOMAIN_ROUTE ||
+      "/auth/federated-domain",
     connectAccount: "/auth/connect",
     mfaAuthenticators:
       process.env.NEXT_PUBLIC_MFA_AUTHENTICATORS_ROUTE ||
@@ -47,7 +50,13 @@ export function getDefaultRoutes(): Routes {
       "/auth/passkey/enrollment-challenge",
     passkeyEnrollmentVerify:
       process.env.NEXT_PUBLIC_PASSKEY_ENROLLMENT_VERIFY_ROUTE ||
-      "/auth/passkey/enrollment-verify"
+      "/auth/passkey/enrollment-verify",
+    anonymousSession:
+      process.env.NEXT_PUBLIC_ANONYMOUS_SESSION_ROUTE ||
+      "/auth/anonymous-session",
+    anonymousSessionLogout:
+      process.env.NEXT_PUBLIC_ANONYMOUS_SESSION_LOGOUT_ROUTE ||
+      "/auth/anonymous-session/logout"
   };
 }
 

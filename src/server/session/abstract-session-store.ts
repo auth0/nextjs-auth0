@@ -24,11 +24,18 @@ import {
  * (a warning is logged).
  *
  * Default: `undefined` (the session is always rolled).
+ *
+ * @category Configuration
  */
 export type BeforeSessionRolledHook = (
   req: NextRequest
 ) => boolean | Promise<boolean>;
 
+/**
+ * Options of the session cookie.
+ *
+ * @category Configuration
+ */
 export interface SessionCookieOptions {
   /**
    * The name of the session cookie.
@@ -64,6 +71,11 @@ export interface SessionCookieOptions {
   transient?: boolean;
 }
 
+/**
+ * Settings that control how long a session lasts and whether it is extended while it is in use.
+ *
+ * @category Configuration
+ */
 export interface SessionConfiguration {
   /**
    * A boolean indicating whether rolling sessions should be used or not.
@@ -135,6 +147,11 @@ export interface SessionConfiguration {
   cookie?: SessionCookieOptions;
 }
 
+/**
+ * Options for creating a session store: the secret, an optional server-side store and the options of the session cookie.
+ *
+ * @category Session
+ */
 export interface SessionStoreOptions extends SessionConfiguration {
   secret: string;
   store?: SessionDataStore;
@@ -144,6 +161,11 @@ export interface SessionStoreOptions extends SessionConfiguration {
 
 const SESSION_COOKIE_NAME = "__session";
 
+/**
+ * Base class of the session stores. It holds the session settings, such as the secret, the cookie name, the rolling option and the durations.
+ *
+ * @category Session
+ */
 export abstract class AbstractSessionStore {
   public secret: string;
   public sessionCookieName: string;

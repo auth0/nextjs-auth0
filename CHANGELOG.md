@@ -1,5 +1,78 @@
 # Change Log
 
+## [v4.35.0](https://github.com/auth0/nextjs-auth0/tree/v4.35.0) (2026-12-15)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.34.0...v4.35.0)
+
+**Added**
+- feat(proxy): return OAuth error as JSON when token refresh fails [\#3017](https://github.com/auth0/nextjs-auth0/pull/3017) ([Piyush-85](https://github.com/Piyush-85))
+
+## [v4.34.0](https://github.com/auth0/nextjs-auth0/tree/v4.34.0) (2026-12-09)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.33.0...v4.34.0)
+
+**Added**
+- feat(session): keep My Org permissions claim on session updates and pass previousSession to beforeSessionSaved [\#3006](https://github.com/auth0/nextjs-auth0/pull/3006) ([Piyush-85](https://github.com/Piyush-85))
+
+## [v4.33.0](https://github.com/auth0/nextjs-auth0/tree/v4.33.0) (2026-10-22)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.32.1...v4.33.0)
+
+**Added**
+- feat(passkey): add identifier verification for passkey signup [\#2905](https://github.com/auth0/nextjs-auth0/pull/2905) ([Piyush-85](https://github.com/Piyush-85))
+
+## [v4.32.1](https://github.com/auth0/nextjs-auth0/tree/v4.32.1) (2026-10-16)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.32.0...v4.32.1)
+
+**Fixed**
+- fix(mfa): map channel factor names to oob in mfaChallenge [\#2911](https://github.com/auth0/nextjs-auth0/pull/2911) ([Piyush-85](https://github.com/Piyush-85))
+
+## [v4.32.0](https://github.com/auth0/nextjs-auth0/tree/v4.32.0) (2026-10-13)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.31.1...v4.32.0)
+
+**Fixed**
+- fix: preserve cookie attributes when refreshing from a Server Action [\#2893](https://github.com/auth0/nextjs-auth0/pull/2893) ([Piyush-85](https://github.com/Piyush-85))
+- fix: return 401 instead of 500 when /me and /my-org token refresh fails [\#2907](https://github.com/auth0/nextjs-auth0/pull/2907) ([Piyush-85](https://github.com/Piyush-85))
+
+**Security**
+- fix: prevent open redirect in createRouteUrl via cross-origin origin check
+
+## [v4.31.1](https://github.com/auth0/nextjs-auth0/tree/v4.31.1) (2026-10-07)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.31.0...v4.31.1)
+
+**Added**
+- feat: ship agent skills inside the package [\#2866](https://github.com/auth0/nextjs-auth0/pull/2866) ([subhankarmaiti](https://github.com/subhankarmaiti))
+
+**Fixed**
+- fix(anonymous-sessions): surface session expiry error instead of silently rotating [\#2879](https://github.com/auth0/nextjs-auth0/pull/2879) ([yogeshchoudhary147](https://github.com/yogeshchoudhary147))
+- fix: pass request cookies in startEnterpriseLogin to evict stale txn cookies [\#2868](https://github.com/auth0/nextjs-auth0/pull/2868) ([kwy404](https://github.com/kwy404))
+
+## [v4.31.0](https://github.com/auth0/nextjs-auth0/tree/v4.31.0) (2026-10-01)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.30.0...v4.31.0)
+
+**Added**
+- feat(anonymous-sessions): anonymous sessions with Session Transfer Ticket linking (EA) [\#2865](https://github.com/auth0/nextjs-auth0/pull/2865) ([tusharpandey13](https://github.com/tusharpandey13))
+
+## [v4.30.0](https://github.com/auth0/nextjs-auth0/tree/v4.30.0) (2026-09-16)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.29.0...v4.30.0)
+
+**Added**
+- feat: add typed Experiment Center override params  [\#2852](https://github.com/auth0/nextjs-auth0/pull/2852) ([Piyush-85](https://github.com/Piyush-85))
+- feat: Enterprise connect implementation [\#2799](https://github.com/auth0/nextjs-auth0/pull/2799) ([Piyush-85](https://github.com/Piyush-85))
+
+**Fixed**
+- fix: bind middleware to the Auth0Client instance [\#2840](https://github.com/auth0/nextjs-auth0/pull/2840) ([sleitor](https://github.com/sleitor))
+
+## [v4.29.0](https://github.com/auth0/nextjs-auth0/tree/v4.29.0) (2026-09-04)
+[Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.28.0...v4.29.0)
+
+**Added**
+- feat: FIFO eviction for `__txn_*` cookies — total size capped at 3500 bytes; oldest in-flight transactions are evicted first when the limit is reached, preventing 431 Request Header Fields Too Large errors caused by unbounded accumulation [\#2748](https://github.com/auth0/nextjs-auth0/pull/2748) ([Piyush-85](https://github.com/Piyush-85))
+
+**⚠️ Changed**
+- `__txn_*` cookies are now written as `{timestamp}:{jwe}` instead of bare `{jwe}`. **Rolling deployments only**: any login started on a v4.29.0 pod and completed on a v4.28.0 pod (or vice versa) will receive "state parameter is invalid" and the user must re-initiate login — the window is bounded by `transactionCookie.maxAge` (default 1 hour). To eliminate the overlap entirely, deploy v4.29.0 to all pods before accepting new logins, or shorten the TTL (`transactionCookie: { maxAge: 600 }`) to reduce the window. [\#2748](https://github.com/auth0/nextjs-auth0/pull/2748) ([Piyush-85](https://github.com/Piyush-85))
+
+**Fixed**
+- fix: txn cookie accumulation [\#2748](https://github.com/auth0/nextjs-auth0/pull/2748) ([Piyush-85](https://github.com/Piyush-85))
+- fix: preserve multi-value query params in proxy URL builder [\#2834](https://github.com/auth0/nextjs-auth0/pull/2834) ([Piyush-85](https://github.com/Piyush-85))
+
 ## [v4.28.0](https://github.com/auth0/nextjs-auth0/tree/v4.28.0) (2026-08-28)
 [Full Changelog](https://github.com/auth0/nextjs-auth0/compare/v4.27.0...v4.28.0)
 
