@@ -2686,9 +2686,10 @@ export class AuthClient {
     // If extraction fails (missing iss, non-normalizable issuer like IP/localhost),
     // skip pre-check for backward compatibility and let verifyLogoutToken handle validation.
     //
-    // No try/catch here: extractIssuerDomainFromToken returns a tuple (never throws),
-    // verifyLogoutToken returns a tuple (never throws), and deleteByLogoutToken is
-    // user-provided store code — if it throws, that's the caller's responsibility.
+    // extractIssuerDomainFromToken returns a tuple (never throws). verifyLogoutToken
+    // can throw (jose rejects invalid signatures/claims), so it is wrapped below.
+    // deleteByLogoutToken is user-provided store code — if it throws, that's the
+    // caller's responsibility, so it stays outside the try/catch.
     const [extractErr, issuerInfo] = extractIssuerDomainFromToken(logoutToken);
     // An issuer carrying credentials (https://user:pw@host/) can never match the
     // configured domain. Reject it as a mismatch instead of letting jwtVerify throw.
@@ -2706,13 +2707,25 @@ export class AuthClient {
     }
 
     // Static mode: verify with configured domain
-    const [error, logoutTokenClaims] =
-      await this.verifyLogoutToken(logoutToken);
+    let error: SdkError | null;
+    let logoutTokenClaims: LogoutToken | null;
+    try {
+      [error, logoutTokenClaims] = await this.verifyLogoutToken(logoutToken);
+    } catch (verifyError) {
+      console.error(
+        `Unexpected error verifying logout token: ${
+          verifyError instanceof Error
+            ? verifyError.message
+            : String(verifyError)
+        }`
+      );
+      return bcloErrorResponse("Failed to verify logout token.", 400);
+    }
     if (error) {
       return bcloErrorResponse(error.message, 400);
     }
 
-    await this.sessionStore.store.deleteByLogoutToken(logoutTokenClaims);
+    await this.sessionStore.store.deleteByLogoutToken(logoutTokenClaims!);
 
     return new NextResponse(null, {
       status: 204
