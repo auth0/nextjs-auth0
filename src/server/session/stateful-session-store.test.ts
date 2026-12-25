@@ -18,6 +18,83 @@ import {
 import { StatefulSessionStore } from "./stateful-session-store.js";
 
 describe("Stateful Session Store", async () => {
+  describe("rollingThreshold", async () => {
+    const NOW = new Date("2026-01-01T00:00:00Z");
+    const now = () => Math.floor(NOW.getTime() / 1000);
+    const INACTIVITY = 1800;
+    const THRESHOLD = 60;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const buildStore = (secret: string) => {
+      const store = { get: vi.fn(), set: vi.fn(), delete: vi.fn() };
+      const sessionStore = new StatefulSessionStore({
+        secret,
+        store,
+        absoluteDuration: 3600,
+        inactivityDuration: INACTIVITY,
+        rollingThreshold: THRESHOLD
+      });
+      return { store, sessionStore };
+    };
+
+    // A request whose session ID cookie expires `remaining` seconds from now.
+    const buildRequest = async (secret: string, remaining: number) => {
+      const cookie = await encrypt(
+        { id: "session-id" },
+        secret,
+        now() + remaining
+      );
+      return new NextRequest("https://example.com/dashboard", {
+        method: "GET",
+        headers: new Headers({ cookie: `__session=${cookie}` })
+      });
+    };
+
+    it("should skip a recently issued session without reading the backing store", async () => {
+      const secret = await generateSecret(32);
+      const { store, sessionStore } = buildStore(secret);
+
+      expect(
+        await sessionStore.shouldRollSession(
+          await buildRequest(secret, INACTIVITY)
+        )
+      ).toBe(false);
+      expect(store.get).not.toHaveBeenCalled();
+    });
+
+    it("should roll once the threshold has elapsed, without reading the backing store", async () => {
+      const secret = await generateSecret(32);
+      const { store, sessionStore } = buildStore(secret);
+
+      expect(
+        await sessionStore.shouldRollSession(
+          await buildRequest(secret, INACTIVITY - THRESHOLD)
+        )
+      ).toBe(true);
+      expect(store.get).not.toHaveBeenCalled();
+    });
+
+    it("should be redundant at the absoluteDuration, where a roll would not move the expiry", async () => {
+      const secret = await generateSecret(32);
+      const { store, sessionStore } = buildStore(secret);
+      const createdAt = now() - 3500;
+      const req = await buildRequest(secret, 100);
+
+      expect(await sessionStore.isRollRedundant(req.cookies, createdAt)).toBe(
+        true
+      );
+      expect(store.get).not.toHaveBeenCalled();
+    });
+  });
+
   describe("shouldRollSession", async () => {
     const mockStore = () => ({
       get: vi.fn(),

@@ -959,7 +959,17 @@ export class AuthClient {
           console.warn(`[nextjs-auth0] ${error.message}`);
         }
 
-        if (!error && session) {
+        // Writing the cookie is skipped when it would move the expiry by less than
+        // `session.rollingThreshold`. Next.js treats any cookie written during a Server Action
+        // as a change to the page and re-renders it, so a write that adds nothing is not free.
+        if (
+          !error &&
+          session &&
+          !(await this.sessionStore.isRollRedundant(
+            req.cookies,
+            session.internal.createdAt
+          ))
+        ) {
           // we pass the existing session (containing an `createdAt` timestamp) to the set method
           // which will update the cookie's `maxAge` property based on the `createdAt` time
           await this.sessionStore.set(req.cookies, res.cookies, {

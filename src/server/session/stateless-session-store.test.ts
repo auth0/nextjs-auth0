@@ -253,6 +253,285 @@ describe("Stateless Session Store", async () => {
     });
   });
 
+  describe("rollingThreshold", async () => {
+    const NOW = new Date("2026-01-01T00:00:00Z");
+    const now = () => Math.floor(NOW.getTime() / 1000);
+    const INACTIVITY = 1800;
+    const ABSOLUTE = 3600;
+    const THRESHOLD = 60;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const buildSession = (createdAt: number): SessionData => ({
+      user: { sub: "user_123" },
+      tokenSet: { accessToken: "at", expiresAt: now() + 3600 },
+      internal: { sid: "sid", createdAt }
+    });
+
+    // A request carrying a session cookie that expires `remaining` seconds from now.
+    const buildRequest = async (
+      secret: string,
+      remaining: number | null,
+      createdAt = now()
+    ) => {
+      const headers = new Headers();
+      if (remaining !== null) {
+        const cookie = await encrypt(
+          buildSession(createdAt),
+          secret,
+          now() + remaining
+        );
+        headers.append("cookie", `__session=${cookie}`);
+      }
+      return new NextRequest("https://example.com/dashboard", {
+        method: "GET",
+        headers
+      });
+    };
+
+    const buildStore = (
+      secret: string,
+      options: {
+        rollingThreshold?: number;
+        beforeSessionRolled?: () => boolean;
+      } = {}
+    ) =>
+      new StatelessSessionStore({
+        secret,
+        absoluteDuration: ABSOLUTE,
+        inactivityDuration: INACTIVITY,
+        rollingThreshold: THRESHOLD,
+        ...options
+      });
+
+    describe("shouldRollSession", async () => {
+      it("should skip a session cookie that was just issued", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(await buildRequest(secret, INACTIVITY))
+        ).toBe(false);
+      });
+
+      it("should skip while the expiry would move by less than the threshold", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(
+            await buildRequest(secret, INACTIVITY - (THRESHOLD - 1))
+          )
+        ).toBe(false);
+      });
+
+      it("should roll once the expiry would move by exactly the threshold", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(
+            await buildRequest(secret, INACTIVITY - THRESHOLD)
+          )
+        ).toBe(true);
+      });
+
+      it("should roll when the expiry would move by more than the threshold", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(
+            await buildRequest(secret, INACTIVITY - 600)
+          )
+        ).toBe(true);
+      });
+
+      it("should roll when the request has no session cookie", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(await buildRequest(secret, null))
+        ).toBe(true);
+      });
+
+      it("should roll when the session cookie cannot be decrypted", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        const headers = new Headers({ cookie: "__session=not-a-valid-jwe" });
+        const req = new NextRequest("https://example.com/dashboard", {
+          method: "GET",
+          headers
+        });
+
+        expect(await store.shouldRollSession(req)).toBe(true);
+      });
+
+      it("should roll when the cookie expires later than a roll would set (inactivityDuration was shortened)", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+
+        expect(
+          await store.shouldRollSession(
+            await buildRequest(secret, INACTIVITY + 600)
+          )
+        ).toBe(true);
+      });
+
+      it("should roll every time when no threshold is set", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret, { rollingThreshold: undefined });
+
+        expect(
+          await store.shouldRollSession(await buildRequest(secret, INACTIVITY))
+        ).toBe(true);
+      });
+
+      it("should still not roll when rolling is disabled", async () => {
+        const secret = await generateSecret(32);
+        const store = new StatelessSessionStore({
+          secret,
+          rolling: false,
+          rollingThreshold: THRESHOLD
+        });
+
+        expect(
+          await store.shouldRollSession(await buildRequest(secret, 10))
+        ).toBe(false);
+      });
+
+      it("should not call beforeSessionRolled for a roll the threshold skips", async () => {
+        const secret = await generateSecret(32);
+        const beforeSessionRolled = vi.fn().mockReturnValue(true);
+        const store = buildStore(secret, { beforeSessionRolled });
+
+        await store.shouldRollSession(await buildRequest(secret, INACTIVITY));
+
+        expect(beforeSessionRolled).not.toHaveBeenCalled();
+      });
+
+      it("should still consult beforeSessionRolled once the threshold has elapsed", async () => {
+        const secret = await generateSecret(32);
+        const beforeSessionRolled = vi.fn().mockReturnValue(false);
+        const store = buildStore(secret, { beforeSessionRolled });
+
+        const roll = await store.shouldRollSession(
+          await buildRequest(secret, INACTIVITY - 600)
+        );
+
+        expect(beforeSessionRolled).toHaveBeenCalledOnce();
+        expect(roll).toBe(false);
+      });
+    });
+
+    describe("isRollRedundant", async () => {
+      it("should be redundant when the expiry would move by less than the threshold", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        const req = await buildRequest(secret, INACTIVITY - 10);
+
+        expect(await store.isRollRedundant(req.cookies, now())).toBe(true);
+      });
+
+      it("should not be redundant when the expiry would move by the threshold or more", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        const req = await buildRequest(secret, INACTIVITY - THRESHOLD);
+
+        expect(await store.isRollRedundant(req.cookies, now())).toBe(false);
+      });
+
+      it("should be redundant at the absoluteDuration, where a roll would not move the expiry", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        // 3500s into a 3600s absolute lifetime: the cookie already expires at the cap (100s away).
+        const createdAt = now() - 3500;
+        const req = await buildRequest(secret, 100, createdAt);
+
+        expect(await store.isRollRedundant(req.cookies, createdAt)).toBe(true);
+        // shouldRollSession cannot see the cap, so it lets this request through to the check above.
+        expect(await store.shouldRollSession(req)).toBe(true);
+      });
+
+      it("should not be redundant near the absoluteDuration when the cookie expires earlier than the cap", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        const createdAt = now() - 3500;
+        // The cap is 100s away but the cookie expires in 20s: a roll moves it by 80s.
+        const req = await buildRequest(secret, 20, createdAt);
+
+        expect(await store.isRollRedundant(req.cookies, createdAt)).toBe(false);
+      });
+
+      it("should not be redundant without a threshold", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret, { rollingThreshold: undefined });
+        const createdAt = now() - 3500;
+        const req = await buildRequest(secret, 100, createdAt);
+
+        expect(await store.isRollRedundant(req.cookies, createdAt)).toBe(false);
+      });
+
+      it("should not be redundant when there is no session cookie", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret);
+        const req = await buildRequest(secret, null);
+
+        expect(await store.isRollRedundant(req.cookies, now())).toBe(false);
+      });
+    });
+
+    describe("configuration", async () => {
+      it("should warn and reduce a threshold that is not smaller than inactivityDuration", async () => {
+        const secret = await generateSecret(32);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const store = buildStore(secret, { rollingThreshold: INACTIVITY });
+
+          expect(warn).toHaveBeenCalledOnce();
+          // Reduced to inactivityDuration - 1: a cookie issued 1s ago is skipped, one with 1s left rolls.
+          expect(
+            await store.shouldRollSession(
+              await buildRequest(secret, INACTIVITY - 1)
+            )
+          ).toBe(false);
+          expect(
+            await store.shouldRollSession(await buildRequest(secret, 1))
+          ).toBe(true);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it.each([-5, 0, NaN])(
+        "should treat %s as no threshold",
+        async (value) => {
+          const secret = await generateSecret(32);
+          const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+          try {
+            const store = buildStore(secret, { rollingThreshold: value });
+
+            expect(
+              await store.shouldRollSession(
+                await buildRequest(secret, INACTIVITY)
+              )
+            ).toBe(true);
+          } finally {
+            warn.mockRestore();
+          }
+        }
+      );
+    });
+  });
+
   describe("get", async () => {
     it("should return the decrypted session cookie if it exists", async () => {
       const secret = await generateSecret(32);
