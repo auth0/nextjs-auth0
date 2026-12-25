@@ -323,7 +323,10 @@ export abstract class AbstractSessionStore {
     }
 
     const remaining = exp - this.epoch();
-    return remaining >= this.inactivityDuration - this.rollingThreshold;
+    // Skip only while strictly less than `rollingThreshold` seconds have
+    // elapsed since the last roll, so a roll happens once the threshold is
+    // reached (including the clamped `inactivityDuration - 1` case).
+    return remaining > this.inactivityDuration - this.rollingThreshold;
   }
 
   /**

@@ -201,6 +201,63 @@ describe("Stateless Session Store", async () => {
       ).toBe(true);
     });
 
+    it("should roll exactly when the threshold boundary is reached", async () => {
+      const secret = await generateSecret(32);
+      const inactivityDuration = 600;
+      const now = Math.floor(Date.now() / 1000);
+      const build = async (elapsed: number) => {
+        const store = new StatelessSessionStore({
+          secret,
+          inactivityDuration,
+          rollingThreshold: 60
+        });
+        vi.spyOn(store, "epoch").mockReturnValue(now);
+        const cookie = await encrypt(
+          {
+            user: { sub: "user_123" },
+            tokenSet: { accessToken: "at_123", expiresAt: 123456 },
+            internal: { sid: "auth0-sid", createdAt: now }
+          } as unknown as SessionData,
+          secret,
+          now + inactivityDuration - elapsed
+        );
+        return store.shouldRollSession(
+          buildRequestWithSessionExpiringIn(cookie)
+        );
+      };
+
+      expect(await build(59)).toBe(false);
+      expect(await build(60)).toBe(true);
+    });
+
+    it("should still roll before expiry when the threshold is clamped", async () => {
+      const secret = await generateSecret(32);
+      const inactivityDuration = 120;
+      const now = Math.floor(Date.now() / 1000);
+      const sessionStore = new StatelessSessionStore({
+        secret,
+        inactivityDuration,
+        rollingThreshold: 500 // clamped to inactivityDuration - 1
+      });
+      vi.spyOn(sessionStore, "epoch").mockReturnValue(now);
+      // 119s elapsed, 1s of validity left: must roll rather than let it expire.
+      const cookie = await encrypt(
+        {
+          user: { sub: "user_123" },
+          tokenSet: { accessToken: "at_123", expiresAt: 123456 },
+          internal: { sid: "auth0-sid", createdAt: now }
+        } as unknown as SessionData,
+        secret,
+        now + 1
+      );
+
+      expect(
+        await sessionStore.shouldRollSession(
+          buildRequestWithSessionExpiringIn(cookie)
+        )
+      ).toBe(true);
+    });
+
     it("should roll when there is no existing session cookie to compare against", async () => {
       const secret = await generateSecret(32);
       const sessionStore = new StatelessSessionStore({
