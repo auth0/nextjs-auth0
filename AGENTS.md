@@ -43,6 +43,7 @@ Task-specific, version-pinned guidance for apps using the SDK lives in [skills/S
 - Throw an `SdkError` subclass with a stable `code`, and export new errors from `src/errors/index.ts`.
 - Export new public symbols from the matching entry point (`src/client/index.ts`, `src/server/index.ts`, `src/errors/index.ts`, `src/types/index.ts`).
 - Update `README.md` and `EXAMPLES.md` in the same PR when changing the public API, configuration options, or supported integration patterns; also update affected `examples/` apps. See [references/docs-update.md](references/docs-update.md).
+- Update the matching `skills/<feature>/SKILL.md` in the same PR when a change alters how a feature that has a skill behaves or is used (API, options, defaults, errors, minimum version) — see [references/docs-update.md](references/docs-update.md).
 - When adding a new outbound request to Auth0, build its options with `this.httpOptions()` in `src/server/auth-client.ts` so it carries the `Auth0-Client` / `User-Agent` headers and honors the `enableTelemetry` opt-out — don't hand-roll a separate client.
 
 ### ⚠️ Ask First
@@ -109,4 +110,4 @@ See [references/pitfalls.md](references/pitfalls.md) for repo-specific gotchas (
 
 ## Docs Update Rules
 
-A PR that changes public API, configuration, or integration patterns is not complete until the relevant docs are updated in the same PR. See [references/docs-update.md](references/docs-update.md) for the tracked-docs inventory and the code-to-docs mapping. Read when your change touches anything user-visible.
+A PR that changes public API, configuration, integration patterns, or the behaviour of a feature that has a skill is not complete until the relevant docs, including `skills/`, are updated in the same PR. See [references/docs-update.md](references/docs-update.md) for the tracked-docs inventory and the code-to-docs mapping. Read when your change touches anything user-visible.

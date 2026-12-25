@@ -7,11 +7,7 @@ description: >-
   step-up via mfa.challengeWithPopup(). Covers the beforeSessionSaved amr hook,
   the secure mfa_token handoff, and MFA error classes.
 metadata:
-  type: sub-skill
-  library: nextjs-auth0
   library_version: 4.35.0
-requires:
-  - nextjs-auth0
 ---
 
 # @auth0/nextjs-auth0 — MFA (v4)
