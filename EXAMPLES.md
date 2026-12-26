@@ -3459,7 +3459,11 @@ Two options let you cut down on these redundant cookie writes without disabling 
     export async function middleware(request: NextRequest) {
       const authResponse = await auth0.middleware(request);
 
-      if (!request.headers.has("next-action")) {
+      // Skip Server Actions and the SDK's own routes (`/auth/*` by default). Refreshing on
+      // `/auth/logout` could write a new session cookie over the one the logout just cleared.
+      const isAuthRoute = request.nextUrl.pathname.startsWith("/auth/");
+
+      if (!request.headers.has("next-action") && !isAuthRoute) {
         try {
           await auth0.getAccessToken(request, authResponse);
         } catch {
