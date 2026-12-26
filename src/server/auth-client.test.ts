@@ -7437,9 +7437,11 @@ ca/T0LLtgmbMmxSv/MmzIg==
       });
 
       it("should reject the token when the RSA key is not in the JWKS", async () => {
-        await expect(
-          handleBackChannelLogoutWithJwks(unusableKeys)
-        ).rejects.toThrow(jose.errors.JWKSNoMatchingKey);
+        const { response, deleteByLogoutTokenSpy } =
+          await handleBackChannelLogoutWithJwks(unusableKeys);
+
+        expect(response.status).toEqual(400);
+        expect(deleteByLogoutTokenSpy).not.toHaveBeenCalled();
       });
     });
 

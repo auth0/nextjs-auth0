@@ -2686,10 +2686,19 @@ export class AuthClient {
     // If extraction fails (missing iss, non-normalizable issuer like IP/localhost),
     // skip pre-check for backward compatibility and let verifyLogoutToken handle validation.
     //
-    // No try/catch here: extractIssuerDomainFromToken returns a tuple (never throws),
-    // verifyLogoutToken returns a tuple (never throws), and deleteByLogoutToken is
-    // user-provided store code — if it throws, that's the caller's responsibility.
-    const [, issuerInfo] = extractIssuerDomainFromToken(logoutToken);
+    // extractIssuerDomainFromToken returns a tuple (never throws). verifyLogoutToken
+    // can throw (jose rejects invalid signatures/claims), so it is wrapped below.
+    // deleteByLogoutToken is user-provided store code — if it throws, that's the
+    // caller's responsibility, so it stays outside the try/catch.
+    const [extractErr, issuerInfo] = extractIssuerDomainFromToken(logoutToken);
+    // An issuer carrying credentials (https://user:pw@host/) can never match the
+    // configured domain. Reject it as a mismatch instead of letting jwtVerify throw.
+    if (extractErr && issuerHasUserinfo(logoutToken)) {
+      return bcloErrorResponse(
+        "Logout token issuer does not match the configured domain.",
+        403
+      );
+    }
     if (issuerInfo && issuerInfo.domain !== this.domain) {
       return bcloErrorResponse(
         "Logout token issuer does not match the configured domain.",
@@ -2698,13 +2707,25 @@ export class AuthClient {
     }
 
     // Static mode: verify with configured domain
-    const [error, logoutTokenClaims] =
-      await this.verifyLogoutToken(logoutToken);
+    let error: SdkError | null;
+    let logoutTokenClaims: LogoutToken | null;
+    try {
+      [error, logoutTokenClaims] = await this.verifyLogoutToken(logoutToken);
+    } catch (verifyError) {
+      console.error(
+        `Unexpected error verifying logout token: ${
+          verifyError instanceof Error
+            ? verifyError.message
+            : String(verifyError)
+        }`
+      );
+      return bcloErrorResponse("Failed to verify logout token.", 400);
+    }
     if (error) {
       return bcloErrorResponse(error.message, 400);
     }
 
-    await this.sessionStore.store.deleteByLogoutToken(logoutTokenClaims);
+    await this.sessionStore.store.deleteByLogoutToken(logoutTokenClaims!);
 
     return new NextResponse(null, {
       status: 204
@@ -8502,6 +8523,25 @@ function extractIssuerDomainFromToken(
     return [null, normalizeDomain(iss)];
   } catch (err) {
     return [err instanceof Error ? err : new Error(String(err)), null];
+  }
+}
+
+/**
+ * Returns true when the unverified `iss` claim is a URL that carries a username
+ * or password. Never throws.
+ *
+ * @internal
+ */
+function issuerHasUserinfo(logoutToken: string): boolean {
+  try {
+    const { iss } = jose.decodeJwt(logoutToken);
+    if (typeof iss !== "string") {
+      return false;
+    }
+    const url = new URL(iss);
+    return Boolean(url.username || url.password);
+  } catch {
+    return false;
   }
 }
 

@@ -182,7 +182,24 @@ describe("BCLO Resolver-Based Trust", () => {
       );
     });
 
-    it("skips iss pre-check when iss not normalizable (backward compatibility)", async () => {
+    it.each([
+      "https://user:pw@attacker.example.com/",
+      `https://${DEFAULT.domain}@attacker.example.com/`
+    ])("returns 403 when iss carries userinfo: %s", async (issuer) => {
+      const { authClient, deleteByLogoutTokenSpy } =
+        await createAuthClientWithStore();
+      const token = await generateLogoutToken({ issuer });
+      const req = makeBcloRequest(token);
+
+      const response = await authClient.handleBackChannelLogout(req);
+      expect(response.status).toEqual(403);
+      expect(await response.text()).toContain(
+        "Logout token issuer does not match the configured domain"
+      );
+      expect(deleteByLogoutTokenSpy).not.toHaveBeenCalled();
+    });
+
+    it("skips iss pre-check when iss not normalizable and returns 400 on verification failure", async () => {
       const { authClient } = await createAuthClientWithStore();
       // Token with non-normalizable iss (localhost) — extractIssuerDomainFromToken
       // returns [Error, null], so issuerInfo is null and pre-check is skipped.
@@ -206,11 +223,23 @@ describe("BCLO Resolver-Based Trust", () => {
       const req = makeBcloRequest(token);
 
       // Pre-check skipped (issuerInfo is null), verifyLogoutToken throws
-      // JWTClaimValidationFailed (iss mismatch). Static mode has no try/catch
-      // (D-BCLO-2) so this propagates. Backward-compatible behavior.
-      await expect(authClient.handleBackChannelLogout(req)).rejects.toThrow(
-        'unexpected "iss" claim value'
-      );
+      // JWTClaimValidationFailed (iss mismatch); the handler maps it to a 400.
+      const response = await authClient.handleBackChannelLogout(req);
+      expect(response.status).toEqual(400);
+      expect(await response.text()).toContain("Failed to verify logout token.");
+    });
+
+    it("returns 400 instead of throwing for a scheme-less iss with userinfo", async () => {
+      const { authClient, deleteByLogoutTokenSpy } =
+        await createAuthClientWithStore();
+      const token = await generateLogoutToken({
+        issuer: `evil.com@${DEFAULT.domain}`
+      });
+      const req = makeBcloRequest(token);
+
+      const response = await authClient.handleBackChannelLogout(req);
+      expect(response.status).toEqual(400);
+      expect(deleteByLogoutTokenSpy).not.toHaveBeenCalled();
     });
   });
 
