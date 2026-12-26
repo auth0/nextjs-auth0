@@ -1000,6 +1000,141 @@ ca/T0LLtgmbMmxSv/MmzIg==
         expect(updatedSessionCookie).toBeUndefined();
       });
 
+      describe("rollingThreshold", async () => {
+        const INACTIVITY = 1800;
+        const THRESHOLD = 60;
+
+        // A GET request (optionally a Server Action POST) with a session cookie that expires
+        // `remaining` seconds from now, for a session created `age` seconds ago.
+        const buildRequest = async (
+          secret: string,
+          remaining: number,
+          { age = 0, serverAction = false } = {}
+        ) => {
+          const now = Math.floor(Date.now() / 1000);
+          const session: SessionData = {
+            user: { sub: DEFAULT.sub },
+            tokenSet: {
+              accessToken: DEFAULT.accessToken,
+              refreshToken: DEFAULT.refreshToken,
+              expiresAt: 123456
+            },
+            internal: { sid: DEFAULT.sid, createdAt: now - age }
+          };
+          const sessionCookie = await encrypt(session, secret, now + remaining);
+          const headers = new Headers();
+          headers.append("cookie", `__session=${sessionCookie}`);
+          if (serverAction) {
+            headers.append("next-action", "abc123");
+          }
+          return new NextRequest("https://example.com/dashboard/projects", {
+            method: serverAction ? "POST" : "GET",
+            headers
+          });
+        };
+
+        const buildAuthClient = (
+          secret: string,
+          rollingThreshold?: number,
+          beforeSessionRolled?: (req: NextRequest) => boolean
+        ) =>
+          new AuthClient({
+            transactionStore: new TransactionStore({ secret }),
+            sessionStore: new StatelessSessionStore({
+              secret,
+              rolling: true,
+              absoluteDuration: 3600,
+              inactivityDuration: INACTIVITY,
+              rollingThreshold,
+              beforeSessionRolled
+            }),
+            domain: DEFAULT.domain,
+            clientId: DEFAULT.clientId,
+            clientSecret: DEFAULT.clientSecret,
+            secret,
+            appBaseUrl: DEFAULT.appBaseUrl,
+            routes: getDefaultRoutes(),
+            fetch: getMockAuthorizationServer()
+          });
+
+        it("should send no Set-Cookie for a Server Action right after the session was rolled", async () => {
+          const secret = await generateSecret(32);
+          const authClient = buildAuthClient(secret, THRESHOLD);
+          const request = await buildRequest(secret, INACTIVITY, {
+            serverAction: true
+          });
+
+          const response = await authClient.handler(request);
+
+          expect(response.cookies.get("__session")).toBeUndefined();
+          expect(response.headers.get("set-cookie")).toBeNull();
+        });
+
+        it("should roll the session once the threshold has elapsed", async () => {
+          const secret = await generateSecret(32);
+          const authClient = buildAuthClient(secret, THRESHOLD);
+          const request = await buildRequest(secret, INACTIVITY - 600, {
+            serverAction: true
+          });
+
+          const response = await authClient.handler(request);
+
+          const updatedSessionCookie = response.cookies.get("__session");
+          expect(updatedSessionCookie).toBeDefined();
+          expect(updatedSessionCookie?.maxAge).toEqual(INACTIVITY);
+        });
+
+        it("should send no Set-Cookie near the absoluteDuration, where a roll would not move the expiry", async () => {
+          const secret = await generateSecret(32);
+          const authClient = buildAuthClient(secret, THRESHOLD);
+          // 3500s into a 3600s absolute lifetime: the cookie already expires at the cap.
+          const request = await buildRequest(secret, 100, { age: 3500 });
+
+          const response = await authClient.handler(request);
+
+          expect(response.cookies.get("__session")).toBeUndefined();
+        });
+
+        it("should roll near the absoluteDuration when the cookie expires well before the cap", async () => {
+          const secret = await generateSecret(32);
+          const authClient = buildAuthClient(secret, THRESHOLD);
+          const request = await buildRequest(secret, 20, { age: 3500 });
+
+          const response = await authClient.handler(request);
+
+          const updatedSessionCookie = response.cookies.get("__session");
+          expect(updatedSessionCookie).toBeDefined();
+          expect(updatedSessionCookie?.maxAge).toBeLessThanOrEqual(100);
+        });
+
+        it("should keep rolling on every request when no threshold is set", async () => {
+          const secret = await generateSecret(32);
+          const authClient = buildAuthClient(secret);
+          const request = await buildRequest(secret, INACTIVITY, {
+            serverAction: true
+          });
+
+          const response = await authClient.handler(request);
+
+          expect(response.cookies.get("__session")).toBeDefined();
+        });
+
+        it("should not call beforeSessionRolled for a request the threshold skips", async () => {
+          const secret = await generateSecret(32);
+          const beforeSessionRolled = vi.fn().mockReturnValue(true);
+          const authClient = buildAuthClient(
+            secret,
+            THRESHOLD,
+            beforeSessionRolled
+          );
+          const request = await buildRequest(secret, INACTIVITY);
+
+          await authClient.handler(request);
+
+          expect(beforeSessionRolled).not.toHaveBeenCalled();
+        });
+      });
+
       describe("beforeSessionRolled hook", async () => {
         const buildRollingRequest = async (secret: string) => {
           const session: SessionData = {

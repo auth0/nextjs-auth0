@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server.js";
 import type { SessionData, SessionDataStore } from "../../types/index.js";
 import {
   CookieOptions,
+  decrypt,
+  getChunkedCookie,
   ReadonlyRequestCookies,
   RequestCookies,
   ResponseCookies
@@ -97,6 +99,40 @@ export interface SessionConfiguration {
    */
   beforeSessionRolled?: BeforeSessionRolledHook;
   /**
+   * Minimum number of seconds that must elapse between two rolling-session
+   * cookie writes. Only consulted when `rolling` is enabled, and applies to
+   * the middleware's passive session-touch path — the same path `beforeSessionRolled`
+   * guards.
+   *
+   * A request that arrives before the threshold has elapsed since the session
+   * cookie was last (re)issued skips the write entirely: no `Set-Cookie` header
+   * is sent and the backing store (for stateful sessions) is not touched. This
+   * is a route-agnostic complement to `beforeSessionRolled` for cutting down
+   * on redundant `Set-Cookie` headers — e.g. when a page fires several Server
+   * Actions in quick succession, each of which would otherwise re-roll the
+   * session and invalidate the Next.js Router Cache.
+   *
+   * The check only reads the `exp` claim off the existing session cookie (no
+   * backing-store read for stateful sessions), so it is cheap even when the
+   * threshold is not met.
+   *
+   * When a threshold is set, a roll that would not move the expiry at all (the
+   * session is at its `absoluteDuration`) is skipped as well. For a stateful
+   * session, the first check cannot see `absoluteDuration` (the cookie holds only
+   * the session ID), so after `absoluteDuration` is lowered an existing session can
+   * outlive the new limit by up to `rollingThreshold` seconds. The trade-off is
+   * that a session can expire up to `rollingThreshold` seconds sooner than it
+   * otherwise would, because the cookie is extended less often.
+   *
+   * Default: `0` (no threshold; every eligible request rolls the session,
+   * matching prior behavior).
+   *
+   * Must be smaller than `inactivityDuration`. Values greater than or equal to
+   * `inactivityDuration` are clamped down so the threshold can never make an
+   * active session appear "recently rolled" for its entire remaining lifetime.
+   */
+  rollingThreshold?: number;
+  /**
    * The absolute duration after which the session will expire. The value must be specified in seconds.
    *
    * Once the absolute duration has been reached, the session will no longer be extended.
@@ -144,6 +180,7 @@ export abstract class AbstractSessionStore {
 
   protected rolling: boolean;
   private beforeSessionRolled?: BeforeSessionRolledHook;
+  private rollingThreshold: number;
   private absoluteDuration: number;
   private inactivityDuration: number;
 
@@ -156,6 +193,9 @@ export abstract class AbstractSessionStore {
 
     rolling = true,
     beforeSessionRolled,
+    // TODO: make a small default (60 seconds) so Server Action requests stop refreshing the
+    // page out of the box. It changes default behaviour, so it needs a maintainer decision (#2124).
+    rollingThreshold = 0,
     absoluteDuration = 60 * 60 * 24 * 3, // 3 days in seconds
     inactivityDuration = 60 * 60 * 24 * 1, // 1 day in seconds
     store,
@@ -168,6 +208,18 @@ export abstract class AbstractSessionStore {
     this.beforeSessionRolled = beforeSessionRolled;
     this.absoluteDuration = absoluteDuration;
     this.inactivityDuration = inactivityDuration;
+    // Clamp to (0, inactivityDuration): a threshold of `inactivityDuration` or more could
+    // never be reached by a roll, so the session would stop being extended.
+    this.rollingThreshold =
+      rollingThreshold > 0
+        ? Math.min(rollingThreshold, inactivityDuration - 1)
+        : 0;
+    if (rollingThreshold > 0 && this.rollingThreshold !== rollingThreshold) {
+      console.warn(
+        `[nextjs-auth0] session.rollingThreshold (${rollingThreshold}s) must be smaller than ` +
+          `session.inactivityDuration (${inactivityDuration}s). Using ${this.rollingThreshold}s instead.`
+      );
+    }
     this.store = store;
 
     this.sessionCookieName = cookieOptions?.name ?? SESSION_COOKIE_NAME;
@@ -235,6 +287,20 @@ export abstract class AbstractSessionStore {
       return false;
     }
 
+    if (
+      this.rollingThreshold > 0 &&
+      (await this.isWithinRollingThreshold(
+        req.cookies as RequestCookies,
+        (createdAt) =>
+          this.epoch() +
+          (createdAt === undefined
+            ? this.inactivityDuration
+            : this.calculateMaxAge(createdAt))
+      ))
+    ) {
+      return false;
+    }
+
     if (!this.beforeSessionRolled) {
       return true;
     }
@@ -247,6 +313,81 @@ export abstract class AbstractSessionStore {
         e
       );
       return true;
+    }
+  }
+
+  /**
+   * Second check for the middleware's passive session-touch path, run once the
+   * session has been read and `createdAt` is known. Returns true when rolling
+   * now would move the session expiry by less than `rollingThreshold` seconds,
+   * so the cookie does not need to be written.
+   *
+   * `shouldRollSession` cannot decide this near the end of the
+   * `absoluteDuration`, where the new expiry is capped by `createdAt` and so
+   * does not depend on the time of the request alone.
+   */
+  async isRollRedundant(
+    reqCookies: RequestCookies | ReadonlyRequestCookies,
+    createdAt: number
+  ): Promise<boolean> {
+    if (!this.rolling || this.rollingThreshold <= 0) {
+      return false;
+    }
+
+    return this.isWithinRollingThreshold(
+      reqCookies as RequestCookies,
+      () => this.epoch() + this.calculateMaxAge(createdAt)
+    );
+  }
+
+  /**
+   * Returns true when the session cookie in the request already expires at, or
+   * shortly before, the expiry a roll now would give it (`newExpiryFor`, which
+   * receives the `createdAt` stored in the cookie when there is one): less than
+   * `rollingThreshold` seconds apart. A roll that would move the expiry by
+   * exactly the threshold goes ahead.
+   *
+   * Returns false when there is no readable session cookie, or when the cookie
+   * expires later than the new expiry (a duration was shortened since the cookie
+   * was issued), so the roll proceeds as it did before the threshold existed.
+   *
+   * Only the outer session cookie's `exp` claim is decrypted here - for
+   * stateful sessions this deliberately avoids a backing-store round trip
+   * just to decide whether a roll is due.
+   */
+  private async isWithinRollingThreshold(
+    reqCookies: RequestCookies,
+    newExpiryFor: (cookieCreatedAt: number | undefined) => number
+  ): Promise<boolean> {
+    try {
+      const cookieValue = getChunkedCookie(this.sessionCookieName, reqCookies);
+      if (!cookieValue) {
+        return false;
+      }
+
+      const decrypted = await decrypt<Record<string, unknown>>(
+        cookieValue,
+        this.secret
+      );
+      const exp = decrypted?.payload.exp;
+      if (typeof exp !== "number") {
+        return false;
+      }
+
+      // A stateless cookie holds the session, so its `createdAt` is known here and the
+      // absoluteDuration cap can be applied. A stateful cookie holds only the session ID.
+      const internal = decrypted?.payload.internal as
+        { createdAt?: unknown } | undefined;
+      const createdAt =
+        typeof internal?.createdAt === "number"
+          ? internal.createdAt
+          : undefined;
+
+      const extension = newExpiryFor(createdAt) - exp;
+      return extension >= 0 && extension < this.rollingThreshold;
+    } catch {
+      // Fail open: a cookie that cannot be read is rolled as before.
+      return false;
     }
   }
 
