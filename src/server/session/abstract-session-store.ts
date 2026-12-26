@@ -116,13 +116,12 @@ export interface SessionConfiguration {
    * backing-store read for stateful sessions), so it is cheap even when the
    * threshold is not met.
    *
-   * When a threshold is set, a roll that would not move the expiry at all (the
-   * session is at its `absoluteDuration`) is skipped as well. For a stateful
+   * When a threshold is set, requests made near the end of a session, once the
+   * cookie already expires at the `absoluteDuration` limit, skip the write too,
+   * because writing it again would not extend the session. For a stateful
    * session, the first check cannot see `absoluteDuration` (the cookie holds only
    * the session ID), so after `absoluteDuration` is lowered an existing session can
-   * outlive the new limit by up to `rollingThreshold` seconds. The trade-off is
-   * that a session can expire up to `rollingThreshold` seconds sooner than it
-   * otherwise would, because the cookie is extended less often.
+   * outlive the new limit by up to `rollingThreshold` seconds.
    *
    * Default: `0` (no threshold; every eligible request rolls the session,
    * matching prior behavior).

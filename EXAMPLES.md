@@ -3447,9 +3447,9 @@ Two options let you cut down on these redundant cookie writes without disabling 
 
   Things to know about `rollingThreshold`:
 
-  - A roll that would extend the session by less than the threshold is skipped. A roll that would extend it by exactly the threshold goes ahead.
+  - A request that arrives exactly `rollingThreshold` seconds after the last cookie write does write the cookie. Anything sooner does not.
   - Sessions can expire up to `rollingThreshold` seconds sooner than they would without it, because the cookie is extended less often.
-  - Once a session reaches its `absoluteDuration`, a roll no longer extends it. With a threshold set, those requests no longer write the cookie either.
+  - Near the end of a session, once the cookie already expires at the `absoluteDuration` limit, writing it again would change nothing. With a threshold set, those requests skip the write too.
   - The value must be smaller than `inactivityDuration`. A larger value is reduced to just under it and a warning is logged.
   - The first Server Action after each window still writes the cookie, so it still refreshes the page once. To avoid that for a specific route, use `beforeSessionRolled`.
   - For stateful sessions, the first check cannot see `absoluteDuration` (the cookie holds only the session ID). If you lower `absoluteDuration`, an existing session can outlive the new limit by up to `rollingThreshold` seconds.
