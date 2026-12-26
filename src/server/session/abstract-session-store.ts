@@ -119,6 +119,13 @@ export interface SessionConfiguration {
    * Default: `0` (no threshold; every eligible request rolls the session,
    * matching prior behavior).
    *
+   * Trade-off: a request that skips the write does not extend the cookie, so
+   * the cookie still expires `inactivityDuration` after the last write. When
+   * the threshold is set, the effective inactivity window measured from the
+   * last request can therefore be shortened by up to `rollingThreshold`
+   * seconds. Keep the threshold small relative to `inactivityDuration`.
+   * The `absoluteDuration` ceiling is unaffected and still applies.
+   *
    * Must be smaller than `inactivityDuration`. Values greater than or equal to
    * `inactivityDuration` are clamped down so the threshold can never make an
    * active session appear "recently rolled" for its entire remaining lifetime.
