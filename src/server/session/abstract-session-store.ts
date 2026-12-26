@@ -117,7 +117,10 @@ export interface SessionConfiguration {
    * threshold is not met.
    *
    * When a threshold is set, a roll that would not move the expiry at all (the
-   * session is at its `absoluteDuration`) is skipped as well. The trade-off is
+   * session is at its `absoluteDuration`) is skipped as well. For a stateful
+   * session, the first check cannot see `absoluteDuration` (the cookie holds only
+   * the session ID), so after `absoluteDuration` is lowered an existing session can
+   * outlive the new limit by up to `rollingThreshold` seconds. The trade-off is
    * that a session can expire up to `rollingThreshold` seconds sooner than it
    * otherwise would, because the cookie is extended less often.
    *
@@ -190,6 +193,8 @@ export abstract class AbstractSessionStore {
 
     rolling = true,
     beforeSessionRolled,
+    // TODO: make a small default (60 seconds) so Server Action requests stop refreshing the
+    // page out of the box. It changes default behaviour, so it needs a maintainer decision (#2124).
     rollingThreshold = 0,
     absoluteDuration = 60 * 60 * 24 * 3, // 3 days in seconds
     inactivityDuration = 60 * 60 * 24 * 1, // 1 day in seconds
@@ -286,7 +291,11 @@ export abstract class AbstractSessionStore {
       this.rollingThreshold > 0 &&
       (await this.isWithinRollingThreshold(
         req.cookies as RequestCookies,
-        this.epoch() + this.inactivityDuration
+        (createdAt) =>
+          this.epoch() +
+          (createdAt === undefined
+            ? this.inactivityDuration
+            : this.calculateMaxAge(createdAt))
       ))
     ) {
       return false;
@@ -327,18 +336,19 @@ export abstract class AbstractSessionStore {
 
     return this.isWithinRollingThreshold(
       reqCookies as RequestCookies,
-      this.epoch() + this.calculateMaxAge(createdAt)
+      () => this.epoch() + this.calculateMaxAge(createdAt)
     );
   }
 
   /**
    * Returns true when the session cookie in the request already expires at, or
-   * shortly before, `newExpiry` (the expiry a roll now would give it): less than
+   * shortly before, the expiry a roll now would give it (`newExpiryFor`, which
+   * receives the `createdAt` stored in the cookie when there is one): less than
    * `rollingThreshold` seconds apart. A roll that would move the expiry by
    * exactly the threshold goes ahead.
    *
    * Returns false when there is no readable session cookie, or when the cookie
-   * expires later than `newExpiry` (a duration was shortened since the cookie
+   * expires later than the new expiry (a duration was shortened since the cookie
    * was issued), so the roll proceeds as it did before the threshold existed.
    *
    * Only the outer session cookie's `exp` claim is decrypted here - for
@@ -347,7 +357,7 @@ export abstract class AbstractSessionStore {
    */
   private async isWithinRollingThreshold(
     reqCookies: RequestCookies,
-    newExpiry: number
+    newExpiryFor: (cookieCreatedAt: number | undefined) => number
   ): Promise<boolean> {
     try {
       const cookieValue = getChunkedCookie(this.sessionCookieName, reqCookies);
@@ -364,7 +374,16 @@ export abstract class AbstractSessionStore {
         return false;
       }
 
-      const extension = newExpiry - exp;
+      // A stateless cookie holds the session, so its `createdAt` is known here and the
+      // absoluteDuration cap can be applied. A stateful cookie holds only the session ID.
+      const internal = decrypted?.payload.internal as
+        { createdAt?: unknown } | undefined;
+      const createdAt =
+        typeof internal?.createdAt === "number"
+          ? internal.createdAt
+          : undefined;
+
+      const extension = newExpiryFor(createdAt) - exp;
       return extension >= 0 && extension < this.rollingThreshold;
     } catch {
       // Fail open: a cookie that cannot be read is rolled as before.

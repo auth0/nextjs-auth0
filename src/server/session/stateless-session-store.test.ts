@@ -301,6 +301,7 @@ describe("Stateless Session Store", async () => {
       options: {
         rollingThreshold?: number;
         beforeSessionRolled?: () => boolean;
+        absoluteDuration?: number;
       } = {}
     ) =>
       new StatelessSessionStore({
@@ -432,6 +433,27 @@ describe("Stateless Session Store", async () => {
       });
     });
 
+    describe("absoluteDuration read from the cookie", async () => {
+      it("should roll a session past a shortened absoluteDuration, even right after the cookie was written", async () => {
+        const secret = await generateSecret(32);
+        // absoluteDuration was lowered to 600s. The session is 700s old, but its cookie was
+        // written 10s ago under the old limit, so it still expires far in the future.
+        const store = buildStore(secret, { absoluteDuration: 600 });
+        const req = await buildRequest(secret, INACTIVITY - 10, now() - 700);
+
+        expect(await store.shouldRollSession(req)).toBe(true);
+      });
+
+      it("should skip a session whose cookie already expires at the absoluteDuration, without the second check", async () => {
+        const secret = await generateSecret(32);
+        const store = buildStore(secret, { absoluteDuration: 600 });
+        // Created 100s ago: the cap is 500s away, and the cookie already expires there.
+        const req = await buildRequest(secret, 500, now() - 100);
+
+        expect(await store.shouldRollSession(req)).toBe(false);
+      });
+    });
+
     describe("isRollRedundant", async () => {
       it("should be redundant when the expiry would move by less than the threshold", async () => {
         const secret = await generateSecret(32);
@@ -457,8 +479,8 @@ describe("Stateless Session Store", async () => {
         const req = await buildRequest(secret, 100, createdAt);
 
         expect(await store.isRollRedundant(req.cookies, createdAt)).toBe(true);
-        // shouldRollSession cannot see the cap, so it lets this request through to the check above.
-        expect(await store.shouldRollSession(req)).toBe(true);
+        // A stateless cookie holds `createdAt`, so the first check sees the cap as well.
+        expect(await store.shouldRollSession(req)).toBe(false);
       });
 
       it("should not be redundant near the absoluteDuration when the cookie expires earlier than the cap", async () => {

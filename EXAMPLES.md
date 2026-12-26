@@ -3452,6 +3452,24 @@ Two options let you cut down on these redundant cookie writes without disabling 
   - Once a session reaches its `absoluteDuration`, a roll no longer extends it. With a threshold set, those requests no longer write the cookie either.
   - The value must be smaller than `inactivityDuration`. A larger value is reduced to just under it and a warning is logged.
   - The first Server Action after each window still writes the cookie, so it still refreshes the page once. To avoid that for a specific route, use `beforeSessionRolled`.
+  - For stateful sessions, the first check cannot see `absoluteDuration` (the cookie holds only the session ID). If you lower `absoluteDuration`, an existing session can outlive the new limit by up to `rollingThreshold` seconds.
+  - A token refresh is a real change to the session. When `getAccessToken()` refreshes an expired access token inside a Server Action, the new tokens are saved to the session cookie and Next.js re-renders the page once. This happens at most once per access token lifetime, not once per action. To move it away from Server Actions, refresh the token in your middleware for requests that are not Server Actions:
+
+    ```ts
+    export async function middleware(request: NextRequest) {
+      const authResponse = await auth0.middleware(request);
+
+      if (!request.headers.has("next-action")) {
+        try {
+          await auth0.getAccessToken(request, authResponse);
+        } catch {
+          // No session, or the refresh failed: nothing to persist here.
+        }
+      }
+
+      return authResponse;
+    }
+    ```
 
 - **`session.beforeSessionRolled`** — a predicate you control per request, useful when you only want to skip rolling for a specific route:
 
