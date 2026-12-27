@@ -1250,15 +1250,16 @@ When calling `getAccessToken` with request and response objects (from `getServer
 ```typescript
 // pages/api/my-pages-api.ts
 import type { NextApiRequest, NextApiResponse } from "next";
-import { getAccessToken, withApiAuthRequired } from "@auth0/nextjs-auth0";
 
-export default withApiAuthRequired(async function handler(
+import { auth0 } from "@/lib/auth0";
+
+export default auth0.withApiAuthRequired(async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
   try {
     // Force a refresh of the access token
-    const { token, expiresAt, scope } = await getAccessToken(req, res, {
+    const { token, expiresAt, scope } = await auth0.getAccessToken(req, res, {
       refresh: true
     });
 
@@ -5169,8 +5170,7 @@ import {
   DomainResolutionError,
   DomainValidationError,
   IssuerValidationError,
-  SessionDomainMismatchError,
-  McdBackchannelLogoutError
+  SessionDomainMismatchError
 } from "@auth0/nextjs-auth0/server";
 ```
 
@@ -5180,7 +5180,7 @@ import {
 | `DomainValidationError` | `domain_validation_error` | Resolved domain is not a valid hostname (IP, localhost, IPv6, has path/port) |
 | `IssuerValidationError` | `issuer_validation_error` | ID token `iss` claim doesn't match the expected issuer during callback |
 | `SessionDomainMismatchError` | `session_domain_mismatch` | Session was created for a different MCD domain than the current request resolves to |
-| `McdBackchannelLogoutError` | `backchannel_logout_error` | Backchannel logout request fails in MCD context (e.g., domain resolution fails during logout) |
+| `BackchannelLogoutError` | `backchannel_logout_error` | Backchannel logout request fails in MCD context (e.g., domain resolution fails during logout) |
 
 **Handling resolver errors:**
 
