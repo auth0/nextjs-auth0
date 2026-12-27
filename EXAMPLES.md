@@ -5180,7 +5180,7 @@ import {
 | `DomainValidationError` | `domain_validation_error` | Resolved domain is not a valid hostname (IP, localhost, IPv6, has path/port) |
 | `IssuerValidationError` | `issuer_validation_error` | ID token `iss` claim doesn't match the expected issuer during callback |
 | `SessionDomainMismatchError` | `session_domain_mismatch` | Session was created for a different MCD domain than the current request resolves to |
-| `BackchannelLogoutError` | `backchannel_logout_error` | Backchannel logout request fails in MCD context (e.g., domain resolution fails during logout) |
+| `BackchannelLogoutError` | `backchannel_logout_error` | A logout token has missing or invalid claims. The SDK's backchannel logout route handles this error and returns a 400 response |
 
 **Handling resolver errors:**
 
