@@ -585,7 +585,7 @@ Call `auth0.passkey.enrollmentChallenge()` and `auth0.passkey.enrollmentVerify()
 ```typescript
 "use server";
 import { auth0 } from "@/lib/auth0";
-import type { PasskeyEnrollmentVerifyOptions } from "@auth0/nextjs-auth0";
+import type { PasskeyEnrollmentVerifyOptions } from "@auth0/nextjs-auth0/types";
 
 export async function getEnrollmentChallenge() {
   // Requires an active session; throws PasskeyEnrollmentChallengeError if not authenticated
