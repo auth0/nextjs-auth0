@@ -3479,7 +3479,7 @@ AUTH0_COOKIE_DOMAIN='.example.com' # Set cookie for subdomains
 AUTH0_COOKIE_PATH='/app'          # Limit cookie to /app path
 AUTH0_COOKIE_TRANSIENT=true       # Make cookie transient (session-only)
 AUTH0_COOKIE_SECURE=true          # Recommended for production; enforced when appBaseUrl is omitted
-AUTH0_COOKIE_SAME_SITE='Lax'
+AUTH0_COOKIE_SAME_SITE='lax'
 ```
 
 The SDK will automatically pick up these values. Note that `httpOnly` is always set to `true` for security reasons and cannot be configured.
@@ -3499,7 +3499,7 @@ export const auth0 = new Auth0Client({
       transient: true,
       // httpOnly is always true and cannot be configured
       secure: process.env.NODE_ENV === "production",
-      sameSite: "Lax"
+      sameSite: "lax"
       // name: 'appSession', // Optional: custom cookie name, defaults to '__session'
     }
     // ... other session options like absoluteDuration ...
@@ -3514,7 +3514,7 @@ export const auth0 = new Auth0Client({
 - `path` (String): Specifies the `Path` attribute. Defaults to `/`.
 - `transient` (Boolean): If `true`, the `maxAge` attribute is omitted, making it a session cookie. Defaults to `false`.
 - `secure` (Boolean): Specifies the `Secure` attribute. Defaults to `false` (or `true` if `AUTH0_COOKIE_SECURE=true` is set, or when `appBaseUrl` is omitted in production).
-- `sameSite` ('Lax' | 'Strict' | 'None'): Specifies the `SameSite` attribute. Defaults to `Lax` (or the value of `AUTH0_COOKIE_SAME_SITE`).
+- `sameSite` ('lax' | 'strict' | 'none'): Specifies the `SameSite` attribute. Defaults to `lax` (or the value of `AUTH0_COOKIE_SAME_SITE`).
 - `name` (String): The name of the session cookie. Defaults to `__session`.
 
 > [!INFO]
