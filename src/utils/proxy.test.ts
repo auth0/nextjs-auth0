@@ -357,6 +357,51 @@ describe("headers", () => {
         "X-Custom-Header"
       );
     });
+
+    it("should strip the location header from non-redirect responses", () => {
+      const response = new Response('{"id":"123"}', {
+        status: 201,
+        headers: {
+          "content-type": "application/json",
+          location: "https://auth0.local/my-org/v1/resources/123"
+        }
+      });
+
+      const result = buildForwardedResponseHeaders(response);
+
+      expect(result.get("content-type")).toBe("application/json");
+      expect(result.get("location")).toBeNull();
+    });
+
+    it("should strip the location header case-insensitively", () => {
+      const response = new Response("body", {
+        status: 200,
+        headers: {
+          Location: "https://auth0.local/my-org/v1/resources/123"
+        }
+      });
+
+      const result = buildForwardedResponseHeaders(response);
+
+      expect(result.get("location")).toBeNull();
+    });
+
+    it("should forward the location header on redirect responses", () => {
+      for (const status of [301, 302, 303, 307, 308]) {
+        const response = new Response(null, {
+          status,
+          headers: {
+            location: "https://auth0.local/somewhere-else"
+          }
+        });
+
+        const result = buildForwardedResponseHeaders(response);
+
+        expect(result.get("location")).toBe(
+          "https://auth0.local/somewhere-else"
+        );
+      }
+    });
   });
 });
 
