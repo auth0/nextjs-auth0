@@ -22,6 +22,9 @@ Add authentication to Next.js applications using @auth0/nextjs-auth0. Supports b
 | Step-up auth, `mfa_required`, enroll/challenge/verify, popup or redirect step-up | [mfa/SKILL.md](./mfa/SKILL.md) |
 | Multi-tenant B2B, pass `organization` at login, read `org_id`, invitations, org/connection setup | [organizations/SKILL.md](./organizations/SKILL.md) |
 | Passkey signup, sign-in, and My Account enrollment using the server-side `auth0.passkey.*` API | [passkeys/SKILL.md](./passkeys/SKILL.md) |
+| Exchange an external or legacy token for Auth0 tokens server-side (`customTokenExchange`) | [custom-token-exchange/SKILL.md](./custom-token-exchange/SKILL.md) |
+| Connected Accounts and third-party API tokens (`/auth/connect`, `getAccessTokenForConnection`) | [token-vault/SKILL.md](./token-vault/SKILL.md) |
+| Enterprise Connect: work-email SSO with the app's own session (`enterpriseConnect: true`) | [enterprise-connect/SKILL.md](./enterprise-connect/SKILL.md) |
 
 ## Prerequisites
 

@@ -7,14 +7,12 @@ description: >-
   on the backend, accept invitations, and configure orgs/connections via the
   Auth0 CLI or Terraform.
 metadata:
-  type: sub-skill
-  library: nextjs-auth0
   library_version: 4.35.0
-requires:
-  - nextjs-auth0
 ---
 
 # Auth0 Organizations (v4)
+
+**Minimum version:** 4.0.0; form (c) `startInteractiveLogin` needs 4.1.0, and `organization` is typed from 4.10.0.
 
 Multi-tenant B2B authentication. Organizations represent logical customer boundaries within one Auth0 tenant. User profiles are tenant-level and are associated with Organizations through memberships; each org can have its own roles and connections.
 
@@ -82,8 +80,10 @@ export const GET = async () =>
 ```
 
 Prefer a **per-login** form (b/c) over a client-wide default when the app serves more than one
-org or accepts cross-org invitations — a pinned client default is validated against the returned
-`org_id` at login completion and rejects members of other orgs. Never hand-roll the authorize URL.
+org or accepts cross-org invitations — a client-level `organization` is sent on every login that
+doesn't pass its own, and a per-login value overrides it. The SDK does not check the returned
+`org_id` against it at the callback; validate that claim yourself, as Auth0's docs advise. Never
+hand-roll the authorize URL.
 
 ## Reading the organization back
 
@@ -225,7 +225,7 @@ enables organization login.
 | Not passing `organization` at login | Put it inside `authorizationParameters` (constructor default, `/auth/login?organization=…`, or `startInteractiveLogin`) |
 | Not forwarding the `invitation` param when accepting an invite | Route to `/auth/login?organization=…&invitation=…`; the handler forwards both to `/authorize` |
 | Using your default org for an invitation link | Forward the invite's own `organization` param — it may differ from your configured default |
-| Pinning a client-wide default org while accepting cross-org invitations | A client-level `organization` is validated against the returned `org_id` at login and rejects invites to other orgs. Pass `organization` per login instead |
+| Pinning a client-wide default org while accepting cross-org invitations | A client-level `organization` is sent on every login that doesn't pass its own, so an invite to another org needs its own `organization`. Pass `organization` per login (it overrides the default) |
 | Reading `org_id` from the wrong place | Web/client apps read it from the session/ID token (display); APIs validate it from the access token (authorization) |
 | Adding a `beforeSessionSaved` hook to get `org_id` | Not needed — `org_id` is a default claim on `session.user`. Only `org_name` (untyped) needs the hook |
 | Hand-decoding a token to read `org_id` | Use `session.user.org_id` — the claim is already exposed |
