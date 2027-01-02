@@ -1,9 +1,9 @@
 import { IncomingMessage, ServerResponse } from "http";
 import { Socket } from "net";
-import { NextApiRequest, NextApiResponse } from "next";
+import { NextApiHandler, NextApiRequest, NextApiResponse } from "next";
 import { cookies } from "next/headers.js";
 import { NextRequest, NextResponse } from "next/server.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { generateSecret } from "../../test/utils.js";
 import { SessionData } from "../../types/index.js";
@@ -299,6 +299,49 @@ describe("with-api-auth-required", () => {
 
       expect(response.status).toHaveBeenCalledWith(200);
       expect(response.json).toHaveBeenCalledWith({ foo: "bar" });
+    });
+  });
+
+  describe("Auth0Client.withApiAuthRequired", () => {
+    const createClient = () =>
+      new Auth0Client({
+        domain: constants.domain,
+        clientId: constants.clientId,
+        clientSecret: constants.clientSecret,
+        appBaseUrl: constants.appBaseUrl,
+        secret: constants.secret
+      });
+
+    it("should be typed as an App Router route handler", async () => {
+      // the shape Next.js checks an exported GET, POST, etc. against
+      type RouteHandler = (
+        request: NextRequest,
+        context: { params: Promise<{ id: string }> }
+      ) => void | Response | Promise<void | Response>;
+
+      const handler = createClient().withApiAuthRequired(async () =>
+        NextResponse.json({ protected: true })
+      );
+      expectTypeOf(handler).toExtend<RouteHandler>();
+
+      vi.mocked(cookies).mockResolvedValueOnce(
+        new RequestCookies(new Headers()) as unknown as ReadonlyRequestCookies
+      );
+      const response = await handler(
+        new NextRequest(new URL("/api/me", constants.appBaseUrl)),
+        { params: Promise.resolve({ id: "1" }) }
+      );
+      expectTypeOf(response).toEqualTypeOf<Response>();
+      expect(response.status).toBe(401);
+    });
+
+    it("should be typed as a Pages Router API route handler", () => {
+      const handler = createClient().withApiAuthRequired(
+        (_req: NextApiRequest, res: NextApiResponse) => {
+          res.status(200).json({ protected: true });
+        }
+      );
+      expectTypeOf(handler).toExtend<NextApiHandler>();
     });
   });
 });

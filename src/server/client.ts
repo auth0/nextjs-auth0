@@ -2737,12 +2737,12 @@ export class Auth0Client {
   /** @category Route Protection */
   withApiAuthRequired(
     apiRoute: withApiAuthRequired.AppRouteHandlerFn | NextApiHandler
-  ) {
+  ): NextApiHandler & withApiAuthRequired.ProtectedAppRouteHandler {
     const pageRouteHandler = withApiAuthRequired.pageRouteHandlerFactory(this);
     const appRouteHandler = withApiAuthRequired.appRouteHandlerFactory(this);
 
-    return (
-      req: NextRequest | NextApiRequest,
+    const handler = (
+      req: NextRequest | Request | NextApiRequest,
       resOrParams:
         withApiAuthRequired.AppRouteHandlerFnContext | NextApiResponse
     ) => {
@@ -2762,6 +2762,11 @@ export class Auth0Client {
         resOrParams as NextApiResponse
       );
     };
+
+    // The wrapper picks the router from the request at runtime, so it can be
+    // exported from an App Router route or a Pages Router API route.
+    return handler as NextApiHandler &
+      withApiAuthRequired.ProtectedAppRouteHandler;
   }
 
   private async saveToSession(

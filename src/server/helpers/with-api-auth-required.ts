@@ -32,6 +32,18 @@ export type AppRouteHandlerFn = (
 ) => Promise<Response> | Response;
 
 /**
+ * The handler returned for an App Router route. Next.js checks exported route
+ * handlers against this shape and always passes `params`, so unlike
+ * {@link AppRouteHandlerFnContext} it is required here.
+ *
+ * See: https://nextjs.org/docs/app/api-reference/file-conventions/route
+ */
+export type ProtectedAppRouteHandler = (
+  req: NextRequest | Request,
+  ctx: { params: Promise<Record<string, string | string[] | undefined>> }
+) => Promise<Response>;
+
+/**
  * Wrap an app router API route to check that the user has a valid session. If they're not logged in the
  * handler will return a 401 Unauthorized.
  *
