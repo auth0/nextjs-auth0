@@ -46,10 +46,7 @@ export {
 export type {
   AppRouteHandlerFn,
   AppRouteHandlerFnContext,
-  ProtectedAppRouteHandler,
-  WithApiAuthRequired,
-  WithApiAuthRequiredAppRoute,
-  WithApiAuthRequiredPageRoute
+  ProtectedAppRouteHandler
 } from "./helpers/with-api-auth-required.js";
 
 // MCD (Multiple Custom Domains) public error classes
