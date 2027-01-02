@@ -43,6 +43,12 @@ export {
   WithPageAuthRequiredAppRouter
 } from "./helpers/with-page-auth-required.js";
 
+export type {
+  AppRouteHandlerFn,
+  AppRouteHandlerFnContext,
+  ProtectedAppRouteHandler
+} from "./helpers/with-api-auth-required.js";
+
 // MCD (Multiple Custom Domains) public error classes
 export {
   DomainResolutionError,
